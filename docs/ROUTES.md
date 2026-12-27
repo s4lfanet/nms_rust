@@ -1,0 +1,642 @@
+# Status migrasi rute
+
+1 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+
+Dibuat oleh `tools/routes.py`.
+
+## app (0/3)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/` | - |
+| GET | `/<path:path>` | - |
+| GET | `/metrics` | - |
+
+## flask.app (0/1)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/static/<path:filename>` | - |
+
+## routes_acs (0/21)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/acs/devices` | - |
+| GET | `/api/acs/devices/<int:device_id>` | - |
+| POST | `/api/acs/devices/<int:device_id>/action` | - |
+| GET | `/api/acs/devices/<int:device_id>/config` | - |
+| POST | `/api/acs/devices/<int:device_id>/config` | - |
+| POST | `/api/acs/devices/<int:device_id>/tasks/<int:task_id>/cancel` | - |
+| POST | `/api/acs/map` | - |
+| GET | `/api/acs/map-history` | - |
+| DELETE | `/api/acs/map/<int:onu_id>` | - |
+| GET | `/api/acs/pins` | - |
+| PUT | `/api/acs/pins` | - |
+| POST | `/api/acs/reconcile` | - |
+| GET | `/api/acs/remote` | - |
+| POST | `/api/acs/remote` | - |
+| POST | `/api/acs/remote/migrate` | - |
+| POST | `/api/acs/remote/test` | - |
+| GET | `/api/acs/silent` | - |
+| GET | `/api/onu/<int:onu_id>/acs` | - |
+| POST | `/api/onu/<int:onu_id>/acs/action` | - |
+| POST | `/api/onu/<int:onu_id>/acs/config` | - |
+| POST | `/api/onu/<int:onu_id>/acs/tasks/<int:task_id>/cancel` | - |
+
+## routes_acs_admin (0/15)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| DELETE | `/api/acs/devices/<int:device_id>/cr` | - |
+| GET | `/api/acs/devices/<int:device_id>/cr` | - |
+| PUT | `/api/acs/devices/<int:device_id>/cr` | - |
+| PUT | `/api/acs/devices/<int:device_id>/label` | - |
+| PUT | `/api/acs/devices/<int:device_id>/tags` | - |
+| GET | `/api/acs/enrolment` | - |
+| POST | `/api/acs/enrolment/<action>` | - |
+| GET | `/api/acs/faults` | - |
+| POST | `/api/acs/faults/ack` | - |
+| GET | `/api/acs/overview` | - |
+| GET | `/api/acs/settings` | - |
+| PUT | `/api/acs/settings` | - |
+| GET | `/api/acs/tags` | - |
+| POST | `/api/acs/tags/bulk` | - |
+| GET | `/api/acs/tasks` | - |
+
+## routes_ai (0/6)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/ai/ask` | - |
+| GET | `/api/ai/settings` | - |
+| POST | `/api/ai/settings` | - |
+| POST | `/api/ai/test` | - |
+| POST | `/api/ai/transcribe` | - |
+| POST | `/api/internal/ai/wa-inbound` | - |
+
+## routes_api_v1 (0/9)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/v1/alerts` | - |
+| GET | `/api/v1/link-states` | - |
+| GET | `/api/v1/olts` | - |
+| GET | `/api/v1/olts/<int:olt_id>` | - |
+| GET | `/api/v1/onus` | - |
+| GET | `/api/v1/onus/<int:onu_id>` | - |
+| GET | `/api/v1/tokens` | - |
+| POST | `/api/v1/tokens` | - |
+| POST | `/api/v1/tokens/<int:token_id>/revoke` | - |
+
+## routes_auth (1/4)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/auth/login` | - |
+| POST | `/api/auth/logout` | - |
+| GET | `/api/auth/me` | ya |
+| GET | `/logout` | - |
+
+## routes_auto_provision (0/4)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/ztp-config` | - |
+| POST | `/api/ztp-config` | - |
+| GET | `/api/ztp-logs` | - |
+| GET | `/api/ztp-options` | - |
+
+## routes_cloudflare (0/6)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/cloudflare/configure` | - |
+| POST | `/api/cloudflare/install` | - |
+| GET | `/api/cloudflare/logs` | - |
+| POST | `/api/cloudflare/start` | - |
+| GET | `/api/cloudflare/status` | - |
+| POST | `/api/cloudflare/stop` | - |
+
+## routes_dashboard (0/6)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/all-onus` | - |
+| GET | `/api/all-onus/export` | - |
+| GET | `/api/dashboard` | - |
+| GET | `/api/dashboard/pulse` | - |
+| GET | `/api/search` | - |
+| GET | `/api/technicians` | - |
+
+## routes_downdetector (0/14)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/dnsmon/domains` | - |
+| DELETE | `/api/dnsmon/domains/<int:did>` | - |
+| PUT | `/api/dnsmon/domains/<int:did>` | - |
+| GET | `/api/dnsmon/overview` | - |
+| POST | `/api/dnsmon/resolvers` | - |
+| DELETE | `/api/dnsmon/resolvers/<int:rid>` | - |
+| PUT | `/api/dnsmon/resolvers/<int:rid>` | - |
+| GET | `/api/downdetector/overview` | - |
+| POST | `/api/downdetector/run` | - |
+| PUT | `/api/downdetector/settings` | - |
+| POST | `/api/downdetector/targets` | - |
+| DELETE | `/api/downdetector/targets/<int:tid>` | - |
+| PUT | `/api/downdetector/targets/<int:tid>` | - |
+| GET | `/api/downdetector/targets/<int:tid>/history` | - |
+
+## routes_flow (0/6)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/flow/client/<path:ip>` | - |
+| GET | `/api/flow/clients` | - |
+| GET | `/api/flow/interfaces` | - |
+| GET | `/api/flow/overview` | - |
+| PUT | `/api/flow/settings` | - |
+| GET | `/api/flow/status` | - |
+
+## routes_ftth (0/59)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/ftth/auto-route` | - |
+| GET | `/api/ftth/available-onus` | - |
+| GET | `/api/ftth/budget-settings` | - |
+| PUT | `/api/ftth/budget-settings` | - |
+| GET | `/api/ftth/cores/<int:core_id>/history` | - |
+| GET | `/api/ftth/cores/<owner_type>/<int:owner_id>` | - |
+| PUT | `/api/ftth/cores/<owner_type>/<int:owner_id>/<int:core_number>` | - |
+| GET | `/api/ftth/export` | - |
+| GET | `/api/ftth/export.json` | - |
+| GET | `/api/ftth/impact/<node_type>/<int:node_id>` | - |
+| POST | `/api/ftth/import` | - |
+| GET | `/api/ftth/jc` | - |
+| POST | `/api/ftth/jc` | - |
+| DELETE | `/api/ftth/jc/<int:jc_id>` | - |
+| PUT | `/api/ftth/jc/<int:jc_id>` | - |
+| POST | `/api/ftth/jc/<int:jc_id>/splice` | - |
+| DELETE | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | - |
+| PUT | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | - |
+| GET | `/api/ftth/map` | - |
+| GET | `/api/ftth/map-config` | - |
+| PUT | `/api/ftth/map-config` | - |
+| GET | `/api/ftth/map/onu-pins` | - |
+| GET | `/api/ftth/odc` | - |
+| POST | `/api/ftth/odc` | - |
+| DELETE | `/api/ftth/odc/<int:odc_id>` | - |
+| PUT | `/api/ftth/odc/<int:odc_id>` | - |
+| GET | `/api/ftth/odp` | - |
+| POST | `/api/ftth/odp` | - |
+| DELETE | `/api/ftth/odp-port/<int:port_id>` | - |
+| PUT | `/api/ftth/odp-port/<int:port_id>` | - |
+| DELETE | `/api/ftth/odp/<int:odp_id>` | - |
+| PUT | `/api/ftth/odp/<int:odp_id>` | - |
+| GET | `/api/ftth/odp/<int:odp_id>/ports` | - |
+| POST | `/api/ftth/odp/<int:odp_id>/seed-onu-coords` | - |
+| GET | `/api/ftth/otb` | - |
+| POST | `/api/ftth/otb` | - |
+| PUT | `/api/ftth/otb-port/<int:port_id>` | - |
+| DELETE | `/api/ftth/otb/<int:otb_id>` | - |
+| PUT | `/api/ftth/otb/<int:otb_id>` | - |
+| GET | `/api/ftth/otb/<int:otb_id>/ports` | - |
+| POST | `/api/ftth/parse-maps-link` | - |
+| GET | `/api/ftth/paths` | - |
+| POST | `/api/ftth/paths` | - |
+| DELETE | `/api/ftth/paths/<int:path_id>` | - |
+| PUT | `/api/ftth/paths/<int:path_id>` | - |
+| GET | `/api/ftth/photos/<kind>/<int:node_id>` | - |
+| POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
+| DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
+| GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
+| GET | `/api/ftth/pon` | - |
+| POST | `/api/ftth/pon` | - |
+| DELETE | `/api/ftth/pon/<int:pon_id>` | - |
+| PUT | `/api/ftth/pon/<int:pon_id>` | - |
+| GET | `/api/ftth/pon/real/<int:olt_id>` | - |
+| GET | `/api/ftth/quality` | - |
+| GET | `/api/ftth/stats` | - |
+| GET | `/api/ftth/trace/onu/<int:onu_id>` | - |
+| GET | `/api/ftth/tree` | - |
+| POST | `/api/onu/<int:onu_id>/map-lock` | - |
+
+## routes_genieacs (0/30)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/acs/provider` | - |
+| POST | `/api/acs/provider` | - |
+| GET | `/api/genieacs/bulk/jobs` | - |
+| GET | `/api/genieacs/bulk/jobs/<int:job_id>` | - |
+| POST | `/api/genieacs/bulk/jobs/<int:job_id>/cancel` | - |
+| GET | `/api/genieacs/bulk/options` | - |
+| POST | `/api/genieacs/bulk/preview` | - |
+| POST | `/api/genieacs/bulk/run` | - |
+| GET | `/api/genieacs/faults` | - |
+| DELETE | `/api/genieacs/faults/<path:fault_id>` | - |
+| GET | `/api/genieacs/settings` | - |
+| POST | `/api/genieacs/settings` | - |
+| GET | `/api/genieacs/stale` | - |
+| GET | `/api/genieacs/status` | - |
+| POST | `/api/genieacs/sync` | - |
+| POST | `/api/genieacs/test` | - |
+| GET | `/api/onu/<int:onu_id>/tr069` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/add-object` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/add-wan` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/del-object` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/factory-reset` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/params` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/pin` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/pppoe` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/reboot` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/refresh` | - |
+| GET | `/api/onu/<int:onu_id>/tr069/tasks` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/unpin` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
+
+## routes_incidents (0/7)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/incidents` | - |
+| GET | `/api/incidents/<int:inc_id>` | - |
+| POST | `/api/incidents/<int:inc_id>/notes` | - |
+| POST | `/api/incidents/<int:inc_id>/photos` | - |
+| GET | `/api/incidents/<int:inc_id>/photos/<name>` | - |
+| POST | `/api/incidents/<int:inc_id>/status` | - |
+| GET | `/api/incidents/report` | - |
+
+## routes_mikrotik (0/25)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/mikrotik` | - |
+| POST | `/api/mikrotik` | - |
+| DELETE | `/api/mikrotik/<int:dev_id>` | - |
+| PUT | `/api/mikrotik/<int:dev_id>` | - |
+| POST | `/api/mikrotik/<int:dev_id>/test` | - |
+| GET | `/api/mikrotik/link-state` | - |
+| GET | `/api/mikrotik/mac-match` | - |
+| POST | `/api/mikrotik/mac-match` | - |
+| POST | `/api/mikrotik/poll-now` | - |
+| GET | `/api/mikrotik/security` | - |
+| POST | `/api/mikrotik/security/audit/<int:dev_id>` | - |
+| POST | `/api/mikrotik/security/block` | - |
+| GET | `/api/mikrotik/security/blocked` | - |
+| GET | `/api/mikrotik/security/settings` | - |
+| PUT | `/api/mikrotik/security/settings` | - |
+| POST | `/api/mikrotik/security/unblock` | - |
+| GET | `/api/onu/<int:onu_id>/diagnosis` | - |
+| GET | `/api/onu/<int:onu_id>/link-state` | - |
+| POST | `/api/onu/<int:onu_id>/ping` | - |
+| GET | `/api/onu/<int:onu_id>/pppoe-events` | - |
+| GET | `/api/vps-routes` | - |
+| POST | `/api/vps-routes` | - |
+| DELETE | `/api/vps-routes/<int:rid>` | - |
+| POST | `/api/vps-routes/<int:rid>/apply` | - |
+| POST | `/api/vps-routes/test` | - |
+
+## routes_notifications (0/25)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/alert-rules` | - |
+| PUT | `/api/alert-rules/<int:rule_id>` | - |
+| POST | `/api/alert-rules/recheck` | - |
+| GET | `/api/alerts/history` | - |
+| GET | `/api/bot-config` | - |
+| PUT | `/api/bot-config/<string:bot_type>` | - |
+| POST | `/api/bot-config/telegram/test` | - |
+| POST | `/api/bot-config/whatsapp/test` | - |
+| GET | `/api/maintenance` | - |
+| POST | `/api/maintenance` | - |
+| DELETE | `/api/maintenance/<int:window_id>` | - |
+| GET | `/api/notifications` | - |
+| DELETE | `/api/notifications/<int:notif_id>` | - |
+| POST | `/api/notifications/<int:notif_id>/acknowledge` | - |
+| POST | `/api/notifications/<int:notif_id>/read` | - |
+| POST | `/api/notifications/acknowledge-all` | - |
+| POST | `/api/notifications/clear` | - |
+| POST | `/api/notifications/read-all` | - |
+| POST | `/api/push/subscribe` | - |
+| POST | `/api/push/test` | - |
+| POST | `/api/push/unsubscribe` | - |
+| GET | `/api/push/vapid-key` | - |
+| GET | `/api/unregistered-count` | - |
+| GET | `/api/uptime/olt/<int:olt_id>` | - |
+| GET | `/api/uptime/onu/<int:onu_id>` | - |
+
+## routes_olt_ports (0/33)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/olt/<int:olt_id>/chassis` | - |
+| POST | `/api/olt/<int:olt_id>/onu-type/<int:type_id>/delete` | - |
+| POST | `/api/olt/<int:olt_id>/onu-type/add` | - |
+| GET | `/api/olt/<int:olt_id>/onu-types` | - |
+| GET | `/api/olt/<int:olt_id>/onu-types-full` | - |
+| POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | - |
+| GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/optical` | - |
+| POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/toggle` | - |
+| GET | `/api/olt/<int:olt_id>/pon-ports` | - |
+| GET | `/api/olt/<int:olt_id>/pon-stats/<int:slot>` | - |
+| GET | `/api/olt/<int:olt_id>/pon-structure` | - |
+| GET | `/api/olt/<int:olt_id>/rack` | - |
+| POST | `/api/olt/<int:olt_id>/sla/<int:profile_id>/delete` | - |
+| POST | `/api/olt/<int:olt_id>/sla/add` | - |
+| GET | `/api/olt/<int:olt_id>/speed-profiles` | - |
+| GET | `/api/olt/<int:olt_id>/speed-profiles-full` | - |
+| POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | - |
+| POST | `/api/olt/<int:olt_id>/tcont/add` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/configure` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/description` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/ip` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/toggle` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan/remove` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/refresh` | - |
+| GET | `/api/olt/<int:olt_id>/uplinks` | - |
+| POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/delete` | - |
+| POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/rename` | - |
+| POST | `/api/olt/<int:olt_id>/vlan/create` | - |
+| GET | `/api/olt/<int:olt_id>/vlans` | - |
+| GET | `/api/olt/<int:olt_id>/vlans/db` | - |
+| POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
+| POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
+
+## routes_olt_settings (0/39)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/olt` | - |
+| GET | `/api/olt-images/engine` | - |
+| POST | `/api/olt-images/engine/install` | - |
+| POST | `/api/olt-images/reprocess` | - |
+| GET | `/api/olt-models` | - |
+| DELETE | `/api/olt-models/<key>/image` | - |
+| GET | `/api/olt-models/<key>/image` | - |
+| POST | `/api/olt-models/image` | - |
+| DELETE | `/api/olt/<int:olt_id>` | - |
+| GET | `/api/olt/<int:olt_id>` | - |
+| PUT | `/api/olt/<int:olt_id>` | - |
+| PUT | `/api/olt/<int:olt_id>/auto-backup` | - |
+| POST | `/api/olt/<int:olt_id>/backup-config` | - |
+| POST | `/api/olt/<int:olt_id>/backup-save` | - |
+| DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | - |
+| GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | - |
+| GET | `/api/olt/<int:olt_id>/backups` | - |
+| DELETE | `/api/olt/<int:olt_id>/cli-users` | - |
+| GET | `/api/olt/<int:olt_id>/cli-users` | - |
+| POST | `/api/olt/<int:olt_id>/cli-users` | - |
+| POST | `/api/olt/<int:olt_id>/discover-slots` | - |
+| GET | `/api/olt/<int:olt_id>/fan-config` | - |
+| PUT | `/api/olt/<int:olt_id>/fan-config` | - |
+| DELETE | `/api/olt/<int:olt_id>/image` | - |
+| GET | `/api/olt/<int:olt_id>/image` | - |
+| POST | `/api/olt/<int:olt_id>/image` | - |
+| POST | `/api/olt/<int:olt_id>/migrate-batch` | - |
+| GET | `/api/olt/<int:olt_id>/olt-logs` | - |
+| GET | `/api/olt/<int:olt_id>/onu-status-history` | - |
+| POST | `/api/olt/<int:olt_id>/refresh-signal` | - |
+| DELETE | `/api/olt/<int:olt_id>/snmp-communities` | - |
+| GET | `/api/olt/<int:olt_id>/snmp-communities` | - |
+| POST | `/api/olt/<int:olt_id>/snmp-communities` | - |
+| POST | `/api/olt/<int:olt_id>/system-config` | - |
+| POST | `/api/olt/<int:olt_id>/traffic/<int:profile_id>/delete` | - |
+| POST | `/api/olt/<int:olt_id>/traffic/add` | - |
+| POST | `/api/olt/<int:olt_id>/write-config` | - |
+| POST | `/api/olt/copy-config` | - |
+| POST | `/api/olt/migrate-cross-olt` | - |
+
+## routes_olt_spa_data (0/5)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/olt/<int:olt_id>/pon-port-by-name/<path:port_name>/onus` | - |
+| GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus` | - |
+| GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
+| GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
+| GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | - |
+
+## routes_olt_sync (0/7)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/olt/<int:olt_id>/sync` | - |
+| GET | `/api/olt/<int:olt_id>/sync-history` | - |
+| GET | `/api/olt/<int:olt_id>/sync-logs` | - |
+| GET | `/api/olt/<int:olt_id>/sync-status` | - |
+| POST | `/api/olt/<int:olt_id>/test-connection` | - |
+| POST | `/api/olt/sync-all` | - |
+| POST | `/api/olt/test-connection` | - |
+
+## routes_onu (0/27)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/onu-types` | - |
+| POST | `/api/onu/<int:onu_id>/action` | - |
+| POST | `/api/onu/<int:onu_id>/delete` | - |
+| GET | `/api/onu/<int:onu_id>/detail` | - |
+| POST | `/api/onu/<int:onu_id>/get-status` | - |
+| GET | `/api/onu/<int:onu_id>/history` | - |
+| GET | `/api/onu/<int:onu_id>/live-detail` | - |
+| GET | `/api/onu/<int:onu_id>/live-info` | - |
+| POST | `/api/onu/<int:onu_id>/migrate` | - |
+| POST | `/api/onu/<int:onu_id>/move` | - |
+| POST | `/api/onu/<int:onu_id>/refresh-status` | - |
+| POST | `/api/onu/<int:onu_id>/replace` | - |
+| POST | `/api/onu/<int:onu_id>/resync-config` | - |
+| GET | `/api/onu/<int:onu_id>/running-config` | - |
+| GET | `/api/onu/<int:onu_id>/rx-history` | - |
+| POST | `/api/onu/<int:onu_id>/save-config` | - |
+| POST | `/api/onu/<int:onu_id>/section-config` | - |
+| GET | `/api/onu/<int:onu_id>/traffic` | - |
+| POST | `/api/onu/<int:onu_id>/update` | - |
+| POST | `/api/onu/<int:onu_id>/update-field` | - |
+| DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
+| POST | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
+| GET | `/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>` | - |
+| GET | `/api/onu/next-id` | - |
+| POST | `/api/pre-register` | - |
+| POST | `/api/provision/unified` | - |
+| POST | `/api/scan-unconfigured` | - |
+
+## routes_public (0/7)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/public/branding` | - |
+| GET | `/api/public/health` | - |
+| GET | `/branding/apple-touch-icon.png` | - |
+| GET | `/branding/favicon.ico` | - |
+| GET | `/branding/favicon.png` | - |
+| GET | `/favicon.ico` | - |
+| GET | `/manifest.webmanifest` | - |
+
+## routes_reports (0/5)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/reports/alarms.<fmt>` | - |
+| GET | `/api/reports/inventory.<fmt>` | - |
+| GET | `/api/reports/long-offline.<fmt>` | - |
+| GET | `/api/reports/olt-sla.<fmt>` | - |
+| GET | `/api/reports/poor-rx.<fmt>` | - |
+
+## routes_snmp (0/40)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/snmp/billing` | - |
+| GET | `/api/snmp/devices` | - |
+| POST | `/api/snmp/devices` | - |
+| DELETE | `/api/snmp/devices/<int:device_id>` | - |
+| GET | `/api/snmp/devices/<int:device_id>` | - |
+| PUT | `/api/snmp/devices/<int:device_id>` | - |
+| POST | `/api/snmp/devices/<int:device_id>/discover` | - |
+| GET | `/api/snmp/devices/<int:device_id>/metrics` | - |
+| GET | `/api/snmp/devices/<int:device_id>/sparks` | - |
+| GET | `/api/snmp/devices/<int:device_id>/tables` | - |
+| POST | `/api/snmp/devices/<int:device_id>/tables/refresh` | - |
+| GET | `/api/snmp/devices/<int:device_id>/vlans` | - |
+| GET | `/api/snmp/devices/<int:device_id>/wireless` | - |
+| GET | `/api/snmp/devices/<int:did>/rules` | - |
+| POST | `/api/snmp/devices/<int:did>/rules` | - |
+| POST | `/api/snmp/digest/send` | - |
+| GET | `/api/snmp/discovery` | - |
+| POST | `/api/snmp/discovery/add` | - |
+| POST | `/api/snmp/discovery/scan` | - |
+| GET | `/api/snmp/graph` | - |
+| GET | `/api/snmp/maintenance` | - |
+| POST | `/api/snmp/maintenance` | - |
+| DELETE | `/api/snmp/maintenance/<int:mid>` | - |
+| GET | `/api/snmp/olt-links` | - |
+| POST | `/api/snmp/olt-links` | - |
+| DELETE | `/api/snmp/olt-links/<int:lid>` | - |
+| GET | `/api/snmp/ports/<int:port_id>` | - |
+| PUT | `/api/snmp/ports/<int:port_id>` | - |
+| GET | `/api/snmp/ports/<int:port_id>/live` | - |
+| GET | `/api/snmp/report` | - |
+| GET | `/api/snmp/report.pdf` | - |
+| POST | `/api/snmp/report/send` | - |
+| DELETE | `/api/snmp/rules/<int:rid>` | - |
+| PUT | `/api/snmp/rules/<int:rid>` | - |
+| GET | `/api/snmp/search` | - |
+| GET | `/api/snmp/settings` | - |
+| PUT | `/api/snmp/settings` | - |
+| GET | `/api/snmp/summary` | - |
+| POST | `/api/snmp/test` | - |
+| GET | `/api/snmp/topology` | - |
+
+## routes_syslog (0/4)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| POST | `/api/syslog/clear` | - |
+| GET | `/api/syslog/search` | - |
+| POST | `/api/syslog/settings` | - |
+| GET | `/api/syslog/status` | - |
+
+## routes_system (0/29)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/action-logs` | - |
+| POST | `/api/action-logs/archive` | - |
+| GET | `/api/action-logs/verify` | - |
+| POST | `/api/customization/column` | - |
+| GET | `/api/customization/columns` | - |
+| POST | `/api/customization/reset` | - |
+| GET | `/api/customization/rx-colors` | - |
+| POST | `/api/customization/rx-colors` | - |
+| GET | `/api/customization/signal-filter` | - |
+| POST | `/api/customization/signal-filter` | - |
+| GET | `/api/ip-lookup/settings` | - |
+| PUT | `/api/ip-lookup/settings` | - |
+| GET | `/api/system-config` | - |
+| PUT | `/api/system-config` | - |
+| PUT | `/api/system/backup-auto` | - |
+| POST | `/api/system/backup-db` | - |
+| DELETE | `/api/system/backups/<filename>` | - |
+| GET | `/api/system/backups/<filename>` | - |
+| POST | `/api/system/backups/cleanup` | - |
+| GET | `/api/system/health` | - |
+| POST | `/api/system/restore-db` | - |
+| POST | `/api/system/restore-from-backup` | - |
+| GET | `/api/system/self-check` | - |
+| PUT | `/api/system/server-thresholds` | - |
+| POST | `/api/system/update/apply` | - |
+| GET | `/api/system/update/check` | - |
+| PUT | `/api/traps/settings` | - |
+| GET | `/api/traps/status` | - |
+| GET | `/api/ws-token` | - |
+
+## routes_tech_areas (0/7)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/technician-areas` | - |
+| POST | `/api/technician-areas` | - |
+| DELETE | `/api/technician-areas/<int:area_id>` | - |
+| POST | `/api/technician-areas/bulk` | - |
+| GET | `/api/technician-areas/nodes` | - |
+| GET | `/api/technician-areas/scope` | - |
+| PUT | `/api/technician-areas/scope` | - |
+
+## routes_templates (0/8)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/template` | - |
+| POST | `/api/template` | - |
+| DELETE | `/api/template/<int:tid>` | - |
+| PUT | `/api/template/<int:tid>` | - |
+| GET | `/api/tr069` | - |
+| POST | `/api/tr069` | - |
+| DELETE | `/api/tr069/<int:pid>` | - |
+| PUT | `/api/tr069/<int:pid>` | - |
+
+## routes_traffic (0/5)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/metrics/history` | - |
+| GET | `/api/traffic/grid` | - |
+| GET | `/api/traffic/history` | - |
+| GET | `/api/traffic/live` | - |
+| GET | `/api/traffic/meta` | - |
+
+## routes_users (0/12)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/permissions` | - |
+| POST | `/api/profile` | - |
+| DELETE | `/api/profile/logo` | - |
+| POST | `/api/profile/logo` | - |
+| POST | `/api/role` | - |
+| DELETE | `/api/role/<int:rid>` | - |
+| PUT | `/api/role/<int:rid>` | - |
+| POST | `/api/user` | - |
+| DELETE | `/api/user/<int:uid>` | - |
+| GET | `/api/user/<int:uid>` | - |
+| PUT | `/api/user/<int:uid>` | - |
+| GET | `/api/users` | - |
+
+## routes_whatsapp (0/8)
+
+| Metode | Jalur | Rust |
+|---|---|---|
+| GET | `/api/bot-config/whatsapp-native/gateway` | - |
+| POST | `/api/bot-config/whatsapp-native/logout` | - |
+| GET | `/api/bot-config/whatsapp-native/qr` | - |
+| POST | `/api/bot-config/whatsapp-native/reconnect` | - |
+| POST | `/api/bot-config/whatsapp-native/start` | - |
+| GET | `/api/bot-config/whatsapp-native/status` | - |
+| POST | `/api/bot-config/whatsapp-native/stop` | - |
+| POST | `/api/bot-config/whatsapp-native/test` | - |

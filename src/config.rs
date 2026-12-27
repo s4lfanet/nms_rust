@@ -1,0 +1,56 @@
+//! Konfigurasi: variabel lingkungan dan `.env` milik NMS (aturan sama dengan config.py).
+
+use std::{collections::HashMap, net::SocketAddr, path::PathBuf};
+
+pub struct Config {
+    pub listen: SocketAddr,
+    /// host:port NMS Python yang melayani rute yang belum dipindah.
+    pub backend: String,
+    pub secret_key: Option<String>,
+    /// None = bukan SQLite (PostgreSQL), semua rute diteruskan ke Python.
+    pub sqlite: Option<PathBuf>,
+    pub cookie_secure: bool,
+    pub cookie_samesite: String,
+}
+
+pub fn parse_env_file(text: &str) -> HashMap<String, String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| {
+            let v = v.trim().trim_matches('"').trim_matches('\'');
+            (k.trim().to_string(), v.to_string())
+        })
+        .collect()
+}
+
+impl Config {
+    pub fn load() -> Result<Self, String> {
+        let data_dir = PathBuf::from(std::env::var("NMS_DATA_DIR").map_err(|_| {
+            "NMS_DATA_DIR wajib diisi (folder backend NMS, tempat .env dan instance/)".to_string()
+        })?);
+        let file = std::fs::read_to_string(data_dir.join(".env"))
+            .map(|t| parse_env_file(&t))
+            .unwrap_or_default();
+        let get = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .or_else(|| file.get(k).cloned())
+                .filter(|v| !v.is_empty())
+        };
+        let listen = get("NMS_RUST_LISTEN").unwrap_or_else(|| "127.0.0.1:5080".into());
+        Ok(Config {
+            listen: listen
+                .parse()
+                .map_err(|e| format!("NMS_RUST_LISTEN {listen}: {e}"))?,
+            backend: get("NMS_PYTHON_BACKEND").unwrap_or_else(|| "127.0.0.1:5000".into()),
+            secret_key: get("SECRET_KEY"),
+            sqlite: get("DATABASE_URL")
+                .is_none()
+                .then(|| data_dir.join("instance").join("nms.db")),
+            cookie_secure: get("SESSION_COOKIE_SECURE").is_none_or(|v| v == "1"),
+            cookie_samesite: get("SESSION_COOKIE_SAMESITE").unwrap_or_else(|| "Lax".into()),
+        })
+    }
+}

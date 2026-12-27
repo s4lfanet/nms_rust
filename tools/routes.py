@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Tulis docs/ROUTES.md: semua rute NMS Python dan mana yang sudah di Rust.
+
+Pakai: tools/routes.py <folder nms-ztec320>
+"""
+import os
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+NATIVE = {('GET', '/api/auth/me')}
+
+
+def main():
+    out = Path(__file__).resolve().parent.parent / 'docs' / 'ROUTES.md'
+    with tempfile.TemporaryDirectory() as data:
+        os.environ.update(NMS_DATA_DIR=data, FLASK_ENV='development',
+                          DATABASE_URL='sqlite:///:memory:')
+        sys.path.insert(0, str(Path(sys.argv[1]).resolve() / 'backend'))
+        from app import app
+
+        groups = defaultdict(list)
+        for rule in app.url_map.iter_rules():
+            module = app.view_functions[rule.endpoint].__module__
+            for method in sorted(rule.methods - {'HEAD', 'OPTIONS'}):
+                groups[module].append((rule.rule, method))
+
+    total = sum(len(v) for v in groups.values())
+    done = sum((m, p) in NATIVE for v in groups.values() for p, m in v)
+    lines = ['# Status migrasi rute', '',
+             f'{done} dari {total} rute (metode + jalur) sudah dijawab Rust. '
+             'Sisanya diteruskan ke Python.', '',
+             'Dibuat oleh `tools/routes.py`.']
+    for module, rows in sorted(groups.items()):
+        moved = sum((m, p) in NATIVE for p, m in rows)
+        lines += ['', f'## {module} ({moved}/{len(rows)})', '',
+                  '| Metode | Jalur | Rust |', '|---|---|---|']
+        lines += [f'| {m} | `{p}` | {"ya" if (m, p) in NATIVE else "-"} |' for p, m in sorted(rows)]
+    out.write_text('\n'.join(lines) + '\n')
+    print(f'{done}/{total} → {out}')
+
+
+if __name__ == '__main__':
+    main()

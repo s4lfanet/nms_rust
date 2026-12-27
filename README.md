@@ -1,0 +1,31 @@
+# Salfanet NMS (Rust)
+
+Penulisan ulang [Salfanet NMS](https://github.com/s4lfanet/nms-ztec320) ke Rust, bertahap.
+**Belum untuk dipakai di server produksi.** Repo NMS lama tetap jalur utama.
+
+## Cara kerja selama migrasi
+
+    Nginx → salfanet-nms (Rust) → NMS Python
+
+Rute yang sudah dipindah dijawab Rust. Sisanya diteruskan apa adanya ke Python.
+Keduanya memakai database dan cookie sesi yang sama.
+
+Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Saat ini baru `GET /api/auth/me`,
+dan hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
+
+## Menjalankan untuk uji
+
+    cargo build --release
+    NMS_DATA_DIR=/opt/salfanet-nms/backend ./target/release/salfanet-nms
+
+| Variabel | Bawaan | Arti |
+|---|---|---|
+| `NMS_DATA_DIR` | wajib | folder berisi `.env` dan `instance/nms.db` |
+| `NMS_RUST_LISTEN` | `127.0.0.1:5080` | alamat server Rust |
+| `NMS_PYTHON_BACKEND` | `127.0.0.1:5000` | alamat NMS Python |
+
+## Uji
+
+    cargo test
+    tools/compat.py ../nms-ztec320 target/release/salfanet-nms   # banding dengan Python
+    tools/routes.py ../nms-ztec320                               # perbarui docs/ROUTES.md

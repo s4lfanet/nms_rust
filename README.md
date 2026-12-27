@@ -35,3 +35,18 @@ server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
     cargo test
     tools/compat.py ../nms-ztec320 target/release/salfanet-nms   # banding dengan Python
     tools/routes.py ../nms-ztec320                               # perbarui docs/ROUTES.md
+
+## Pasang di VPS (uji coba)
+
+Ubuntu 22.04/24.04 x86_64 yang masih kosong. Memasang NMS lengkap (Python + web dari
+`nms-ztec320`) dengan backend Rust di depannya.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/s4lfanet/nms_rust/main/install-vps.sh -o install-vps.sh
+sudo bash install-vps.sh
+```
+
+- Cek: buka `http://ALAMAT/api/rust/status` → `"engine":"rust"`.
+- Login masih dijalankan Python (installer memakai Redis).
+- Mundur ke Python: `sudo bash install-vps.sh --python`; kembali: `--rust`.
+- Memperbarui Rust: jalankan installer lagi. Halaman System Update hanya memperbarui Python.

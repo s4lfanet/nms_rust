@@ -14,7 +14,8 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/user/<int:uid>'), ('PUT', '/api/user/<int:uid>'),
           ('DELETE', '/api/user/<int:uid>'), ('POST', '/api/role'), ('PUT', '/api/role/<int:rid>'),
           ('DELETE', '/api/role/<int:rid>'), ('POST', '/api/profile'),
-          ('GET', '/api/dashboard'), ('GET', '/api/dashboard/pulse'), ('GET', '/api/technicians')}
+          ('GET', '/api/dashboard'), ('GET', '/api/dashboard/pulse'), ('GET', '/api/technicians'),
+          ('GET', '/api/all-onus')}
 
 
 def main():

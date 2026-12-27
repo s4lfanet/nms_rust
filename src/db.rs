@@ -113,7 +113,7 @@ fn cut(s: &str, n: usize) -> String {
 }
 
 /// (bentuk yang disimpan SQLAlchemy, bentuk isoformat() yang di-hash)
-fn timestamps(t: OffsetDateTime) -> (String, String) {
+pub fn timestamps(t: OffsetDateTime) -> (String, String) {
     let day = format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day());
     let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
     let micro = t.microsecond();

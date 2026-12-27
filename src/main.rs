@@ -6,6 +6,7 @@ mod auth;
 mod config;
 mod db;
 mod limit;
+mod pages;
 mod password;
 mod proxy;
 mod session;
@@ -54,6 +55,13 @@ async fn handle(
             return auth::login(&app, req, ip).await;
         }
         _ => {}
+    }
+    if req.method() == Method::GET {
+        if let Some(page) = pages::page(&path, req.uri().query()) {
+            if let Some(res) = pages::handle(&app, page, req.headers()).await {
+                return res;
+            }
+        }
     }
     if let Some(route) = admin::route(req.method(), &path) {
         // Body dibaca dulu; bila Rust tidak menjawab, body yang sama diteruskan.

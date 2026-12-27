@@ -1,17 +1,13 @@
 //! Halaman baca: dashboard, denyut jaringan, dan daftar teknisi (routes_dashboard.py).
 
-use crate::{db, onus, session, web, App};
+use crate::{db, olt, onus, session, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, Response, StatusCode},
 };
 use rusqlite::{Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    time::UNIX_EPOCH,
-};
+use std::{collections::HashMap, path::Path, time::UNIX_EPOCH};
 use time::OffsetDateTime;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -20,6 +16,7 @@ pub enum Page {
     Dashboard,
     Pulse(i64),
     Technicians,
+    Olt(i64, olt::OltPage),
 }
 
 /// None = bukan halaman yang dipindah, atau parameter tidak lazim (Python).
@@ -41,7 +38,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
                 Some(_) => None,
             }
         }
-        _ => None,
+        _ => olt::page(path, query).map(|(id, page)| Page::Olt(id, page)),
     }
 }
 
@@ -107,7 +104,7 @@ fn image(dir: &Path, name: &str) -> Option<u64> {
 }
 
 /// olt_images.resolve → (image_url, image_source)
-fn image_of(instance: &Path, id: i64, vendor: &str, model: &str) -> (Value, Value) {
+pub fn image_of(instance: &Path, id: i64, vendor: &str, model: &str) -> (Value, Value) {
     if let Some(v) = image(&instance.join("olt_images"), &id.to_string()) {
         return (json!(format!("/api/olt/{id}/image?v={v}")), json!("olt"));
     }
@@ -394,40 +391,53 @@ fn technicians(conn: &Connection) -> Sql<Value> {
 }
 
 /// Pengguna yang boleh membaca: ada dan tidak sedang wajib ganti sandi.
-fn reader(conn: &Connection, id: i64) -> Sql<bool> {
+/// → Some(boleh mengelola pengaturan OLT).
+fn reader(conn: &Connection, id: i64) -> Sql<Option<bool>> {
     Ok(conn
         .query_row(
-            "SELECT must_change_password FROM users WHERE id = ?1",
+            "SELECT u.must_change_password, u.is_super_admin, r.permissions
+             FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?1",
             [id],
-            |r| r.get::<_, Option<bool>>(0),
+            |r| {
+                let must_change = r.get::<_, Option<bool>>(0)?.unwrap_or(false);
+                let super_admin = r.get::<_, Option<bool>>(1)?.unwrap_or(false);
+                let permissions = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+                let manage = super_admin
+                    || permissions
+                        .split(',')
+                        .any(|p| matches!(p.trim(), "all_olt" | "settings_ip_olts"));
+                Ok((!must_change).then_some(manage))
+            },
         )
         .optional()?
-        .is_some_and(|must_change| !must_change.unwrap_or(false)))
+        .flatten())
 }
 
 pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Response<Body>> {
-    let secret = app.cfg.secret_key.clone()?;
-    let path = app.cfg.sqlite.clone()?;
-    let instance: PathBuf = app.cfg.instance.clone();
+    let cfg = app.cfg.clone();
+    let secret = cfg.secret_key.clone()?;
+    let path = cfg.sqlite.clone()?;
     let sess = session::verify(&secret, web::session_cookie(headers)?, web::now())?;
     let user_id = sess.user_id;
-    let result = tokio::task::spawn_blocking(move || -> Sql<Option<Value>> {
+    let result = tokio::task::spawn_blocking(move || -> Sql<Option<(StatusCode, Value)>> {
         let conn = db::open(&path)?;
-        if !reader(&conn, user_id)? {
+        let Some(can_manage) = reader(&conn, user_id)? else {
             return Ok(None);
-        }
-        Ok(Some(match page {
+        };
+        let body = match page {
+            Page::Olt(id, page) => return olt::render(&conn, &cfg, id, &page, can_manage),
             Page::AllOnus(q) => match onus::all(&conn, &q)? {
                 Some(body) => body,
                 None => return Ok(None),
             },
-            Page::Dashboard => dashboard(&conn, &instance)?,
+            Page::Dashboard => dashboard(&conn, &cfg.instance)?,
             Page::Pulse(hours) => pulse(&conn, hours, OffsetDateTime::now_utc())?,
             Page::Technicians => technicians(&conn)?,
-        }))
+        };
+        Ok(Some((StatusCode::OK, body)))
     })
     .await;
-    let body = match result {
+    let (status, body) = match result {
         Ok(Ok(body)) => body?,
         Ok(Err(e)) => {
             eprintln!("database: {e}");
@@ -440,7 +450,7 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     };
     let now = web::now();
     let cookie = web::set_session(&app.cfg, &sess.refreshed(&secret, now), sess.permanent, now);
-    Some(web::json(StatusCode::OK, &body, headers, Some(cookie)))
+    Some(web::json(status, &body, headers, Some(cookie)))
 }
 
 #[cfg(test)]

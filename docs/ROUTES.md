@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-17 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+25 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,7 +330,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | - |
 | GET | `/api/uptime/onu/<int:onu_id>` | - |
 
-## routes_olt_ports (0/33)
+## routes_olt_ports (4/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -338,13 +338,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/onu-type/<int:type_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/onu-type/add` | - |
 | GET | `/api/olt/<int:olt_id>/onu-types` | - |
-| GET | `/api/olt/<int:olt_id>/onu-types-full` | - |
+| GET | `/api/olt/<int:olt_id>/onu-types-full` | ya |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | - |
 | GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/optical` | - |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/toggle` | - |
 | GET | `/api/olt/<int:olt_id>/pon-ports` | - |
 | GET | `/api/olt/<int:olt_id>/pon-stats/<int:slot>` | - |
-| GET | `/api/olt/<int:olt_id>/pon-structure` | - |
+| GET | `/api/olt/<int:olt_id>/pon-structure` | ya |
 | GET | `/api/olt/<int:olt_id>/rack` | - |
 | POST | `/api/olt/<int:olt_id>/sla/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/sla/add` | - |
@@ -359,16 +359,16 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan/remove` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/refresh` | - |
-| GET | `/api/olt/<int:olt_id>/uplinks` | - |
+| GET | `/api/olt/<int:olt_id>/uplinks` | ya |
 | POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/rename` | - |
 | POST | `/api/olt/<int:olt_id>/vlan/create` | - |
 | GET | `/api/olt/<int:olt_id>/vlans` | - |
-| GET | `/api/olt/<int:olt_id>/vlans/db` | - |
+| GET | `/api/olt/<int:olt_id>/vlans/db` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (0/39)
+## routes_olt_settings (2/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -381,7 +381,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt-models/<key>/image` | - |
 | POST | `/api/olt-models/image` | - |
 | DELETE | `/api/olt/<int:olt_id>` | - |
-| GET | `/api/olt/<int:olt_id>` | - |
+| GET | `/api/olt/<int:olt_id>` | ya |
 | PUT | `/api/olt/<int:olt_id>` | - |
 | PUT | `/api/olt/<int:olt_id>/auto-backup` | - |
 | POST | `/api/olt/<int:olt_id>/backup-config` | - |
@@ -400,7 +400,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/image` | - |
 | POST | `/api/olt/<int:olt_id>/migrate-batch` | - |
 | GET | `/api/olt/<int:olt_id>/olt-logs` | - |
-| GET | `/api/olt/<int:olt_id>/onu-status-history` | - |
+| GET | `/api/olt/<int:olt_id>/onu-status-history` | ya |
 | POST | `/api/olt/<int:olt_id>/refresh-signal` | - |
 | DELETE | `/api/olt/<int:olt_id>/snmp-communities` | - |
 | GET | `/api/olt/<int:olt_id>/snmp-communities` | - |
@@ -412,7 +412,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/copy-config` | - |
 | POST | `/api/olt/migrate-cross-olt` | - |
 
-## routes_olt_spa_data (0/5)
+## routes_olt_spa_data (1/5)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -420,14 +420,14 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus` | - |
 | GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
 | GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
-| GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | - |
+| GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | ya |
 
-## routes_olt_sync (0/7)
+## routes_olt_sync (1/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/olt/<int:olt_id>/sync` | - |
-| GET | `/api/olt/<int:olt_id>/sync-history` | - |
+| GET | `/api/olt/<int:olt_id>/sync-history` | ya |
 | GET | `/api/olt/<int:olt_id>/sync-logs` | - |
 | GET | `/api/olt/<int:olt_id>/sync-status` | - |
 | POST | `/api/olt/<int:olt_id>/test-connection` | - |

@@ -1,143 +1,285 @@
-//! GET /api/auth/me (routes_auth.py::api_me).
-//!
-//! Hanya menjawab bila sesi sah dan pengguna ditemukan. Keadaan lain (belum
-//! login, database bukan SQLite, galat baca) dikembalikan None supaya Python
-//! yang memutuskan.
+//! /api/auth/me, /api/auth/login, /api/auth/logout (routes_auth.py).
 
-use crate::{config::Config, session};
+use crate::{db, password, session, web, App};
 use axum::{
-    body::Body,
-    http::{header, HeaderMap, HeaderValue, Response},
+    body::{to_bytes, Body},
+    http::{header, HeaderMap, Method, Request, Response, StatusCode},
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
-use std::{
-    path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{net::IpAddr, path::PathBuf, time::Instant};
 
-const CSP: &str = "default-src 'self'; \
-script-src 'self' https://static.cloudflareinsights.com https://unpkg.com; \
-style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; \
-font-src 'self' https://fonts.gstatic.com data:; \
-img-src 'self' data: blob: https:; \
-connect-src 'self' ws: wss: https:; \
-frame-ancestors 'none';";
+const MAX_LOGIN_BODY: usize = 64 * 1024;
+const INSTALLER_DEFAULT_PASSWORD: &str = "admin123";
 
-fn session_cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix("session="))
+/// Ada sesi sah: (sesi, secret, path database).
+fn current(app: &App, headers: &HeaderMap) -> Option<(session::Session, String, PathBuf)> {
+    let secret = app.cfg.secret_key.clone()?;
+    let path = app.cfg.sqlite.clone()?;
+    let sess = session::verify(&secret, web::session_cookie(headers)?, web::now())?;
+    Some((sess, secret, path))
 }
 
-fn or_default(v: Option<String>, default: &str) -> String {
-    v.filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default.into())
-}
-
-fn load_me(db: &Path, user_id: i64) -> rusqlite::Result<Option<Value>> {
-    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
-    conn.execute_batch("PRAGMA query_only = ON")?;
-    let config = |key: &str, default: &str| -> rusqlite::Result<Option<String>> {
-        Ok(conn
-            .query_row(
-                "SELECT value FROM system_config WHERE key = ?1",
-                [key],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .unwrap_or_else(|| Some(default.to_string())))
-    };
-    let name = config("nms_name", "Salfanet NMS")?;
-    let logo = config("nms_logo_url", "")?.filter(|s| !s.is_empty());
-    conn.query_row(
-        "SELECT u.id, u.full_name, u.username, r.name, r.permissions, u.is_super_admin,
-                u.must_change_password, u.theme, u.language, u.phone
-         FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?1",
-        [user_id],
-        |r| {
-            let role: Option<String> = r.get(3)?;
-            let permissions: Vec<String> = match &role {
-                Some(_) => r
-                    .get::<_, String>(4)?
-                    .split(',')
-                    .map(String::from)
-                    .collect(),
-                None => Vec::new(),
-            };
-            Ok(json!({"user": {
-                "id": r.get::<_, i64>(0)?,
-                "full_name": r.get::<_, String>(1)?,
-                "username": r.get::<_, String>(2)?,
-                "role": role.unwrap_or_else(|| "User".into()),
-                "permissions": permissions,
-                "sidebar_name": name,
-                "logo_url": logo,
-                "is_super_admin": r.get::<_, Option<bool>>(5)?,
-                "must_change_password": r.get::<_, Option<bool>>(6)?.unwrap_or(false),
-                "theme": or_default(r.get(7)?, "system"),
-                "language": or_default(r.get(8)?, "id"),
-                "phone": r.get::<_, Option<String>>(9)?.unwrap_or_default(),
-            }}))
-        },
-    )
-    .optional()
-}
-
-pub async fn me(cfg: &Config, headers: &HeaderMap) -> Option<Response<Body>> {
-    let secret = cfg.secret_key.as_deref()?;
-    let db = cfg.sqlite.clone()?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let sess = session::verify(secret, session_cookie(headers)?, now)?;
+/// None = bukan sesi sah atau tidak bisa dibaca; Python yang memutuskan.
+pub async fn me(app: &App, headers: &HeaderMap) -> Option<Response<Body>> {
+    let (sess, secret, path) = current(app, headers)?;
     let user_id = sess.user_id;
-    let body = match tokio::task::spawn_blocking(move || load_me(&db, user_id)).await {
-        Ok(Ok(found)) => found?,
+    let user = blocking(move || db::user_json(&db::open(&path)?, user_id)).await??;
+    let now = web::now();
+    let cookie = web::set_session(&app.cfg, &sess.refreshed(&secret, now), sess.permanent, now);
+    Some(web::json(
+        StatusCode::OK,
+        &json!({ "user": user }),
+        headers,
+        Some(cookie),
+    ))
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> rusqlite::Result<T> + Send + 'static,
+) -> Option<T> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(v)) => Some(v),
         Ok(Err(e)) => {
-            eprintln!("/api/auth/me dibaca Python saja: {e}");
-            return None;
+            eprintln!("database: {e}");
+            None
         }
-        Err(_) => return None,
+        Err(e) => {
+            eprintln!("database: {e}");
+            None
+        }
+    }
+}
+
+pub async fn logout(app: &App, headers: &HeaderMap, peer: IpAddr) -> Option<Response<Body>> {
+    // Tanpa header ini Python menolak (CSRF); biarkan Python yang menjawab.
+    headers.get("x-requested-with").filter(|v| !v.is_empty())?;
+    let (sess, _, path) = current(app, headers)?;
+    let client = web::client(headers, peer);
+    blocking(move || {
+        let mut conn = db::open(&path)?;
+        let Some(user) = db::user_json(&conn, sess.user_id)? else {
+            return Ok(None);
+        };
+        let name = user["username"].as_str().unwrap_or_default().to_string();
+        let entry = db::Entry {
+            actor: Some((sess.user_id, &name)),
+            username: None,
+            action: "logout",
+            category: "auth",
+            target: &name,
+            detail: &format!("User {name} logged out"),
+        };
+        if let Err(e) = db::log_action(&mut conn, &client, &entry) {
+            eprintln!("log aktivitas: {e}");
+        }
+        Ok(Some(()))
+    })
+    .await??;
+    Some(web::json(
+        StatusCode::OK,
+        &json!({ "success": true }),
+        headers,
+        Some(web::delete_session(&app.cfg)),
+    ))
+}
+
+/// Login ditangani Rust bila syaratnya lengkap. Sekali ditangani Rust, tidak
+/// ada permintaan login yang diteruskan ke Python: hitungan percobaan gagal
+/// harus satu tempat.
+pub fn native_login(app: &App) -> bool {
+    app.cfg.secret_key.is_some() && app.cfg.sqlite.is_some() && !app.cfg.redis
+}
+
+fn fail(headers: &HeaderMap, status: StatusCode, message: &str) -> Response<Body> {
+    web::json(
+        status,
+        &json!({ "success": false, "message": message }),
+        headers,
+        None,
+    )
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
+}
+
+pub async fn login(app: &App, req: Request<Body>, peer: IpAddr) -> Response<Body> {
+    debug_assert_eq!(req.method(), Method::POST);
+    let (parts, body) = req.into_parts();
+    let headers = parts.headers;
+    let Ok(raw) = to_bytes(body, MAX_LOGIN_BODY).await else {
+        return fail(
+            &headers,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Permintaan terlalu besar",
+        );
     };
+    let data: Option<Value> = is_json(&headers)
+        .then(|| serde_json::from_slice(&raw).ok())
+        .flatten();
+    let field = |name: &str| {
+        data.as_ref()
+            .and_then(|d| d.get(name))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let (username, pass) = (field("username"), field("password"));
 
-    let mut cookie = format!("session={}", sess.refreshed(secret, now));
-    if sess.permanent {
-        let until = UNIX_EPOCH + Duration::from_secs(now + session::LIFETIME_SECS);
-        cookie.push_str(&format!("; Expires={}", httpdate::fmt_http_date(until)));
-    }
-    if cfg.cookie_secure {
-        cookie.push_str("; Secure");
-    }
-    cookie.push_str("; HttpOnly; Path=/; SameSite=");
-    cookie.push_str(&cfg.cookie_samesite);
+    let (Some(secret), Some(path)) = (app.cfg.secret_key.clone(), app.cfg.sqlite.clone()) else {
+        return fail(
+            &headers,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal server error",
+        );
+    };
+    let client = web::client(&headers, peer);
+    let ip = client.ip.clone();
+    // Pengguna yang masih login di browser ini ikut tercatat, seperti di Python.
+    let existing = current(app, &headers).map(|c| c.0.user_id);
 
-    let mut res = Response::builder()
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-frame-options", "DENY")
-        .header("x-content-type-options", "nosniff")
-        .header("x-xss-protection", "1; mode=block")
-        .header("referrer-policy", "strict-origin-when-cross-origin")
-        .header(
-            "permissions-policy",
-            "geolocation=(self), microphone=(self), camera=()",
-        )
-        .header("content-security-policy", CSP)
-        .header("cache-control", "no-cache, no-store, must-revalidate")
-        .header("cdn-cache-control", "no-cache, no-store, must-revalidate")
-        .header("vary", "Cookie")
-        .header("x-nms-engine", "rust")
-        .header(header::SET_COOKIE, HeaderValue::from_str(&cookie).ok()?);
-    if headers
-        .get("x-forwarded-proto")
-        .is_some_and(|v| v == "https")
-    {
-        res = res.header(
-            "strict-transport-security",
-            "max-age=31536000; includeSubDomains",
+    if let Err(retry) = app.limiter.check(&ip, Instant::now()) {
+        let name: String = username.chars().take(80).collect();
+        blocking(move || {
+            let mut conn = db::open(&path)?;
+            let actor = actor_name(&conn, existing)?;
+            db::log_action(
+                &mut conn,
+                &client,
+                &db::Entry {
+                    actor: actor.as_ref().map(|(i, n)| (*i, n.as_str())),
+                    username: Some(&name),
+                    action: "login_blocked",
+                    category: "auth",
+                    target: &name,
+                    detail: &format!(
+                        "Login diblokir sementara ({retry} dtk) — terlalu banyak percobaan gagal"
+                    ),
+                },
+            )
+        })
+        .await;
+        return web::json(
+            StatusCode::TOO_MANY_REQUESTS,
+            &json!({
+                "success": false,
+                "error_code": "rate_limited",
+                "retry_after": retry,
+                "message": format!("Too many login attempts. Please try again in {retry} seconds."),
+            }),
+            &headers,
+            None,
         );
     }
-    res.body(Body::from(body.to_string())).ok()
+    if data.is_none() {
+        return fail(&headers, StatusCode::BAD_REQUEST, "JSON tidak valid");
+    }
+
+    // Penghitung dinaikkan sebelum hash sandi (lambat) dihitung, supaya
+    // permintaan serentak tidak bisa melewati batas.
+    app.limiter.fail(&ip, Instant::now());
+    let attempt = blocking(move || {
+        let mut conn = db::open(&path)?;
+        let actor = actor_name(&conn, existing)?;
+        let actor = actor.as_ref().map(|(i, n)| (*i, n.as_str()));
+        let found = db::find_login(&conn, &username)?;
+        let valid = match &found {
+            Some(u) => password::verify(&u.password_hash, &pass).unwrap_or_else(|| {
+                eprintln!("format hash sandi tidak dikenal untuk pengguna id {}", u.id);
+                false
+            }),
+            None => false,
+        };
+        let known = found.is_some();
+        let mut record = |e: db::Entry| {
+            if let Err(err) = db::log_action(&mut conn, &client, &e) {
+                eprintln!("log aktivitas: {err}");
+            }
+        };
+        let Some(user) = found.filter(|_| valid) else {
+            let name: String = username.chars().take(80).collect();
+            record(db::Entry {
+                actor,
+                username: Some(&name),
+                action: "login_failed",
+                category: "auth",
+                target: &name,
+                detail: if known {
+                    "Password salah"
+                } else {
+                    "Username tidak dikenal"
+                },
+            });
+            return Ok(None);
+        };
+        if pass == INSTALLER_DEFAULT_PASSWORD && !user.must_change_password {
+            db::require_password_change(&db::open(&path)?, user.id)?;
+            record(db::Entry {
+                actor,
+                username: None,
+                action: "default_password_flagged",
+                category: "security",
+                target: &user.username,
+                detail: "Login with installer default password — password change required",
+            });
+        }
+        record(db::Entry {
+            actor: Some((user.id, &user.username)),
+            username: None,
+            action: "login",
+            category: "auth",
+            target: &user.username,
+            detail: &format!("User {} logged in", user.username),
+        });
+        db::user_json(&db::open(&path)?, user.id)
+    })
+    .await;
+
+    match attempt {
+        Some(Some(mut user)) => {
+            app.limiter.clear(&ip);
+            let id = user["id"].as_i64().unwrap_or_default();
+            if let Some(map) = user.as_object_mut() {
+                map.remove("phone");
+            }
+            let now = web::now();
+            let value = session::login(&secret, id, &web::identifier(&headers, peer), now);
+            web::json(
+                StatusCode::OK,
+                &json!({ "success": true, "user": user }),
+                &headers,
+                Some(web::set_session(&app.cfg, &value, true, now)),
+            )
+        }
+        Some(None) => web::json(
+            StatusCode::UNAUTHORIZED,
+            &json!({
+                "success": false,
+                "error_code": "invalid_credentials",
+                "message": "Invalid credentials",
+            }),
+            &headers,
+            None,
+        ),
+        None => fail(
+            &headers,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal server error",
+        ),
+    }
+}
+
+fn actor_name(
+    conn: &rusqlite::Connection,
+    id: Option<i64>,
+) -> rusqlite::Result<Option<(i64, String)>> {
+    let Some(id) = id else { return Ok(None) };
+    Ok(db::user_json(conn, id)?.and_then(|u| u["username"].as_str().map(|n| (id, n.to_string()))))
 }

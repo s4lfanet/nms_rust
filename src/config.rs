@@ -11,6 +11,8 @@ pub struct Config {
     pub sqlite: Option<PathBuf>,
     pub cookie_secure: bool,
     pub cookie_samesite: String,
+    /// Dengan Redis, hitungan percobaan login dipegang Python.
+    pub redis: bool,
 }
 
 pub fn parse_env_file(text: &str) -> HashMap<String, String> {
@@ -50,6 +52,7 @@ impl Config {
                 .is_none()
                 .then(|| data_dir.join("instance").join("nms.db")),
             cookie_secure: get("SESSION_COOKIE_SECURE").is_none_or(|v| v == "1"),
+            redis: get("REDIS_URL").is_some(),
             cookie_samesite: get("SESSION_COOKIE_SAMESITE").unwrap_or_else(|| "Lax".into()),
         })
     }

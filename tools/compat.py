@@ -3,6 +3,7 @@
 
 Pakai: tools/compat.py <folder nms-ztec320> <biner salfanet-nms>
 """
+import base64
 import http.client
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 PY, WS, RS = 5611, 8611, 5612
@@ -55,6 +57,102 @@ def same_me(cookie, label):
         assert ph.get(name) == rh.get(name), (label, name, ph.get(name), rh.get(name))
     print('OK', label)
     return rh['set-cookie'].split(';')[0]
+
+
+def session_data(set_cookie):
+    value = set_cookie.split(';')[0].split('=', 1)[1]
+    packed = value.startswith('.')
+    part = value.lstrip('.').split('.')[0]
+    raw = base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))
+    return json.loads(zlib.decompress(raw) if packed else raw)
+
+
+def log_rows(db, after):
+    return db.execute('SELECT action, category, target, detail, username, user_id, ip_address, '
+                      'ip_country, user_agent FROM action_logs WHERE id > ? ORDER BY id', (after,)).fetchall()
+
+
+def last_log(db):
+    return db.execute('SELECT COALESCE(MAX(id), 0) FROM action_logs').fetchone()[0]
+
+
+def login_tests(db, source, env):
+    """Skenario yang sama dijalankan di Python dan Rust; jawaban dan log harus sama."""
+    weak = 'admin' + '123'
+    good = '-'.join(['uji', 'sandi', 'lama'])
+    from werkzeug.security import generate_password_hash
+    for name, method in (('scryptuser', 'scrypt'), ('pbkuser', 'pbkdf2:sha256:1000')):
+        db.execute('INSERT OR REPLACE INTO users(full_name, username, password_hash, is_super_admin, '
+                   'must_change_password) VALUES (?, ?, ?, 0, 0)',
+                   (name, name, generate_password_hash(good, method=method)))
+    db.execute("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
+    db.commit()
+
+    def run(port):
+        head = {'X-Forwarded-For': '127.0.0.1', 'CF-Connecting-IP': '198.51.100.7',
+                'CF-IPCountry': 'ID', 'User-Agent': "uji 'agen'"}
+        mark = last_log(db)
+        out = []
+
+        def call(method, path, cookie=None, body=None, extra=None):
+            status, headers, data = request(port, method, path, cookie, body, dict(head, **(extra or {})))
+            try:
+                data = json.loads(data)
+            except ValueError:
+                pass
+            return status, headers, data
+
+        def login(user, password, path='/api/auth/login'):
+            return call('POST', path, body={'username': user, 'password': password})
+
+        for user, password in (('scryptuser', good), ('pbkuser', good)):
+            status, headers, data = login(user, password)
+            assert status == 200, (port, user, status, data)
+            out.append((status, data, session_data(headers['set-cookie'])))
+        cookie = headers['set-cookie'].split(';')[0]
+        assert request(PY, 'GET', '/api/auth/me', cookie, headers=head)[0] == 200, 'Python menolak cookie'
+
+        status, headers, data = call('POST', '/api/auth/logout', cookie)
+        out.append((status, data))  # tanpa X-Requested-With
+        status, headers, data = call('POST', '/api/auth/logout', cookie,
+                                     extra={'X-Requested-With': 'uji'})
+        # Python menyisakan sesi kosong, Rust menghapus cookie: keduanya tanpa pengguna
+        assert (headers['set-cookie'].startswith('session=;')
+                or '_user_id' not in session_data(headers['set-cookie'])), headers
+        out.append((status, data))
+        out.append(call('POST', '/api/auth/logout', extra={'X-Requested-With': 'uji'})[0])
+
+        status, _, data = login('admin', weak)
+        assert status == 200 and data['user']['must_change_password'], data
+        out.append(data['user']['must_change_password'])
+        db.execute("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
+        db.commit()
+
+        # lima gagal lalu diblokir, termasuk lewat jalur ter-encode dan sandi yang benar
+        for user in ('admin', 'tidakada', 'admin', 'tidakada', 'admin'):
+            status, _, data = login(user, 'salah')
+            out.append((status, data))
+        for path in ('/api/auth/login', '/api/auth/%6Cogin'):
+            status, _, data = login('scryptuser', good, path)
+            assert status == 429 and 880 < data['retry_after'] <= 900, (port, path, status, data)
+            out.append((status, data['error_code']))
+        rows = [tuple('(diblokir)' if isinstance(v, str) and v.startswith('Login diblokir') else v
+                      for v in row) for row in log_rows(db, mark)]
+        return out, rows
+
+    python, rust = run(PY), run(RS)
+    for i, (a, b) in enumerate(zip(python[0], rust[0])):
+        assert a == b, ('jawaban beda', i, a, b)
+    assert len(python[0]) == len(rust[0])
+    assert python[1] == rust[1], ('log beda', python[1], rust[1])
+    print(f'OK login/logout sama ({len(rust[0])} jawaban, {len(rust[1])} baris log)')
+
+    check = ('from app import app\nfrom audit_chain import verify_chain\n'
+             'with app.app_context():\n    r = verify_chain()\n    print("CHAIN", r["verified"], r["detail"])')
+    done = subprocess.run([sys.executable, '-c', check], cwd=source, env=env,
+                          capture_output=True, text=True, timeout=120)
+    assert 'CHAIN True' in done.stdout, (done.stdout, done.stderr[-2000:])
+    print('OK rantai hash log aktivitas diverifikasi Python')
 
 
 def main():
@@ -103,6 +201,8 @@ def main():
             rs, _, rb = request(RS, 'GET', '/api/auth/me', bad)
             assert ps == rs == 401 and json.loads(pb) == json.loads(rb), (label, ps, rs)
             print('OK', label)
+
+        login_tests(db, source, env)
 
         db.execute('DELETE FROM users')
         db.commit()

@@ -3,8 +3,12 @@
 
 mod auth;
 mod config;
+mod db;
+mod limit;
+mod password;
 mod proxy;
 mod session;
+mod web;
 
 use axum::{
     extract::{ConnectInfo, Request, State},
@@ -14,9 +18,10 @@ use axum::{
 };
 use std::{net::SocketAddr, sync::Arc};
 
-struct App {
+pub struct App {
     cfg: config::Config,
     client: proxy::HttpClient,
+    limiter: limit::Limiter,
 }
 
 async fn handle(
@@ -26,12 +31,29 @@ async fn handle(
 ) -> Response {
     // Header proxy dibersihkan sebelum rute mana pun membacanya.
     proxy::client_headers(req.headers_mut(), peer.ip());
-    if req.method() == Method::GET && req.uri().path() == "/api/auth/me" {
-        if let Some(res) = auth::me(&app.cfg, req.headers()).await {
-            return res;
+    // Flask mencocokkan jalur setelah percent-decoding; ikuti, supaya
+    // "/api/auth/%6Cogin" tidak lolos ke Python dengan hitungan login terpisah.
+    let path = percent_encoding::percent_decode_str(req.uri().path())
+        .decode_utf8_lossy()
+        .into_owned();
+    let ip = peer.ip();
+    match (req.method(), path.as_str()) {
+        (&Method::GET, "/api/auth/me") => {
+            if let Some(res) = auth::me(&app, req.headers()).await {
+                return res;
+            }
         }
+        (&Method::POST, "/api/auth/logout") => {
+            if let Some(res) = auth::logout(&app, req.headers(), ip).await {
+                return res;
+            }
+        }
+        (&Method::POST, "/api/auth/login") if auth::native_login(&app) => {
+            return auth::login(&app, req, ip).await;
+        }
+        _ => {}
     }
-    proxy::forward(&app.client, &app.cfg.backend, peer.ip(), req).await
+    proxy::forward(&app.client, &app.cfg.backend, ip, req).await
 }
 
 #[tokio::main]
@@ -59,6 +81,7 @@ async fn main() {
     let app = Arc::new(App {
         cfg,
         client: proxy::client(),
+        limiter: limit::Limiter::default(),
     });
     let router = Router::new().fallback(handle).with_state(app);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();

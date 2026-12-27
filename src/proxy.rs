@@ -99,6 +99,12 @@ pub async fn forward(
     }
 }
 
+pub fn bad_request() -> Response<Body> {
+    let mut res = Response::new(Body::empty());
+    *res.status_mut() = StatusCode::BAD_REQUEST;
+    res
+}
+
 fn unavailable() -> Response<Body> {
     let mut res = Response::new(Body::from(
         r#"{"success":false,"message":"NMS backend tidak terjangkau"}"#,

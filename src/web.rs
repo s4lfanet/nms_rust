@@ -100,6 +100,17 @@ pub fn json(
     res
 }
 
+pub fn is_json(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
+}
+
 /// Werkzeug membaca header sebagai Latin-1.
 pub fn latin1(headers: &HeaderMap, name: &str) -> Option<String> {
     headers

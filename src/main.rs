@@ -17,7 +17,7 @@ mod web;
 use axum::{
     body::{to_bytes, Body},
     extract::{ConnectInfo, Request, State},
-    http::{header, Method},
+    http::{header, Method, StatusCode},
     response::Response,
     Router,
 };
@@ -43,6 +43,11 @@ async fn handle(
         .into_owned();
     let ip = peer.ip();
     match (req.method(), path.as_str()) {
+        // Untuk memeriksa dari installer/browser bahwa permintaan lewat Rust.
+        (&Method::GET, "/api/rust/status") => {
+            let body = serde_json::json!({"engine": "rust", "version": env!("CARGO_PKG_VERSION")});
+            return web::json(StatusCode::OK, &body, req.headers(), None);
+        }
         (&Method::GET, "/api/auth/me") => {
             if let Some(res) = auth::me(&app, req.headers()).await {
                 return res;

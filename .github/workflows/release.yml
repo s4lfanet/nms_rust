@@ -1,0 +1,24 @@
+name: Release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # 22.04 supaya binary juga jalan di Ubuntu 22.04 dan 24.04.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - run: |
+          mkdir dist
+          cp target/release/salfanet-nms dist/salfanet-nms-linux-x86_64
+          cd dist && sha256sum salfanet-nms-linux-x86_64 > salfanet-nms-linux-x86_64.sha256
+      - run: |
+          gh release create "build-${GITHUB_RUN_NUMBER}" dist/* --target "$GITHUB_SHA" --latest \
+            --title "Build ${GITHUB_RUN_NUMBER}" --notes "Build otomatis dari ${GITHUB_SHA}"
+        env:
+          GH_TOKEN: ${{ github.token }}

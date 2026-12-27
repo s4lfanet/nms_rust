@@ -10,8 +10,11 @@ Penulisan ulang [Salfanet NMS](https://github.com/s4lfanet/nms-ztec320) ke Rust,
 Rute yang sudah dipindah dijawab Rust. Sisanya diteruskan apa adanya ke Python.
 Keduanya memakai database dan cookie sesi yang sama.
 
-Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Saat ini baru `GET /api/auth/me`,
-dan hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
+Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Sudah dipindah: login, logout, dan
+`/api/auth/me`. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
+
+Catatan login: hitungan percobaan gagal dipegang Rust di memori, jadi ikut kosong bila
+server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
 
 ## Menjalankan untuk uji
 

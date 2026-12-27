@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-1 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+3 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -89,12 +89,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/v1/tokens` | - |
 | POST | `/api/v1/tokens/<int:token_id>/revoke` | - |
 
-## routes_auth (1/4)
+## routes_auth (3/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| POST | `/api/auth/login` | - |
-| POST | `/api/auth/logout` | - |
+| POST | `/api/auth/login` | ya |
+| POST | `/api/auth/logout` | ya |
 | GET | `/api/auth/me` | ya |
 | GET | `/logout` | - |
 

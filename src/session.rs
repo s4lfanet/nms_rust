@@ -73,6 +73,17 @@ pub fn verify(secret: &str, cookie: &str, now: u64) -> Option<Session> {
     })
 }
 
+/// Sesi baru seperti login_user(): pengguna, _fresh, _id, permanent.
+pub fn login(secret: &str, user_id: i64, identifier: &str, now: u64) -> String {
+    let json = serde_json::json!({
+        "_fresh": true,
+        "_id": identifier,
+        "_permanent": true,
+        "_user_id": user_id.to_string(),
+    });
+    sign(secret, &B64.encode(json.to_string()), now)
+}
+
 impl Session {
     /// Isi sesi tidak diubah; hanya waktunya diperbarui (SESSION_REFRESH_EACH_REQUEST).
     pub fn refreshed(&self, secret: &str, now: u64) -> String {

@@ -6,6 +6,7 @@ mod auth;
 mod config;
 mod db;
 mod limit;
+mod onus;
 mod pages;
 mod password;
 mod proxy;

@@ -287,12 +287,50 @@ def seed_olts(db):
     insert('olt_cards', olt_id=first, slot=1, card_type='GTGH', status='InService', total_ports=16,
            ports_up=3, temperature=38.0)
     insert('olt_uplinks', olt_id=first)
+    seed_onu_details(db, insert, ago, first)
     insert('roles', id=950, name='Teknisi uji', permissions='view_onus, receive_alerts')
     db.execute("UPDATE users SET role_id = 950, is_super_admin = 0, must_change_password = 0 "
                "WHERE username = 'kelola'")
     insert('users', full_name='Tek', username='tek-uji', password_hash='-', role_id=950,
            is_super_admin=0, phone='08')
     db.commit()
+
+
+def seed_onu_details(db, insert, ago, olt):
+    """Sinyal, serial, teknisi, ODP, anomali, kartu dan port untuk daftar Semua ONU."""
+    onus = [r[0] for r in db.execute('SELECT id FROM onus WHERE olt_id = ? ORDER BY id', (olt,))]
+    signals = [-18.5, -21.0, -26.2, -27.9, -30.1, None, -101.0, -24.99, -25.0, None]
+    serials = ['ZTEG0001', 'zteg0002', 'FHTT0003', 'HWTC0004', 'ALCL0005', 'ABCD0006',
+               'ZTEG0007', 'HWTC0008', '', 'XPON0010']
+    for n, (onu, rx, sn) in enumerate(zip(onus, signals, serials)):
+        db.execute('UPDATE onus SET onu_rx_power = ?, rx_power = ?, serial_number = ?, description = ?, '
+                   'pppoe = ?, actual_type = ?, distance = ?, port = ?, last_seen = ?, last_online = ? '
+                   'WHERE id = ?', (rx, None if rx is None else rx - 1.5, sn, f'rumah {10 - n}',
+                                    f'user{n:02d}@net', f'F60{n}', 100 + n * 7, 1 + n % 3,
+                                    ago(minutes=n), '2026-12-01 10:00:00.000000', onu))
+    tech = db.execute("SELECT id FROM users WHERE username = 'kelola'").fetchone()[0]
+    db.execute('UPDATE onus SET technician_id = ? WHERE id = ?', (tech, onus[0]))
+    odp = insert('ftth_odp', name='ODP Uji')
+    insert('ftth_odp_port', odp_id=odp, port_number=3, onu_id=onus[1], customer_name='Budi',
+           customer_phone='0800')
+    insert('onu_anomaly', onu_id=onus[2], olt_id=olt, metric='onu_rx', baseline=-20.0,
+           current=-26.0, delta=6.0, detected_at='2026-12-01 10:00:00.000000')
+    insert('olt_pon_ports', olt_id=olt, port_number=1, port_name='gpon-olt_1/1/1')
+    insert('olt_cards', olt_id=olt, slot=3, card_type='SMXA', status='InService', total_ports=0)
+
+
+ONU_QUERIES = [
+    '', 'page=2&page_size=3', 'page=99', 'page_size=500', 'olt=901', 'olt=902', 'olt=12345',
+    'olt=901&pon=1/1/2', 'olt=901&pon=slot/1', 'olt=901&pon=ngawur', 'pon=1/1/2',
+    'status=online', 'status=problem', 'status=aneh',
+    'signal=green', 'signal=yellow', 'signal=red', 'signal=na', 'signal=los_na', 'signal=anomaly',
+    'signal=ungu', 'vendor=zte', 'vendor=huawei', 'vendor=other',
+    'search=ONU1', 'search=rumah+3', 'search=olt+a', 'search=user0', 'search=tidak-ada', 'search=%25',
+    'sort_by=name', 'sort_by=name&sort_dir=desc', 'sort_by=rx_onu', 'sort_by=rx_onu&sort_dir=desc',
+    'sort_by=distance&sort_dir=desc&page_size=4', 'sort_by=description', 'sort_by=status',
+    'sort_by=status&sort_dir=desc', 'sort_by=sn', 'sort_by=ngawur',
+    'olt=901&status=los&vendor=zte&signal=red&search=onu',
+]
 
 
 def page_tests(db, source):
@@ -310,6 +348,27 @@ def page_tests(db, source):
                                         body={'username': 'admin', 'password': '-'.join(['uji', 'admin', 'baru'])})
         assert status == 200, data
         cookie = headers['set-cookie'].split(';')[0]
+        def onu_same(query):
+            path = '/api/all-onus?' + query
+            ps, _, pb = request(PY, 'GET', path, cookie)
+            rs, rh, rb = request(RS, 'GET', path, cookie)
+            assert ps == rs == 200, (path, ps, rs, pb[:300])
+            assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
+            a, b = json.loads(pb), json.loads(rb)
+            for key in a:
+                assert a[key] == b[key], (path, key, a[key], b[key])
+            assert a.keys() == b.keys(), path
+
+        for query in ONU_QUERIES:
+            onu_same(query)
+        db.execute("INSERT INTO system_config(key, value) VALUES ('rx_color_ranges', ?)", (json.dumps(
+            [{'min': -22.5, 'max': 0, 'color': 'hijau'}, {'min': -27, 'max': -22.5, 'label': 'Tengah'}]),))
+        db.commit()
+        for query in ('', 'signal=hijau', 'signal=gray', 'olt=901&signal=hijau'):
+            onu_same(query)
+        db.execute("DELETE FROM system_config WHERE key = 'rx_color_ranges'")
+        db.commit()
+        print(f'OK sama /api/all-onus ({len(ONU_QUERIES) + 4} variasi)')
         time_keys = ('start', 'buckets')
         for path in ('/api/dashboard?nocache=1', '/api/technicians', '/api/dashboard/pulse',
                      '/api/dashboard/pulse?hours=3', '/api/dashboard/pulse?hours=500'):

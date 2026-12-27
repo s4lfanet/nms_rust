@@ -1,6 +1,6 @@
 //! Halaman baca: dashboard, denyut jaringan, dan daftar teknisi (routes_dashboard.py).
 
-use crate::{db, session, web, App};
+use crate::{db, onus, session, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, Response, StatusCode},
@@ -14,8 +14,9 @@ use std::{
 };
 use time::OffsetDateTime;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Page {
+    AllOnus(onus::Query),
     Dashboard,
     Pulse(i64),
     Technicians,
@@ -26,6 +27,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
     match path {
         "/api/dashboard" => Some(Page::Dashboard),
         "/api/technicians" => Some(Page::Technicians),
+        "/api/all-onus" => onus::Query::parse(query).map(Page::AllOnus),
         "/api/dashboard/pulse" => {
             let hours = query
                 .into_iter()
@@ -415,6 +417,10 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
             return Ok(None);
         }
         Ok(Some(match page {
+            Page::AllOnus(q) => match onus::all(&conn, &q)? {
+                Some(body) => body,
+                None => return Ok(None),
+            },
             Page::Dashboard => dashboard(&conn, &instance)?,
             Page::Pulse(hours) => pulse(&conn, hours, OffsetDateTime::now_utc())?,
             Page::Technicians => technicians(&conn)?,

@@ -9,6 +9,8 @@ pub struct Config {
     pub secret_key: Option<String>,
     /// None = bukan SQLite (PostgreSQL), semua rute diteruskan ke Python.
     pub sqlite: Option<PathBuf>,
+    /// Folder `instance` Flask (foto OLT). Di server NMS sama dengan data_dir/instance.
+    pub instance: PathBuf,
     pub cookie_secure: bool,
     pub cookie_samesite: String,
     /// Dengan Redis, hitungan percobaan login dipegang Python.
@@ -48,6 +50,8 @@ impl Config {
                 .map_err(|e| format!("NMS_RUST_LISTEN {listen}: {e}"))?,
             backend: get("NMS_PYTHON_BACKEND").unwrap_or_else(|| "127.0.0.1:5000".into()),
             secret_key: get("SECRET_KEY"),
+            instance: get("NMS_INSTANCE_DIR")
+                .map_or_else(|| data_dir.join("instance"), PathBuf::from),
             sqlite: get("DATABASE_URL")
                 .is_none()
                 .then(|| data_dir.join("instance").join("nms.db")),

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-13 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+16 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -118,16 +118,16 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/cloudflare/status` | - |
 | POST | `/api/cloudflare/stop` | - |
 
-## routes_dashboard (0/6)
+## routes_dashboard (3/6)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/all-onus` | - |
 | GET | `/api/all-onus/export` | - |
-| GET | `/api/dashboard` | - |
-| GET | `/api/dashboard/pulse` | - |
+| GET | `/api/dashboard` | ya |
+| GET | `/api/dashboard/pulse` | ya |
 | GET | `/api/search` | - |
-| GET | `/api/technicians` | - |
+| GET | `/api/technicians` | ya |
 
 ## routes_downdetector (0/14)
 

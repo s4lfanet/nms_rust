@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PY, WS, RS = 5611, 8611, 5612
@@ -260,6 +261,75 @@ def admin_tests(db):
     print(f'OK user/role/profil sama ({len(rust[0])} jawaban, {len(rust[1])} baris log, isi database)')
 
 
+def seed_olts(db):
+    """OLT, ONU, kartu, fan, uplink, dan riwayat status untuk halaman baca."""
+    def insert(table, **values):
+        for column, kind, notnull, default in [(r[1], r[2].upper(), r[3], r[4])
+                                               for r in db.execute(f'PRAGMA table_info({table})')]:
+            if notnull and default is None and column not in values and column != 'id':
+                values[column] = 0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else ''
+        names = ', '.join(values)
+        marks = ', '.join('?' * len(values))
+        return db.execute(f'INSERT INTO {table} ({names}) VALUES ({marks})', list(values.values())).lastrowid
+
+    ago = lambda **kw: (datetime.now(timezone.utc) - timedelta(**kw)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    first = insert('olts', id=901, name='OLT A', ip_address='10.0.0.1', vendor='zte', model='ZXA10 C320',
+                   is_online=1, temperature=41.5, last_sync='2026-12-01 10:00:00.000000', uptime=99,
+                   polling_interval=0, connection_status='connected', snmp_status='connected')
+    insert('olts', id=902, name='OLT B', ip_address='10.0.0.2', vendor='', model='', is_online=0)
+    states = ['online'] * 5 + ['los', 'los', 'dyinggasp', 'offline', 'aneh']
+    for i, status in enumerate(states, 1):
+        onu = insert('onus', olt_id=first, name=f'onu{i}', status=status, frame=1, slot=1, port=1, onu_id=i)
+        if i <= 4:
+            insert('onu_status_history', onu_id=onu, olt_id=first, created_at=ago(hours=i, minutes=20),
+                   old_status='online' if i % 2 else 'los', new_status='los' if i % 2 else 'online')
+    insert('fans', olt_id=first, fan_number=1, status='online', rpm=3000, speed_level='Standard')
+    insert('olt_cards', olt_id=first, slot=1, card_type='GTGH', status='InService', total_ports=16,
+           ports_up=3, temperature=38.0)
+    insert('olt_uplinks', olt_id=first)
+    insert('roles', id=950, name='Teknisi uji', permissions='view_onus, receive_alerts')
+    db.execute("UPDATE users SET role_id = 950, is_super_admin = 0, must_change_password = 0 "
+               "WHERE username = 'kelola'")
+    insert('users', full_name='Tek', username='tek-uji', password_hash='-', role_id=950,
+           is_super_admin=0, phone='08')
+    db.commit()
+
+
+def page_tests(db, source):
+    """Halaman baca: isi jawaban harus sama persis."""
+    seed_olts(db)
+    images = source / 'instance'
+    made = []
+    for path in (images / 'olt_images' / '902.jpg', images / 'olt_model_images' / 'zte--zxa10-c320.png'):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_bytes(b'uji')
+            made.append(path)
+    try:
+        status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                        body={'username': 'admin', 'password': '-'.join(['uji', 'admin', 'baru'])})
+        assert status == 200, data
+        cookie = headers['set-cookie'].split(';')[0]
+        time_keys = ('start', 'buckets')
+        for path in ('/api/dashboard?nocache=1', '/api/technicians', '/api/dashboard/pulse',
+                     '/api/dashboard/pulse?hours=3', '/api/dashboard/pulse?hours=500'):
+            ps, _, pb = request(PY, 'GET', path, cookie)
+            rs, rh, rb = request(RS, 'GET', path, cookie)
+            assert ps == rs == 200, (path, ps, rs, pb[:300])
+            assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
+            a, b = json.loads(pb), json.loads(rb)
+            if 'buckets' in a:
+                assert len(a['buckets']) == len(b['buckets']), path
+                assert abs(datetime.fromisoformat(a['start']) - datetime.fromisoformat(b['start'])) < timedelta(minutes=2)
+                for key in time_keys:
+                    a.pop(key), b.pop(key)
+            assert a == b, (path, a, b)
+            print('OK sama', path)
+    finally:
+        for path in made:
+            path.unlink()
+
+
 def verify_chain(source, env):
     check = ('from app import app\nfrom audit_chain import verify_chain\n'
              'with app.app_context():\n    r = verify_chain()\n    print("CHAIN", r["verified"], r["detail"])')
@@ -275,7 +345,7 @@ def main():
     (data / 'instance').mkdir()
     env = dict(os.environ, NMS_DATA_DIR=str(data), SESSION_COOKIE_SECURE='0',
                FLASK_ENV='development', NMS_RUST_LISTEN=f'127.0.0.1:{RS}',
-               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}')
+               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', NMS_INSTANCE_DIR=str(source / 'instance'))
     env.pop('DATABASE_URL', None)
     env.pop('SECRET_KEY', None)
     procs = []
@@ -317,6 +387,7 @@ def main():
 
         login_tests(db, source, env)
         admin_tests(db)
+        page_tests(db, source)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

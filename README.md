@@ -11,7 +11,8 @@ Rute yang sudah dipindah dijawab Rust. Sisanya diteruskan apa adanya ke Python.
 Keduanya memakai database dan cookie sesi yang sama.
 
 Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Sudah dipindah: login, logout,
-`/api/auth/me`, user, role, hak akses, dan profil (unggah logo masih di Python). Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
+`/api/auth/me`, user, role, hak akses, dan profil (unggah logo masih di Python),
+dashboard, denyut jaringan, dan daftar teknisi. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
 
 Catatan login: hitungan percobaan gagal dipegang Rust di memori, jadi ikut kosong bila
 server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
@@ -24,6 +25,7 @@ server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
 | Variabel | Bawaan | Arti |
 |---|---|---|
 | `NMS_DATA_DIR` | wajib | folder berisi `.env` dan `instance/nms.db` |
+| `NMS_INSTANCE_DIR` | `NMS_DATA_DIR/instance` | folder `instance` Flask (foto OLT) |
 | `NMS_RUST_LISTEN` | `127.0.0.1:5080` | alamat server Rust |
 | `NMS_PYTHON_BACKEND` | `127.0.0.1:5000` | alamat NMS Python |
 

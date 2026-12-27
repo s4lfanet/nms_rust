@@ -1,6 +1,7 @@
 //! Salfanet NMS dalam Rust, dipindah bertahap. Rute yang belum ada di sini
 //! diteruskan ke NMS Python.
 
+mod admin;
 mod auth;
 mod config;
 mod db;
@@ -11,8 +12,9 @@ mod session;
 mod web;
 
 use axum::{
+    body::{to_bytes, Body},
     extract::{ConnectInfo, Request, State},
-    http::Method,
+    http::{header, Method},
     response::Response,
     Router,
 };
@@ -52,6 +54,30 @@ async fn handle(
             return auth::login(&app, req, ip).await;
         }
         _ => {}
+    }
+    if let Some(route) = admin::route(req.method(), &path) {
+        // Body dibaca dulu; bila Rust tidak menjawab, body yang sama diteruskan.
+        let length = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        let readable = match length {
+            Some(n) => n <= admin::MAX_BODY,
+            None => matches!(*req.method(), Method::GET | Method::DELETE),
+        };
+        if readable {
+            let (parts, body) = req.into_parts();
+            let Ok(bytes) = to_bytes(body, admin::MAX_BODY as usize).await else {
+                return proxy::bad_request();
+            };
+            let native =
+                admin::handle(&app, route, &parts.method, &parts.headers, &bytes, ip).await;
+            if let Some(res) = native {
+                return res;
+            }
+            req = Request::from_parts(parts, Body::from(bytes));
+        }
     }
     proxy::forward(&app.client, &app.cfg.backend, ip, req).await
 }

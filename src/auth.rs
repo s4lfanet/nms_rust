@@ -3,7 +3,7 @@
 use crate::{db, password, session, web, App};
 use axum::{
     body::{to_bytes, Body},
-    http::{header, HeaderMap, Method, Request, Response, StatusCode},
+    http::{HeaderMap, Method, Request, Response, StatusCode},
 };
 use serde_json::{json, Value};
 use std::{net::IpAddr, path::PathBuf, time::Instant};
@@ -99,17 +99,6 @@ fn fail(headers: &HeaderMap, status: StatusCode, message: &str) -> Response<Body
     )
 }
 
-fn is_json(headers: &HeaderMap) -> bool {
-    let kind = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    kind == "application/json" || (kind.starts_with("application/") && kind.ends_with("+json"))
-}
-
 pub async fn login(app: &App, req: Request<Body>, peer: IpAddr) -> Response<Body> {
     debug_assert_eq!(req.method(), Method::POST);
     let (parts, body) = req.into_parts();
@@ -121,7 +110,7 @@ pub async fn login(app: &App, req: Request<Body>, peer: IpAddr) -> Response<Body
             "Permintaan terlalu besar",
         );
     };
-    let data: Option<Value> = is_json(&headers)
+    let data: Option<Value> = web::is_json(&headers)
         .then(|| serde_json::from_slice(&raw).ok())
         .flatten();
     let field = |name: &str| {

@@ -432,18 +432,39 @@ def ftth_tests(db):
                                         (None, 'odp', 99999, '2019-01-01', '2019-01-02')):
         insert('maintenance_windows', olt_id=olt, node_type=kind, node_id=node, start_time=start + ' 00:00:00.000000',
                end_time=end + ' 00:00:00.000000', reason='uji', created_by='admin', created_at=at)
+    incident = insert('incidents', node_type='odp', node_id=odp, status='open')
+    assert incident
+    for category, read, resolved, roles, target in (
+            ('los', 0, 0, '', None), ('down_detector', 1, 0, '950', None), ('unconfig', 0, 0, '12', None),
+            ('status', 0, 1, '', None), ('odp_outage', 0, 0, '', odp)):
+        insert('notifications', category=category, title=category, message='uji', is_read=read, resolved=resolved,
+               target_roles=roles, target_type='odp' if target else '', target_id=target, olt_id=901,
+               acknowledged=0, created_at=f'2026-12-0{len(category) % 9 + 1} 1{read}:00:00.00000{roles[-1:] or 1}',
+               severity='info')
+    from datetime import datetime, timedelta, timezone
+    ago = lambda **kw: (datetime.now(timezone.utc) - timedelta(**kw)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    for olt, one, state, when in ((901, None, 'offline', ago(days=3)), (901, None, 'online', ago(days=2, hours=20)),
+                                  (901, None, 'offline', ago(days=1)), (901, None, 'online', ago(hours=23)),
+                                  (902, None, 'offline', ago(days=40)), (901, onu, 'los', ago(days=2)),
+                                  (901, onu, 'online', ago(days=1))):
+        insert('uptime_log', olt_id=olt, onu_id=one, new_status=state, changed_at=when)
     db.commit()
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
-             'available-onus', 'available-onus?olt_id=901', 'tree']
+             'available-onus', 'available-onus?olt_id=901', 'tree',
+             'stats', 'pon']
     return [f'/api/ftth/{p}' for p in paths] + [
         '/api/alerts/history', '/api/alerts/history?page=2&per_page=1', '/api/alerts/history?type=los',
-        '/api/alerts/history?olt_id=902', '/api/alert-rules', '/api/maintenance']
+        '/api/alerts/history?olt_id=902', '/api/alert-rules', '/api/maintenance',
+        '/api/notifications', '/api/notifications?unread=true&limit=2', '/api/notifications?type=alarm',
+        '/api/notifications?type=unregister', '/api/notifications?type=general',
+        f'/api/uptime/onu/{onu}', f'/api/uptime/onu/{onu}?range=1', '/api/uptime/olt/901',
+        '/api/uptime/olt/901?range=2', '/api/uptime/olt/902', '/api/uptime/olt/903']
 
 
-def same_pages(db, paths):
+def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
     status, headers, data = request(PY, 'POST', '/api/auth/login',
-                                    body={'username': 'admin', 'password': '-'.join(['uji', 'admin', 'baru'])})
+                                    body={'username': user, 'password': '-'.join(secret)})
     assert status == 200, data
     cookie = headers['set-cookie'].split(';')[0]
     for path in paths:
@@ -451,7 +472,7 @@ def same_pages(db, paths):
         rs, rh, rb = request(RS, 'GET', path, cookie)
         assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
         assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
-    print(f'OK sama FTTH dan alert ({len(paths)} permintaan)')
+    print(f'OK sama FTTH, alert, notifikasi, uptime ({len(paths)} permintaan)')
 
 
 def page_tests(db, source):
@@ -569,7 +590,10 @@ def main():
         admin_tests(db)
         page_tests(db, source)
         olt_tests(db, env)
-        same_pages(db, ftth_tests(db))
+        paths = ftth_tests(db)
+        same_pages(db, paths)
+        # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
+        same_pages(db, [p for p in paths if 'notifications' in p], 'kelola', ('uji', 'lihat', 'saja'))
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

@@ -1,6 +1,6 @@
 //! Halaman baca: dashboard, denyut jaringan, dan daftar teknisi (routes_dashboard.py).
 
-use crate::{alerts, db, ftth, olt, onus, session, web, App};
+use crate::{alerts, db, ftth, monitor, olt, onus, session, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, Response, StatusCode},
@@ -19,6 +19,7 @@ pub enum Page {
     Olt(i64, olt::OltPage),
     Ftth(ftth::FtthPage),
     Alerts(alerts::AlertPage),
+    Monitor(monitor::MonitorPage),
 }
 
 /// None = bukan halaman yang dipindah, atau parameter tidak lazim (Python).
@@ -43,7 +44,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
         _ => olt::page(path, query)
             .map(|(id, page)| Page::Olt(id, page))
             .or_else(|| ftth::page(path, query).map(Page::Ftth))
-            .or_else(|| alerts::page(path, query).map(Page::Alerts)),
+            .or_else(|| alerts::page(path, query).map(Page::Alerts))
+            .or_else(|| monitor::page(path, query).map(Page::Monitor)),
     }
 }
 
@@ -435,6 +437,12 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
             Page::Alerts(page) => {
                 let now = db::timestamps(OffsetDateTime::now_utc()).0;
                 alerts::render(&conn, &page, &now)?
+            }
+            Page::Monitor(page) => {
+                match monitor::render(&conn, &page, user_id, OffsetDateTime::now_utc())? {
+                    Some(body) => body,
+                    None => return Ok(None),
+                }
             }
             Page::AllOnus(q) => match onus::all(&conn, &q)? {
                 Some(body) => body,

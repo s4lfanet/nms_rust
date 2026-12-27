@@ -22,6 +22,8 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           *(('GET', '/api/ftth/' + tail) for tail in (
               'otb', 'odc', 'odp', 'odp/<int:odp_id>/ports', 'jc', 'cores/<owner_type>/<int:owner_id>',
               'cores/<int:core_id>/history', 'paths', 'available-onus', 'tree')),
+          ('GET', '/api/ftth/stats'), ('GET', '/api/ftth/pon'), ('GET', '/api/notifications'),
+          ('GET', '/api/uptime/onu/<int:onu_id>'), ('GET', '/api/uptime/olt/<int:olt_id>'),
           ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
 
 

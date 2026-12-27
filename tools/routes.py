@@ -15,7 +15,10 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('DELETE', '/api/user/<int:uid>'), ('POST', '/api/role'), ('PUT', '/api/role/<int:rid>'),
           ('DELETE', '/api/role/<int:rid>'), ('POST', '/api/profile'),
           ('GET', '/api/dashboard'), ('GET', '/api/dashboard/pulse'), ('GET', '/api/technicians'),
-          ('GET', '/api/all-onus')}
+          ('GET', '/api/all-onus'),
+          *(('GET', '/api/olt/<int:olt_id>' + tail) for tail in (
+              '', '/pon-structure', '/onu-types-full', '/uplinks', '/vlans/db', '/wan-ip-profiles',
+              '/sync-history', '/onu-status-history'))}
 
 
 def main():

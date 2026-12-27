@@ -6,6 +6,7 @@ mod auth;
 mod config;
 mod db;
 mod limit;
+mod olt;
 mod onus;
 mod pages;
 mod password;
@@ -23,7 +24,7 @@ use axum::{
 use std::{net::SocketAddr, sync::Arc};
 
 pub struct App {
-    cfg: config::Config,
+    cfg: Arc<config::Config>,
     client: proxy::HttpClient,
     limiter: limit::Limiter,
 }
@@ -114,7 +115,7 @@ async fn main() {
         cfg.backend
     );
     let app = Arc::new(App {
-        cfg,
+        cfg: Arc::new(cfg),
         client: proxy::client(),
         limiter: limit::Limiter::default(),
     });

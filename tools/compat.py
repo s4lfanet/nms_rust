@@ -333,6 +333,64 @@ ONU_QUERIES = [
 ]
 
 
+def seed_olt_detail(db, env):
+    """Data halaman detail OLT, termasuk kredensial terenkripsi seperti buatan Python."""
+    import hashlib
+    from cryptography.fernet import Fernet
+    secret = next(line.split('=', 1)[1] for line in (Path(env['NMS_DATA_DIR']) / '.env').read_text().splitlines()
+                  if line.startswith('SECRET_KEY='))
+    box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.strip().encode()).digest()))
+    seal = lambda text: box.encrypt(text.encode()).decode()
+    community = '-'.join(['uji', 'komunitas'])
+    db.execute('UPDATE olts SET snmp_community = ?, snmp_community_write = ?, cli_password = ?, '
+               'cli_username = ?, web_port = 0 WHERE id = 901',
+               (seal(community), community + '-tulis', seal(community), 'operator'))
+    insert = lambda table, **v: db.execute(
+        f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})", list(v.values()))
+    insert('onu_types', olt_id=901, type_name='F660', pon_type='', max_tcont=8)
+    insert('onu_types', olt_id=901, type_name='F601', pon_type='gpon', interfaces='eth_0/1')
+    insert('onu_vlans', olt_id=901, vlan_id=200, vlan_name='', vlan_type='')
+    insert('onu_vlans', olt_id=901, vlan_id=100, vlan_name='inet', vlan_type='L3')
+    insert('wan_ip_profiles', olt_id=901, name='b', ip_address='DHCP', dns1='cvlan:100', dns2='pri:3')
+    insert('wan_ip_profiles', olt_id=901, name='a', ip_address='10.1.1.2', netmask='255.255.255.0', dns2='8.8.8.8')
+    for i, state in enumerate(('completed', 'error'), 1):
+        insert('sync_jobs', job_id=f'kerja-{i}', olt_id=901, status=state, onu_count=i * 3, duration_seconds=1.5,
+               started_at=f'2026-12-0{i} 10:00:00.000000', created_at=f'2026-12-0{i} 10:00:00.123456')
+    db.commit()
+
+
+OLT_PATHS = ('', '/pon-structure', '/onu-types-full', '/uplinks', '/vlans/db', '/wan-ip-profiles',
+             '/sync-history', '/onu-status-history', '/onu-status-history?status=los&limit=1',
+             '/onu-status-history?status=all&limit=0')
+
+
+def olt_tests(db, env):
+    seed_olt_detail(db, env)
+
+    def session(user, password):
+        status, headers, data = request(PY, 'POST', '/api/auth/login', body={'username': user, 'password': password})
+        assert status == 200, (user, data)
+        return headers['set-cookie'].split(';')[0]
+
+    from werkzeug.security import generate_password_hash
+    viewer_password = '-'.join(['uji', 'lihat', 'saja'])
+    db.execute("UPDATE users SET password_hash = ? WHERE username = 'kelola'",
+               (generate_password_hash(viewer_password),))
+    db.commit()
+    cookies = [session('admin', '-'.join(['uji', 'admin', 'baru'])), session('kelola', viewer_password)]
+    checked = 0
+    for cookie in cookies:
+        for olt in (901, 902, 999):
+            for tail in OLT_PATHS:
+                path = f'/api/olt/{olt}{tail}'
+                ps, _, pb = request(PY, 'GET', path, cookie)
+                rs, rh, rb = request(RS, 'GET', path, cookie)
+                assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:600], rb[:600])
+                assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
+                checked += 1
+    print(f'OK sama detail OLT ({checked} permintaan, dengan dan tanpa izin kelola)')
+
+
 def page_tests(db, source):
     """Halaman baca: isi jawaban harus sama persis."""
     seed_olts(db)
@@ -447,6 +505,7 @@ def main():
         login_tests(db, source, env)
         admin_tests(db)
         page_tests(db, source)
+        olt_tests(db, env)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

@@ -391,6 +391,69 @@ def olt_tests(db, env):
     print(f'OK sama detail OLT ({checked} permintaan, dengan dan tanpa izin kelola)')
 
 
+def ftth_tests(db):
+    """Topologi kecil bertingkat (OTB → ODC/JC → ODP → ODP) plus alert dan pemeliharaan."""
+    def insert(table, **v):
+        columns = {r[1]: r for r in db.execute(f'PRAGMA table_info({table})')}
+        for name, (_, _, kind, required, default, key) in columns.items():
+            if required and not key and default is None and name not in v:
+                v[name] = 0
+        return db.execute(f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})",
+                          list(v.values())).lastrowid
+
+    at = '2026-12-01 10:00:00.000000'
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    pon = insert('ftth_pon_port', olt_id=901, frame=1, slot=2, port=3, pon_name='', created_at=at)
+    otb = insert('ftth_otb', name='OTB A', olt_id=901, total_cores=24, feed_source='pon')
+    joint = insert('ftth_jc', name='JC A', parent_type='otb', parent_id=otb, closure_type='')
+    insert('ftth_jc', name='JC PON', parent_type='pon', parent_id=pon)
+    odc = insert('ftth_odc', name='ODC B', otb_id=otb, feed_source='otb', total_cores=12,
+                 cable_length_meters=1234.5, cable_attenuation_per_km=None, installed_at='2026-01-02')
+    insert('ftth_odc', name='ODC JC', feed_source='jc', jc_id=joint, total_cores=0)
+    odp = insert('ftth_odp', name='ODP C', odc_id=odc, feed_source='odc', total_ports=8)
+    insert('ftth_odp', name='ODP JC', feed_source='jc', jc_id=joint, total_ports=4)
+    first = insert('ftth_odp_port', odp_id=odp, port_number=1, onu_id=onu, status='used', feed_source='direct',
+                   cable_length_meters=80)
+    second = insert('ftth_odp_port', odp_id=odp, port_number=2, status='available', feed_source='jc', jc_id=joint)
+    for name, parent in (('ODP Z', first), ('ODP D', second)):
+        insert('ftth_odp', name=name, feed_source='odp', parent_odp_port_id=parent, total_ports=8)
+    insert('ftth_jc', name='JC dari port', parent_type='odp_port', parent_id=first)
+    insert('ftth_jc', name='JC di ODC', parent_type='odc', parent_id=odc)
+    insert('ftth_jc_splice', jc_id=joint, core_in=1, core_out=2, label='biru', created_at=at)
+    core = insert('ftth_fiber_core', owner_type='otb', owner_id=otb, core_number=1, status='used', updated_at=at)
+    insert('ftth_core_assignment_history', core_id=core, action='assigned', new_status='used', created_at=at)
+    insert('ftth_fiber_path', from_type='otb', from_id=otb, to_type='odc', to_id=odc,
+           coordinates='[[-6.2, 106.8], [-6.3, 106.9]]', path_type='manual')
+    for i, (kind, olt, one) in enumerate((('offline', 901, onu), ('los', None, onu), ('rx_power', 902, None))):
+        insert('alert_history', alert_type=kind, olt_id=olt, onu_id=one, last_value=str(i),
+               last_alert_at=f'2026-12-0{i + 1} 10:00:00.000000')
+    for olt, kind, node, start, end in ((901, '', None, '2020-01-01', '2099-01-01'),
+                                        (None, 'odc', odc, '2020-01-02', '2020-01-03'),
+                                        (None, 'odp', 99999, '2019-01-01', '2019-01-02')):
+        insert('maintenance_windows', olt_id=olt, node_type=kind, node_id=node, start_time=start + ' 00:00:00.000000',
+               end_time=end + ' 00:00:00.000000', reason='uji', created_by='admin', created_at=at)
+    db.commit()
+    paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
+             f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
+             'available-onus', 'available-onus?olt_id=901', 'tree']
+    return [f'/api/ftth/{p}' for p in paths] + [
+        '/api/alerts/history', '/api/alerts/history?page=2&per_page=1', '/api/alerts/history?type=los',
+        '/api/alerts/history?olt_id=902', '/api/alert-rules', '/api/maintenance']
+
+
+def same_pages(db, paths):
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(['uji', 'admin', 'baru'])})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    for path in paths:
+        ps, _, pb = request(PY, 'GET', path, cookie)
+        rs, rh, rb = request(RS, 'GET', path, cookie)
+        assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
+        assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
+    print(f'OK sama FTTH dan alert ({len(paths)} permintaan)')
+
+
 def page_tests(db, source):
     """Halaman baca: isi jawaban harus sama persis."""
     seed_olts(db)
@@ -506,6 +569,7 @@ def main():
         admin_tests(db)
         page_tests(db, source)
         olt_tests(db, env)
+        same_pages(db, ftth_tests(db))
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

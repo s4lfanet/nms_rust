@@ -64,7 +64,7 @@ fn cell(value: ValueRef<'_>) -> Value {
 }
 
 /// Satu objek per baris, nama kunci = nama kolom, nilai apa adanya.
-fn rows(conn: &Connection, sql: &str, params: impl Params) -> Sql<Vec<Map<String, Value>>> {
+pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Sql<Vec<Map<String, Value>>> {
     let mut stmt = conn.prepare(sql)?;
     let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
     let mut found = stmt.query(params)?;
@@ -89,7 +89,7 @@ fn empty(value: &Value) -> bool {
 }
 
 /// `nilai or bawaan` Python untuk sekumpulan kolom.
-fn fallback(row: &mut Map<String, Value>, keys: &[&str], default: Value) {
+pub fn fallback(row: &mut Map<String, Value>, keys: &[&str], default: Value) {
     for key in keys {
         if row.get(*key).is_some_and(empty) {
             row.insert((*key).to_string(), default.clone());
@@ -97,11 +97,11 @@ fn fallback(row: &mut Map<String, Value>, keys: &[&str], default: Value) {
     }
 }
 
-fn text(value: &Value) -> &str {
+pub fn text(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
-fn utc(row: &mut Map<String, Value>, key: &str, suffix: &str) {
+pub fn utc(row: &mut Map<String, Value>, key: &str, suffix: &str) {
     let stored = row.get(key).and_then(Value::as_str).map(String::from);
     let value = stored.filter(|s| !s.is_empty()).map(|s| {
         let s = s.replacen(' ', "T", 1);

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-25 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+38 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,22 +159,22 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (0/59)
+## routes_ftth (10/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/ftth/auto-route` | - |
-| GET | `/api/ftth/available-onus` | - |
+| GET | `/api/ftth/available-onus` | ya |
 | GET | `/api/ftth/budget-settings` | - |
 | PUT | `/api/ftth/budget-settings` | - |
-| GET | `/api/ftth/cores/<int:core_id>/history` | - |
-| GET | `/api/ftth/cores/<owner_type>/<int:owner_id>` | - |
+| GET | `/api/ftth/cores/<int:core_id>/history` | ya |
+| GET | `/api/ftth/cores/<owner_type>/<int:owner_id>` | ya |
 | PUT | `/api/ftth/cores/<owner_type>/<int:owner_id>/<int:core_number>` | - |
 | GET | `/api/ftth/export` | - |
 | GET | `/api/ftth/export.json` | - |
 | GET | `/api/ftth/impact/<node_type>/<int:node_id>` | - |
 | POST | `/api/ftth/import` | - |
-| GET | `/api/ftth/jc` | - |
+| GET | `/api/ftth/jc` | ya |
 | POST | `/api/ftth/jc` | - |
 | DELETE | `/api/ftth/jc/<int:jc_id>` | - |
 | PUT | `/api/ftth/jc/<int:jc_id>` | - |
@@ -185,26 +185,26 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/map-config` | - |
 | PUT | `/api/ftth/map-config` | - |
 | GET | `/api/ftth/map/onu-pins` | - |
-| GET | `/api/ftth/odc` | - |
+| GET | `/api/ftth/odc` | ya |
 | POST | `/api/ftth/odc` | - |
 | DELETE | `/api/ftth/odc/<int:odc_id>` | - |
 | PUT | `/api/ftth/odc/<int:odc_id>` | - |
-| GET | `/api/ftth/odp` | - |
+| GET | `/api/ftth/odp` | ya |
 | POST | `/api/ftth/odp` | - |
 | DELETE | `/api/ftth/odp-port/<int:port_id>` | - |
 | PUT | `/api/ftth/odp-port/<int:port_id>` | - |
 | DELETE | `/api/ftth/odp/<int:odp_id>` | - |
 | PUT | `/api/ftth/odp/<int:odp_id>` | - |
-| GET | `/api/ftth/odp/<int:odp_id>/ports` | - |
+| GET | `/api/ftth/odp/<int:odp_id>/ports` | ya |
 | POST | `/api/ftth/odp/<int:odp_id>/seed-onu-coords` | - |
-| GET | `/api/ftth/otb` | - |
+| GET | `/api/ftth/otb` | ya |
 | POST | `/api/ftth/otb` | - |
 | PUT | `/api/ftth/otb-port/<int:port_id>` | - |
 | DELETE | `/api/ftth/otb/<int:otb_id>` | - |
 | PUT | `/api/ftth/otb/<int:otb_id>` | - |
 | GET | `/api/ftth/otb/<int:otb_id>/ports` | - |
 | POST | `/api/ftth/parse-maps-link` | - |
-| GET | `/api/ftth/paths` | - |
+| GET | `/api/ftth/paths` | ya |
 | POST | `/api/ftth/paths` | - |
 | DELETE | `/api/ftth/paths/<int:path_id>` | - |
 | PUT | `/api/ftth/paths/<int:path_id>` | - |
@@ -220,7 +220,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/quality` | - |
 | GET | `/api/ftth/stats` | - |
 | GET | `/api/ftth/trace/onu/<int:onu_id>` | - |
-| GET | `/api/ftth/tree` | - |
+| GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | - |
 
 ## routes_genieacs (0/30)
@@ -300,19 +300,19 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (0/25)
+## routes_notifications (3/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/alert-rules` | - |
+| GET | `/api/alert-rules` | ya |
 | PUT | `/api/alert-rules/<int:rule_id>` | - |
 | POST | `/api/alert-rules/recheck` | - |
-| GET | `/api/alerts/history` | - |
+| GET | `/api/alerts/history` | ya |
 | GET | `/api/bot-config` | - |
 | PUT | `/api/bot-config/<string:bot_type>` | - |
 | POST | `/api/bot-config/telegram/test` | - |
 | POST | `/api/bot-config/whatsapp/test` | - |
-| GET | `/api/maintenance` | - |
+| GET | `/api/maintenance` | ya |
 | POST | `/api/maintenance` | - |
 | DELETE | `/api/maintenance/<int:window_id>` | - |
 | GET | `/api/notifications` | - |

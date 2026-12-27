@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-3 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+13 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -611,22 +611,22 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/traffic/live` | - |
 | GET | `/api/traffic/meta` | - |
 
-## routes_users (0/12)
+## routes_users (10/12)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/permissions` | - |
-| POST | `/api/profile` | - |
+| GET | `/api/permissions` | ya |
+| POST | `/api/profile` | ya |
 | DELETE | `/api/profile/logo` | - |
 | POST | `/api/profile/logo` | - |
-| POST | `/api/role` | - |
-| DELETE | `/api/role/<int:rid>` | - |
-| PUT | `/api/role/<int:rid>` | - |
-| POST | `/api/user` | - |
-| DELETE | `/api/user/<int:uid>` | - |
-| GET | `/api/user/<int:uid>` | - |
-| PUT | `/api/user/<int:uid>` | - |
-| GET | `/api/users` | - |
+| POST | `/api/role` | ya |
+| DELETE | `/api/role/<int:rid>` | ya |
+| PUT | `/api/role/<int:rid>` | ya |
+| POST | `/api/user` | ya |
+| DELETE | `/api/user/<int:uid>` | ya |
+| GET | `/api/user/<int:uid>` | ya |
+| PUT | `/api/user/<int:uid>` | ya |
+| GET | `/api/users` | ya |
 
 ## routes_whatsapp (0/8)
 

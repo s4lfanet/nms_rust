@@ -147,13 +147,125 @@ def login_tests(db, source, env):
     assert python[1] == rust[1], ('log beda', python[1], rust[1])
     print(f'OK login/logout sama ({len(rust[0])} jawaban, {len(rust[1])} baris log)')
 
+
+def snapshot(db):
+    copy = sqlite3.connect(':memory:')
+    db.backup(copy)
+    return copy
+
+
+def state(db):
+    return [
+        db.execute('SELECT id, full_name, username, role_id, is_super_admin, phone, profile_image, '
+                   'sidebar_name, must_change_password, theme, language FROM users ORDER BY id').fetchall(),
+        db.execute('SELECT id, name, description, is_system, permissions FROM roles ORDER BY id').fetchall(),
+        db.execute("SELECT value FROM system_config WHERE key = 'nms_name'").fetchall(),
+        db.execute('SELECT user_id, node_type, node_id FROM technician_areas ORDER BY id').fetchall(),
+    ]
+
+
+def admin_tests(db):
+    """User, role, dan profil: Python dan Rust mulai dari database yang sama."""
+    first = '-'.join(['uji', 'sandi', 'satu'])
+    second = '-'.join(['uji', 'sandi', 'dua'])
+    admin_pw = '-'.join(['uji', 'admin', 'baru'])
+    csrf = {'X-Requested-With': 'uji'}
+
+    def run(port):
+        mark = last_log(db)
+        out = []
+        native = []
+
+        def login(user, password):
+            status, headers, data = request(port, 'POST', '/api/auth/login',
+                                            body={'username': user, 'password': password})
+            assert status == 200, (port, user, status, data)
+            return headers['set-cookie'].split(';')[0]
+
+        def call(cookie, method, path, body=None, extra=csrf, engine=True):
+            status, headers, data = request(port, method, path, cookie, body, extra)
+            data = json.loads(data)
+            out.append((method, path, status, data))
+            if port == RS and engine:
+                native.append(headers.get('x-nms-engine'))
+                assert native[-1] == 'rust', (method, path, status, data, 'tidak dilayani Rust')
+            return data
+
+        boss = login('admin', 'admin' + '123')
+        db.execute("UPDATE users SET must_change_password = 0 WHERE username = 'admin'")
+        db.commit()
+        call(boss, 'GET', '/api/permissions')
+        role = call(boss, 'POST', '/api/role', {'name': 'Pengelola', 'description': 'd',
+                                                'permissions': ['manage_users', 'view_onus', 'ngawur']})['id']
+        big = call(boss, 'POST', '/api/role', {'name': 'Penuh', 'permissions': ['all_olt']})['id']
+        new = {'username': 'kelola', 'full_name': 'Si Kelola', 'role_id': role, 'password': first}
+        manager = call(boss, 'POST', '/api/user', new)['id']
+        call(boss, 'POST', '/api/user', new)
+        call(boss, 'POST', '/api/user', dict(new, username='lemah', password='pendek'))
+        call(boss, 'POST', '/api/user', dict(new, username='umum', password='PASSWORD1'))
+        other = call(boss, 'POST', '/api/user', {'username': 'biasa', 'password': first, 'role_id': None})['id']
+        call(boss, 'GET', '/api/users')
+        call(boss, 'GET', f'/api/user/{manager}')
+        call(boss, 'GET', '/api/user/999')
+        call(boss, 'PUT', f'/api/user/{other}', {'phone': '0812', 'full_name': 'Ganti', 'password': second})
+        call(boss, 'PUT', f'/api/user/{other}', {'password': 'pendek'})
+        call(boss, 'PUT', '/api/user/999', {'phone': '1'})
+        call(boss, 'DELETE', '/api/user/1')
+        call(boss, 'DELETE', '/api/user/999')
+        call(boss, 'PUT', f'/api/role/{role}', {'description': 'baru'})
+        call(boss, 'PUT', '/api/role/999', {'name': 'x'})
+        call(boss, 'DELETE', '/api/role/999')
+        call(boss, 'DELETE', '/api/role/1')
+
+        limited = login('kelola', first)
+        call(limited, 'GET', '/api/users')
+        call(limited, 'POST', '/api/role', {'name': 'Lebih', 'permissions': ['delete_onu']})
+        call(limited, 'POST', '/api/user', dict(new, username='naik', role_id=big))
+        call(limited, 'PUT', '/api/user/1', {'password': second})
+        call(limited, 'PUT', f'/api/user/{manager}', {'role_id': big})
+        call(limited, 'DELETE', f'/api/role/{big}')
+
+        plain = login('biasa', second)
+        call(plain, 'GET', '/api/users', engine=False)  # tanpa izin: Python menolak dan mencatat
+        call(boss, 'POST', '/api/role', {'name': 'tanpa header'}, extra={}, engine=False)
+
+        db.execute('INSERT INTO technician_areas(user_id, node_type, node_id, role) VALUES (?, ?, 1, ?)',
+                   (other, 'olt', 'primary'))
+        db.commit()
+        call(boss, 'DELETE', f'/api/user/{other}')
+        call(boss, 'DELETE', f'/api/role/{role}')
+
+        call(boss, 'POST', '/api/profile', {'full_name': 'Admin Uji', 'theme': 'dark', 'language': 'en',
+                                            'sidebar_name': 'NMS Uji'})
+        call(boss, 'POST', '/api/profile', {'theme': 'ungu'}, engine=False)
+        call(boss, 'POST', '/api/profile', {'password': admin_pw, 'current_password': 'salah'}, engine=False)
+        call(boss, 'POST', '/api/profile', {'password': admin_pw, 'current_password': 'admin' + '123'})
+        # hash buatan server ini harus diterima Python
+        status, _, data = request(PY, 'POST', '/api/auth/login',
+                                  body={'username': 'admin', 'password': admin_pw})
+        assert status == 200, ('Python menolak sandi baru', port, status, data)
+        rows = log_rows(db, mark)
+        return out, rows, state(db)
+
+    start = snapshot(db)
+    python = run(PY)
+    start.backup(db)
+    rust = run(RS)
+    for a, b in zip(python[0], rust[0]):
+        assert a == b, ('jawaban beda', a, b)
+    assert len(python[0]) == len(rust[0])
+    assert python[1] == rust[1], ('log beda', [p for p in zip(python[1], rust[1]) if p[0] != p[1]][:5])
+    assert python[2] == rust[2], ('isi database beda', python[2], rust[2])
+    print(f'OK user/role/profil sama ({len(rust[0])} jawaban, {len(rust[1])} baris log, isi database)')
+
+
+def verify_chain(source, env):
     check = ('from app import app\nfrom audit_chain import verify_chain\n'
              'with app.app_context():\n    r = verify_chain()\n    print("CHAIN", r["verified"], r["detail"])')
     done = subprocess.run([sys.executable, '-c', check], cwd=source, env=env,
                           capture_output=True, text=True, timeout=120)
     assert 'CHAIN True' in done.stdout, (done.stdout, done.stderr[-2000:])
     print('OK rantai hash log aktivitas diverifikasi Python')
-
 
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
@@ -203,6 +315,8 @@ def main():
             print('OK', label)
 
         login_tests(db, source, env)
+        admin_tests(db)
+        verify_chain(source, env)
 
         db.execute('DELETE FROM users')
         db.commit()

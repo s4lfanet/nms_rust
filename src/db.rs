@@ -125,6 +125,11 @@ fn timestamps(t: OffsetDateTime) -> (String, String) {
     (stored, iso)
 }
 
+/// Waktu UTC sekarang dalam bentuk yang disimpan SQLAlchemy.
+pub fn now_stored() -> String {
+    timestamps(OffsetDateTime::now_utc()).0
+}
+
 /// helpers.log_action + audit_chain.compute_log_hash. Kunci tulis diambil di
 /// awal supaya rantai hash tidak bercabang dengan penulisan dari Python.
 pub fn log_action(conn: &mut Connection, client: &Client, e: &Entry) -> rusqlite::Result<()> {

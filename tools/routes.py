@@ -9,7 +9,11 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/auth/logout')}
+NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/auth/logout'),
+          ('GET', '/api/users'), ('GET', '/api/permissions'), ('POST', '/api/user'),
+          ('GET', '/api/user/<int:uid>'), ('PUT', '/api/user/<int:uid>'),
+          ('DELETE', '/api/user/<int:uid>'), ('POST', '/api/role'), ('PUT', '/api/role/<int:rid>'),
+          ('DELETE', '/api/role/<int:rid>'), ('POST', '/api/profile')}
 
 
 def main():

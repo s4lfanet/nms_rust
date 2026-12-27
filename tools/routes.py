@@ -18,7 +18,11 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/all-onus'),
           *(('GET', '/api/olt/<int:olt_id>' + tail) for tail in (
               '', '/pon-structure', '/onu-types-full', '/uplinks', '/vlans/db', '/wan-ip-profiles',
-              '/sync-history', '/onu-status-history'))}
+              '/sync-history', '/onu-status-history')),
+          *(('GET', '/api/ftth/' + tail) for tail in (
+              'otb', 'odc', 'odp', 'odp/<int:odp_id>/ports', 'jc', 'cores/<owner_type>/<int:owner_id>',
+              'cores/<int:core_id>/history', 'paths', 'available-onus', 'tree')),
+          ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
 
 
 def main():

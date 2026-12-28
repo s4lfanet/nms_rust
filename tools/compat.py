@@ -1400,10 +1400,7 @@ def api_tests(db):
              '/api/v1/onus?search=a&per_page=500', f'/api/v1/onus/{onu}', '/api/v1/olts', '/api/v1/alerts',
              '/api/v1/alerts?limit=1', '/api/v1/link-states']
     count = 0
-    # Token bukan super admin: Rust tidak menebak cakupan OLT, Python yang menjawab.
-    rs, rh, _ = get(RS, '/api/v1/olts', tokens['teknisi'])
-    assert rs == get(PY, '/api/v1/olts', tokens['teknisi'])[0] and rh.get('x-nms-engine') != 'rust', rs
-    for label in ('penuh',):
+    for label in ('penuh', 'teknisi'):  # teknisi: bukan super admin, tetap melihat semua OLT
         for path in paths:
             ps, _, pb = get(PY, path, tokens[label])
             rs, rh, rb = get(RS, path, tokens[label])

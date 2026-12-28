@@ -4,7 +4,7 @@ use crate::olt::{fallback, rows, text, utc};
 use axum::http::StatusCode;
 use rusqlite::{types::Value as Sqlite, Connection, Result as Sql};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Row = Map<String, Value>;
 
@@ -25,6 +25,8 @@ pub enum FtthPage {
     Paths,
     AvailableOnus(i64),
     Tree,
+    Stats,
+    Pon,
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -55,6 +57,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<FtthPage> {
         ["paths"] => FtthPage::Paths,
         ["available-onus"] => FtthPage::AvailableOnus(optional(query, "olt_id")?),
         ["tree"] => FtthPage::Tree,
+        ["stats"] => FtthPage::Stats,
+        ["pon"] => FtthPage::Pon,
         _ => return None,
     })
 }
@@ -505,6 +509,232 @@ fn available_onus(conn: &Connection, olt: i64) -> Sql<Value> {
     Ok(json!({"success": true, "onus": list}))
 }
 
+fn pon_list(conn: &Connection) -> Sql<Vec<Row>> {
+    let mut list = rows(
+        conn,
+        "SELECT id, olt_id, olt_name, frame, slot, port, pon_name, otb_id, otb_core_number,
+                description FROM ftth_pon_port ORDER BY pon_name",
+        [],
+    )?;
+    for row in &mut list {
+        let (total, online): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(lower(COALESCE(status, '')) = 'online'), 0) FROM onus
+             WHERE (?1 IS NULL OR ?1 = 0 OR olt_id = ?1) AND frame IS ?2 AND slot IS ?3
+               AND port IS ?4",
+            rusqlite::params![
+                row["olt_id"].as_i64(),
+                row["frame"].as_i64(),
+                row["slot"].as_i64(),
+                row["port"].as_i64()
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let otb = name_of(conn, "ftth_otb", &row["otb_id"])?;
+        row.insert("otb_name".into(), otb);
+        fallback(row, &["description"], json!(""));
+        row.insert("total_onu".into(), json!(total));
+        row.insert("online_onu".into(), json!(online));
+        row.insert("offline_onu".into(), json!(total - online));
+    }
+    Ok(list)
+}
+
+const STATUSES: [&str; 5] = ["online", "offline", "los", "dyinggasp", "unregister"];
+
+fn status_counts<'a>(onus: impl Iterator<Item = &'a Row>) -> (i64, Row) {
+    let mut counts = [0i64; 5];
+    let mut total = 0;
+    for onu in onus {
+        let status = text(&onu["status"]).to_lowercase();
+        let index = STATUSES.iter().position(|s| *s == status).unwrap_or(1);
+        counts[index] += 1;
+        total += 1;
+    }
+    let map = STATUSES
+        .iter()
+        .zip(counts)
+        .map(|(k, v)| ((*k).to_string(), json!(v)))
+        .collect();
+    (total, map)
+}
+
+/// "gpon-olt_1/2/3" → (1,2,3). Err = bentuk yang hanya int() Python pahami.
+fn frame_slot_port(name: &str) -> Result<Option<(i64, i64, i64)>, ()> {
+    let clean = name.replace("gpon-olt_", "").replace("gpon-onu_", "");
+    let parts: Vec<&str> = clean.split('/').collect();
+    if parts.len() < 3 {
+        return Ok(None);
+    }
+    let mut numbers = [0i64; 3];
+    for (slot, part) in numbers.iter_mut().zip(&parts) {
+        match number(part) {
+            Some(n) => *slot = n,
+            None => {
+                let loose = part.trim().trim_start_matches(['+', '-']).replace('_', "");
+                return if number(&loose).is_some() {
+                    Err(())
+                } else {
+                    Ok(None)
+                };
+            }
+        }
+    }
+    Ok(Some((numbers[0], numbers[1], numbers[2])))
+}
+
+fn truthy(value: &Value) -> bool {
+    value.as_i64().is_some_and(|v| v != 0)
+}
+
+/// None = data tidak lazim (Python).
+fn stats(conn: &Connection) -> Sql<Option<Value>> {
+    let olts = rows(conn, "SELECT id, name, is_online FROM olts", [])?;
+    let onus = rows(
+        conn,
+        "SELECT id, olt_id, status, frame, slot, port, technician_id, latitude, longitude
+         FROM onus",
+        [],
+    )?;
+    let (total_onu, mut onu_stats) = status_counts(onus.iter());
+    onu_stats.insert("total".into(), json!(total_onu));
+
+    let mut per_olt = Vec::new();
+    for olt in &olts {
+        let (total, mut entry) = status_counts(onus.iter().filter(|o| o["olt_id"] == olt["id"]));
+        entry.insert("olt_id".into(), olt["id"].clone());
+        entry.insert("olt_name".into(), olt["name"].clone());
+        entry.insert("total".into(), json!(total));
+        entry.insert(
+            "is_online".into(),
+            json!(olt["is_online"].as_i64().map(|v| v != 0)),
+        );
+        per_olt.push(Value::Object(entry));
+    }
+
+    let mut per_pon = Vec::new();
+    let pon_ports = rows(
+        conn,
+        "SELECT id, olt_id, port_name, admin_status FROM olt_pon_ports",
+        [],
+    )?;
+    for port in &pon_ports {
+        let name = text(&port["port_name"]);
+        let (frame, slot, number) = match frame_slot_port(name) {
+            Ok(Some(found)) => found,
+            Ok(None) => continue,
+            Err(()) => return Ok(None),
+        };
+        let mine: Vec<&Row> = onus
+            .iter()
+            .filter(|o| {
+                o["olt_id"] == port["olt_id"]
+                    && o["frame"].as_i64() == Some(frame)
+                    && o["slot"].as_i64() == Some(slot)
+                    && o["port"].as_i64() == Some(number)
+            })
+            .collect();
+        let online = mine
+            .iter()
+            .filter(|o| text(&o["status"]).to_lowercase() == "online")
+            .count();
+        let olt_name = olts
+            .iter()
+            .find(|o| o["id"] == port["olt_id"])
+            .map_or_else(|| json!(""), |o| o["name"].clone());
+        per_pon.push(json!({
+            "port_id": port["id"], "port_name": name, "olt_id": port["olt_id"],
+            "olt_name": olt_name, "total": mine.len(), "online": online,
+            "offline": mine.len() - online, "admin_status": port["admin_status"],
+        }));
+    }
+
+    let otbs = rows(
+        conn,
+        "SELECT id, olt_id, feed_source, jc_id FROM ftth_otb",
+        [],
+    )?;
+    let odcs = rows(conn, "SELECT otb_id, feed_source, jc_id FROM ftth_odc", [])?;
+    let odps = rows(
+        conn,
+        "SELECT odc_id, feed_source, jc_id, parent_odp_port_id FROM ftth_odp",
+        [],
+    )?;
+    let ports = rows(conn, "SELECT onu_id, status FROM ftth_odp_port", [])?;
+    let pon_otbs: BTreeSet<i64> = rows(
+        conn,
+        "SELECT otb_id FROM ftth_pon_port WHERE otb_id IS NOT NULL",
+        [],
+    )?
+    .iter()
+    .filter_map(|r| r["otb_id"].as_i64())
+    .collect();
+    let used = ports.iter().filter(|p| p["status"] == "used").count();
+    let assigned: BTreeSet<i64> = ports
+        .iter()
+        .filter_map(|p| p["onu_id"].as_i64().filter(|id| *id != 0))
+        .collect();
+    let lone_onus = onus
+        .iter()
+        .filter(|o| o["id"].as_i64().is_some_and(|id| !assigned.contains(&id)))
+        .count();
+    let lone_odps = odps
+        .iter()
+        .filter(|o| {
+            let parent = match o["feed_source"].as_str() {
+                Some("jc") => "jc_id",
+                Some("odp") => "parent_odp_port_id",
+                _ => "odc_id",
+            };
+            !truthy(&o[parent])
+        })
+        .count();
+    let lone_odcs = odcs
+        .iter()
+        .filter(|o| {
+            !truthy(
+                &o[if o["feed_source"] == "jc" {
+                    "jc_id"
+                } else {
+                    "otb_id"
+                }],
+            )
+        })
+        .count();
+    let lone_otbs = otbs
+        .iter()
+        .filter(|o| {
+            if o["feed_source"] == "jc" {
+                !truthy(&o["jc_id"])
+            } else {
+                !truthy(&o["olt_id"]) && !o["id"].as_i64().is_some_and(|id| pon_otbs.contains(&id))
+            }
+        })
+        .count();
+    let no_technician = onus.iter().filter(|o| !truthy(&o["technician_id"])).count();
+    let no_coordinates = onus
+        .iter()
+        .filter(|o| o["latitude"].is_null() || o["longitude"].is_null())
+        .count();
+    Ok(Some(json!({
+        "success": true,
+        "onu_stats": onu_stats,
+        "per_olt": per_olt,
+        "per_pon": per_pon,
+        "infrastructure": {
+            "total_otb": otbs.len(), "total_odc": odcs.len(), "total_odp": odps.len(),
+            "total_odp_ports": ports.len(), "used_odp_ports": used,
+            "available_odp_ports": ports.len() - used,
+        },
+        "orphans": {
+            "total": lone_onus + lone_odps + lone_odcs + lone_otbs,
+            "onus_without_odp": lone_onus, "odps_without_odc": lone_odps,
+            "odcs_without_otb": lone_odcs, "otbs_without_olt": lone_otbs,
+            "onus_without_technician": no_technician,
+            "onus_without_coordinates": no_coordinates,
+        },
+    })))
+}
+
 pub fn render(conn: &Connection, page: &FtthPage) -> Sql<Option<(StatusCode, Value)>> {
     let items = |list: Vec<Row>| json!({"success": true, "items": list});
     let body = match page {
@@ -521,6 +751,11 @@ pub fn render(conn: &Connection, page: &FtthPage) -> Sql<Option<(StatusCode, Val
         },
         FtthPage::AvailableOnus(olt) => available_onus(conn, *olt)?,
         FtthPage::Tree => tree(conn)?,
+        FtthPage::Stats => match stats(conn)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        FtthPage::Pon => items(pon_list(conn)?),
     };
     Ok(Some((StatusCode::OK, body)))
 }

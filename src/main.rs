@@ -8,6 +8,7 @@ mod config;
 mod db;
 mod ftth;
 mod limit;
+mod monitor;
 mod olt;
 mod onus;
 mod pages;

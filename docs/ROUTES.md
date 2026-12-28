@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-38 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+43 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (10/59)
+## routes_ftth (12/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -212,13 +212,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
 | DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
-| GET | `/api/ftth/pon` | - |
+| GET | `/api/ftth/pon` | ya |
 | POST | `/api/ftth/pon` | - |
 | DELETE | `/api/ftth/pon/<int:pon_id>` | - |
 | PUT | `/api/ftth/pon/<int:pon_id>` | - |
 | GET | `/api/ftth/pon/real/<int:olt_id>` | - |
 | GET | `/api/ftth/quality` | - |
-| GET | `/api/ftth/stats` | - |
+| GET | `/api/ftth/stats` | ya |
 | GET | `/api/ftth/trace/onu/<int:onu_id>` | - |
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | - |
@@ -300,7 +300,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (3/25)
+## routes_notifications (6/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -315,7 +315,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/maintenance` | ya |
 | POST | `/api/maintenance` | - |
 | DELETE | `/api/maintenance/<int:window_id>` | - |
-| GET | `/api/notifications` | - |
+| GET | `/api/notifications` | ya |
 | DELETE | `/api/notifications/<int:notif_id>` | - |
 | POST | `/api/notifications/<int:notif_id>/acknowledge` | - |
 | POST | `/api/notifications/<int:notif_id>/read` | - |
@@ -327,8 +327,8 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/push/unsubscribe` | - |
 | GET | `/api/push/vapid-key` | - |
 | GET | `/api/unregistered-count` | - |
-| GET | `/api/uptime/olt/<int:olt_id>` | - |
-| GET | `/api/uptime/onu/<int:onu_id>` | - |
+| GET | `/api/uptime/olt/<int:olt_id>` | ya |
+| GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
 ## routes_olt_ports (4/33)
 

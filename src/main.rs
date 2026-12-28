@@ -1,6 +1,7 @@
 //! Salfanet NMS dalam Rust, dipindah bertahap. Rute yang belum ada di sini
 //! diteruskan ke NMS Python.
 
+mod actions;
 mod admin;
 mod alerts;
 mod auth;
@@ -76,6 +77,11 @@ async fn handle(
             if let Some(res) = pages::handle(&app, page, req.headers()).await {
                 return res;
             }
+        }
+    }
+    if let Some(action) = actions::action(req.method(), &path, req.uri().query()) {
+        if let Some(res) = actions::handle(&app, action, req.headers(), ip).await {
+            return res;
         }
     }
     if let Some(route) = admin::route(req.method(), &path) {

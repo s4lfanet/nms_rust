@@ -4,11 +4,13 @@
 use crate::{
     misc,
     olt::{rows, text, utc},
+    snmp_read,
 };
 use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use time::OffsetDateTime;
 
 type Row = Map<String, Value>;
 
@@ -29,6 +31,10 @@ pub enum ReadPage {
     ZtpOptions,
     BudgetSettings,
     AlertScope,
+    ApiTokens,
+    SnmpVlans(i64),
+    SnmpWireless(i64),
+    SnmpSparks(i64),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -69,6 +75,10 @@ pub fn page(path: &str, query: Option<&str>) -> Option<ReadPage> {
         ["ztp-options"] => ZtpOptions,
         ["ftth", "budget-settings"] => BudgetSettings,
         ["technician-areas", "scope"] => AlertScope,
+        ["v1", "tokens"] => ApiTokens,
+        ["snmp", "devices", id, "vlans"] => SnmpVlans(number(id)?),
+        ["snmp", "devices", id, "wireless"] => SnmpWireless(number(id)?),
+        ["snmp", "devices", id, "sparks"] => SnmpSparks(number(id)?),
         _ => return None,
     })
 }
@@ -102,17 +112,12 @@ fn config(conn: &Connection, key: &str) -> Sql<Option<String>> {
 /// ONU.onu_id_str hanya properti di Python, bukan kolom.
 const ONU_ID: &str = "(frame || '/' || slot || '/' || port || ':' || onu_id)";
 
-fn search(conn: &Connection, user: i64, q: &str) -> Sql<Value> {
+/// Hanya untuk super admin (lihat render).
+fn search(conn: &Connection, q: &str) -> Sql<Value> {
     if q.chars().count() < 2 {
         return Ok(json!({"success": true, "results": {}}));
     }
     let like = format!("%{q}%");
-    let (admin, _) = misc::access(conn, user, "all_olt")?;
-    let mine = if admin {
-        String::new()
-    } else {
-        format!("technician_id = {user}")
-    };
     let like_any = |columns: &[&str]| {
         let parts: Vec<String> = columns
             .iter()
@@ -127,28 +132,18 @@ fn search(conn: &Connection, user: i64, q: &str) -> Sql<Value> {
         }
     };
 
-    let scope = if admin {
-        String::new()
-    } else {
-        format!("{mine} AND ")
-    };
     add(
         "olts",
         rows(
             conn,
             &format!(
                 "SELECT id, name, ip_address AS ip, COALESCE(vendor, '') AS vendor, 'olt' AS type
-                 FROM olts WHERE {scope}{} LIMIT 5",
+                 FROM olts WHERE {} LIMIT 5",
                 like_any(&["name", "ip_address", "vendor"])
             ),
             [&like],
         )?,
     );
-    let scope = if admin {
-        String::new()
-    } else {
-        format!("olt_id IN (SELECT id FROM olts WHERE {mine}) AND ")
-    };
     add(
         "onus",
         rows(
@@ -159,7 +154,7 @@ fn search(conn: &Connection, user: i64, q: &str) -> Sql<Value> {
                         COALESCE(serial_number, '') AS serial, status,
                         COALESCE((SELECT name FROM olts WHERE olts.id = onus.olt_id), '') AS olt,
                         'onu' AS type
-                 FROM onus WHERE {scope}{} LIMIT 5",
+                 FROM onus WHERE {} LIMIT 5",
                 like_any(&["name", "serial_number", "pppoe", ONU_ID, "description"])
             ),
             [&like],
@@ -179,7 +174,7 @@ fn search(conn: &Connection, user: i64, q: &str) -> Sql<Value> {
             )?,
         );
     }
-    if admin {
+    {
         add(
             "users",
             rows(
@@ -465,11 +460,37 @@ fn budget(conn: &Connection) -> Sql<Option<Value>> {
     })))
 }
 
+fn api_tokens(conn: &Connection) -> Sql<Value> {
+    let mut list = rows(
+        conn,
+        "SELECT id, name, prefix,
+                COALESCE((SELECT username FROM users WHERE users.id = api_tokens.user_id), '')
+                    AS user,
+                abilities, revoked, expires_at, last_used_at,
+                COALESCE(last_used_ip, '') AS last_used_ip, created_at
+         FROM api_tokens ORDER BY created_at DESC",
+        [],
+    )?;
+    for row in &mut list {
+        boolean(row, "revoked");
+        for key in ["expires_at", "last_used_at", "created_at"] {
+            utc(row, key, "Z");
+        }
+    }
+    Ok(json!({"success": true, "data": list, "error": null, "meta": {}}))
+}
+
 /// None = serahkan ke Python.
 pub fn render(conn: &Connection, page: &ReadPage, user: i64) -> Sql<Option<(StatusCode, Value)>> {
     use ReadPage::*;
     let body = match page {
-        Search(q) => Some(search(conn, user, q)?),
+        Search(q) => {
+            // Untuk yang lain Python memakai kolom olts.technician_id yang tidak ada.
+            if q.chars().count() >= 2 && !misc::access(conn, user, "all_olt")?.0 {
+                return Ok(None);
+            }
+            Some(search(conn, q)?)
+        }
         AlertHistory {
             page,
             per_page,
@@ -516,6 +537,15 @@ pub fn render(conn: &Connection, page: &ReadPage, user: i64) -> Sql<Option<(Stat
             let area = config(conn, "tech_alert_scope")?.as_deref() == Some("area");
             Some(json!({"success": true, "scope": if area { "area" } else { "all" }}))
         }
+        ApiTokens => {
+            if !misc::access(conn, user, "manage_api_tokens")?.1 {
+                return Ok(None);
+            }
+            Some(api_tokens(conn)?)
+        }
+        SnmpVlans(id) => snmp_read::vlans(conn, *id)?,
+        SnmpWireless(id) => snmp_read::wireless(conn, *id)?,
+        SnmpSparks(id) => Some(snmp_read::sparks(conn, *id, OffsetDateTime::now_utc())?),
     };
     Ok(body.map(|body| (StatusCode::OK, body)))
 }

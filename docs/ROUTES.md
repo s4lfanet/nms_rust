@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-119 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+132 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -75,19 +75,19 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ai/transcribe` | - |
 | POST | `/api/internal/ai/wa-inbound` | - |
 
-## routes_api_v1 (0/9)
+## routes_api_v1 (9/9)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/v1/alerts` | - |
-| GET | `/api/v1/link-states` | - |
-| GET | `/api/v1/olts` | - |
-| GET | `/api/v1/olts/<int:olt_id>` | - |
-| GET | `/api/v1/onus` | - |
-| GET | `/api/v1/onus/<int:onu_id>` | - |
-| GET | `/api/v1/tokens` | - |
-| POST | `/api/v1/tokens` | - |
-| POST | `/api/v1/tokens/<int:token_id>/revoke` | - |
+| GET | `/api/v1/alerts` | ya |
+| GET | `/api/v1/link-states` | ya |
+| GET | `/api/v1/olts` | ya |
+| GET | `/api/v1/olts/<int:olt_id>` | ya |
+| GET | `/api/v1/onus` | ya |
+| GET | `/api/v1/onus/<int:onu_id>` | ya |
+| GET | `/api/v1/tokens` | ya |
+| POST | `/api/v1/tokens` | ya |
+| POST | `/api/v1/tokens/<int:token_id>/revoke` | ya |
 
 ## routes_auth (3/4)
 
@@ -466,11 +466,11 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/provision/unified` | - |
 | POST | `/api/scan-unconfigured` | - |
 
-## routes_public (0/7)
+## routes_public (1/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/public/branding` | - |
+| GET | `/api/public/branding` | ya |
 | GET | `/api/public/health` | - |
 | GET | `/branding/apple-touch-icon.png` | - |
 | GET | `/branding/favicon.ico` | - |
@@ -488,7 +488,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/reports/olt-sla.<fmt>` | - |
 | GET | `/api/reports/poor-rx.<fmt>` | - |
 
-## routes_snmp (5/40)
+## routes_snmp (8/40)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -500,11 +500,11 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/snmp/devices/<int:device_id>` | - |
 | POST | `/api/snmp/devices/<int:device_id>/discover` | - |
 | GET | `/api/snmp/devices/<int:device_id>/metrics` | ya |
-| GET | `/api/snmp/devices/<int:device_id>/sparks` | - |
+| GET | `/api/snmp/devices/<int:device_id>/sparks` | ya |
 | GET | `/api/snmp/devices/<int:device_id>/tables` | - |
 | POST | `/api/snmp/devices/<int:device_id>/tables/refresh` | - |
-| GET | `/api/snmp/devices/<int:device_id>/vlans` | - |
-| GET | `/api/snmp/devices/<int:device_id>/wireless` | - |
+| GET | `/api/snmp/devices/<int:device_id>/vlans` | ya |
+| GET | `/api/snmp/devices/<int:device_id>/wireless` | ya |
 | GET | `/api/snmp/devices/<int:did>/rules` | ya |
 | POST | `/api/snmp/devices/<int:did>/rules` | - |
 | POST | `/api/snmp/digest/send` | - |

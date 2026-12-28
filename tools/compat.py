@@ -856,6 +856,123 @@ def search_tests(db):
     print('OK pencarian global (Rust; versi Python galat)')
 
 
+def api_tests(db):
+    """REST API v1 (token), branding publik, daftar token, dan halaman SNMP tambahan."""
+    import secrets
+    from datetime import datetime, timedelta, timezone
+
+    def add(table, **v):
+        for _, name, _, required, default, key in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if required and not key and default is None and name not in v:
+                v[name] = 0
+        return db.execute(f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})",
+                          list(v.values())).lastrowid
+
+    at = '2026-12-01 10:00:00.000000'
+    admin = db.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0]
+    other = db.execute("SELECT id FROM users WHERE username = 'kelola'").fetchone()[0]
+    tokens = {}
+    for label, user, abilities, extra in (
+            ('penuh', admin, '*', {}), ('teknisi', other, 'onus:read,olts:read,alerts:read', {}),
+            ('olt', admin, 'olts:read', {}), ('cabut', admin, '*', {'revoked': 1}),
+            ('lewat', admin, '*', {'expires_at': '2020-01-01 00:00:00.000000'})):
+        tokens[label] = secrets.token_urlsafe(24)
+        add('api_tokens', name=label, token_hash=hashlib.sha256(tokens[label].encode()).hexdigest(),
+            prefix=tokens[label][:12], user_id=user, abilities=abilities, created_at=at,
+            **{'revoked': 0, **extra})
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    onu = db.execute('SELECT id FROM onus WHERE olt_id = ? LIMIT 1', (olt,)).fetchone()[0]
+    db.execute('UPDATE onus SET last_seen = ?, rx_power = -21.25 WHERE id = ?', (at, onu))
+    db.execute("DELETE FROM system_config WHERE key = 'nms_logo_url'")
+    add('system_config', key='nms_logo_url', value='/logo.png')
+
+    device = add('snmp_devices', name='Sw', host='10.9.9.9', enabled=1, status='up')
+    ports = [add('snmp_ports', device_id=device, if_index=i, name=f'ether{i}', deleted=0, ignored=0,
+                 admin_status='up', oper_status='up', pvid=10 if i == 3 else None) for i in (3, 1, 2)]
+    add('snmp_vlans', device_id=device, vlan=10, name='mgmt', egress='[1, 2, 7]', untagged='[2]')
+    add('snmp_vlans', device_id=device, vlan=5, name='', egress='', untagged='')
+    for vlan in (30, 20, 30):
+        add('snmp_fdb', device_id=device, port_id=ports[0], vlan=vlan, mac=f'AA:BB:CC:00:00:{vlan}')
+    add('snmp_wifi_radios', device_id=device, if_index=1, ssid='Net', freq=2412, clients=None, noise=-100, ccq=80)
+    add('snmp_wifi_radios', device_id=device, if_index=8, ssid='', clients=4)
+    link = db.execute('SELECT caller_id, onu_id FROM onu_link_states LIMIT 1').fetchone()
+    db.execute("UPDATE onu_link_states SET caller_id = 'AA:11:22:33:44:55', checked_at = ?", (at,))
+    assert link
+    for mac, signal in (('aa:11:22:33:44:55', -60), ('FF:FF:FF:00:00:01', -75), ('FF:FF:FF:00:00:02', None)):
+        add('snmp_wifi_clients', device_id=device, if_index=1, mac=mac, signal=signal, snr=20, tx_bps=1, rx_bps=2)
+    now = datetime.now(timezone.utc)
+    for minutes, metric, value in ((5, 'in', 100.0), (6, 'in', 101.3), (200, 'out', 2.25), (1430, 'in', 7.0)):
+        add('snmp_samples', device_id=device, port_id=ports[1], metric=metric, value=value,
+            ts=(now - timedelta(minutes=minutes)).strftime('%Y-%m-%d %H:%M:%S.%f'))
+    db.commit()
+
+    def get(port, path, token=None):
+        headers = {'Authorization': 'Bearer ' + token} if token else None
+        return request(port, 'GET', path, headers=headers)
+
+    paths = ['/api/v1/onus', '/api/v1/onus?page=2&per_page=1', f'/api/v1/onus?olt_id={olt}&status=online',
+             '/api/v1/onus?search=a&per_page=500', f'/api/v1/onus/{onu}', '/api/v1/olts', '/api/v1/alerts',
+             '/api/v1/alerts?limit=1', '/api/v1/link-states']
+    count = 0
+    # Token bukan super admin: Rust tidak menebak cakupan OLT, Python yang menjawab.
+    rs, rh, _ = get(RS, '/api/v1/olts', tokens['teknisi'])
+    assert rs == get(PY, '/api/v1/olts', tokens['teknisi'])[0] and rh.get('x-nms-engine') != 'rust', rs
+    for label in ('penuh',):
+        for path in paths:
+            ps, _, pb = get(PY, path, tokens[label])
+            rs, rh, rb = get(RS, path, tokens[label])
+            assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (label, path, ps, rs, pb[:600], rb[:600])
+            assert rh.get('x-nms-engine') == 'rust', (label, path, ps)
+            count += 1
+    assert get(PY, f'/api/v1/link-states?olt_id={olt}', tokens['penuh'])[0] == 500  # tidak ada kolom olt_id
+    rs, rh, rb = get(RS, f'/api/v1/link-states?olt_id={olt}', tokens['penuh'])
+    assert rs == 200 and json.loads(rb)['data'], rb
+    # Detail OLT di Python galat (variabel tak terdefinisi); Rust menjawab benar.
+    assert get(PY, f'/api/v1/olts/{olt}', tokens['penuh'])[0] == 500
+    rs, rh, rb = get(RS, f'/api/v1/olts/{olt}', tokens['penuh'])
+    data = json.loads(rb)['data']
+    assert rs == 200 and data['id'] == olt and data['onu_count'] > 0 and 'firmware_version' in data, rb
+    for label, path, status in (('cabut', '/api/v1/olts', 401), ('lewat', '/api/v1/olts', 401),
+                                ('olt', '/api/v1/onus', 403), (None, '/api/v1/olts', 401),
+                                ('penuh', '/api/v1/onus/999999', 404)):
+        rs, rh, _ = get(RS, path, tokens.get(label))
+        assert rs == status and rh.get('x-nms-engine') != 'rust', (label, path, rs)
+    codes = [get(RS, '/api/v1/olts', tokens['olt'])[0] for _ in range(101)]
+    assert codes[:100] == [200] * 100 and codes[100] == 429, codes[-3:]
+    used = db.execute("SELECT last_used_at, last_used_ip FROM api_tokens WHERE name = 'olt'").fetchone()
+    assert used[0] and used[1] == '127.0.0.1', used
+
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    for path, use in [('/api/public/branding', None), ('/api/v1/tokens', cookie),
+                      (f'/api/snmp/devices/{device}/vlans', cookie),
+                      (f'/api/snmp/devices/{device}/wireless', cookie),
+                      (f'/api/snmp/devices/{device}/sparks', cookie)]:
+        ps, _, pb = request(PY, 'GET', path, use)
+        rs, rh, rb = request(RS, 'GET', path, use)
+        assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
+        assert rh.get('x-nms-engine') == 'rust', path
+        count += 1
+
+    # Buat dan cabut token: token buatan Rust harus diterima Python.
+    status, headers, body = request(RS, 'POST', '/api/v1/tokens', cookie,
+                                    {'name': ' baru ', 'abilities': 'olts:read', 'expires_days': 3},
+                                    {'X-Requested-With': 'XMLHttpRequest'})
+    assert status == 200 and headers.get('x-nms-engine') == 'rust', (status, headers, body)
+    made = json.loads(body)['data']
+    assert status == 200 and headers.get('x-nms-engine') == 'rust' and made['name'] == 'baru', body
+    assert len(made['token']) == 48 and made['expires_at'].endswith('Z'), made
+    assert get(PY, '/api/v1/olts', made['token'])[0] == 200
+    assert last_log(db)
+    status, headers, body = request(RS, 'POST', f"/api/v1/tokens/{made['id']}/revoke", cookie, {},
+                                    {'X-Requested-With': 'XMLHttpRequest'})
+    assert status == 200 and headers.get('x-nms-engine') == 'rust', body
+    assert get(PY, '/api/v1/olts', made['token'])[0] == 401
+    print(f'OK API v1, branding, token, SNMP tambahan ({count} permintaan sama)')
+
+
 def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
     status, headers, data = request(PY, 'POST', '/api/auth/login',
                                     body={'username': user, 'password': '-'.join(secret)})
@@ -987,6 +1104,7 @@ def main():
         paths = ftth_tests(db)
         same_pages(db, paths)
         search_tests(db)
+        api_tests(db)
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
         same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p or 'search' in p or 'scope' in p], 'kelola', ('uji', 'lihat', 'saja'))
         action_tests(db)

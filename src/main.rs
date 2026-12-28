@@ -4,6 +4,7 @@
 mod actions;
 mod admin;
 mod alerts;
+mod api;
 mod auth;
 mod config;
 mod db;
@@ -23,6 +24,7 @@ mod proxy;
 mod reads;
 mod session;
 mod snmp;
+mod snmp_read;
 mod web;
 mod writes;
 
@@ -82,6 +84,11 @@ async fn handle(
         _ => {}
     }
     if req.method() == Method::GET {
+        if let Some(call) = api::route(&path, req.uri().query()) {
+            if let Some(res) = api::handle(&app, call, req.headers(), ip).await {
+                return res;
+            }
+        }
         if let Some(page) = pages::page(&path, req.uri().query()) {
             if let Some(res) = pages::handle(&app, page, req.headers()).await {
                 return res;

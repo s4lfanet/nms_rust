@@ -290,7 +290,7 @@ fn level(drops: i64, total: i64) -> i64 {
 }
 
 /// "YYYY-MM-DD HH:MM:SS[.ffffff]" → mikrodetik sejak epoch.
-fn micros(text: &str) -> Option<i128> {
+pub(crate) fn micros(text: &str) -> Option<i128> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<u32>().ok();
     let month = time::Month::try_from(number(5..7)? as u8).ok()?;
     let date =

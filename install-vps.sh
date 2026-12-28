@@ -68,8 +68,6 @@ curl -fsSL "$RELEASE/$ASSET.sha256" -o "$TMP/$ASSET.sha256" || die "Checksum tid
 
 echo "== Memasang NMS (Python + tampilan web)"
 curl -fsSL "$PYTHON_INSTALLER" -o "$TMP/python-installer.sh"
-# Native ACS sudah jadi aplikasi terpisah; buang keterangannya dari installer lama.
-sed -i '/^# ── ACS (TR-069) ──/,/PINDAH_ACS_TERPISAH/d' "$TMP/python-installer.sh"
 bash "$TMP/python-installer.sh" ${1:+"$1"}
 
 echo "== Memasang backend Rust di depan Python"

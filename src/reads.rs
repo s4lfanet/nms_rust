@@ -432,6 +432,10 @@ fn ztp_options(conn: &Connection) -> Sql<Option<Value>> {
     })))
 }
 
+pub(crate) fn budget_settings(conn: &Connection) -> Sql<Option<Value>> {
+    Ok(budget(conn)?.map(|mut body| body["settings"].take()))
+}
+
 fn budget(conn: &Connection) -> Sql<Option<Value>> {
     let mut settings = Row::new();
     let mut defaults = Row::new();

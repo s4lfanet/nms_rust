@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-47 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+54 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -412,12 +412,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/copy-config` | - |
 | POST | `/api/olt/migrate-cross-olt` | - |
 
-## routes_olt_spa_data (1/5)
+## routes_olt_spa_data (3/5)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/olt/<int:olt_id>/pon-port-by-name/<path:port_name>/onus` | - |
-| GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus` | - |
+| GET | `/api/olt/<int:olt_id>/pon-port-by-name/<path:port_name>/onus` | ya |
+| GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus` | ya |
 | GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
 | GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
 | GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | ya |
@@ -434,14 +434,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
 
-## routes_onu (0/27)
+## routes_onu (3/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/onu-types` | - |
 | POST | `/api/onu/<int:onu_id>/action` | - |
 | POST | `/api/onu/<int:onu_id>/delete` | - |
-| GET | `/api/onu/<int:onu_id>/detail` | - |
+| GET | `/api/onu/<int:onu_id>/detail` | ya |
 | POST | `/api/onu/<int:onu_id>/get-status` | - |
 | GET | `/api/onu/<int:onu_id>/history` | - |
 | GET | `/api/onu/<int:onu_id>/live-detail` | - |
@@ -452,7 +452,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/replace` | - |
 | POST | `/api/onu/<int:onu_id>/resync-config` | - |
 | GET | `/api/onu/<int:onu_id>/running-config` | - |
-| GET | `/api/onu/<int:onu_id>/rx-history` | - |
+| GET | `/api/onu/<int:onu_id>/rx-history` | ya |
 | POST | `/api/onu/<int:onu_id>/save-config` | - |
 | POST | `/api/onu/<int:onu_id>/section-config` | - |
 | GET | `/api/onu/<int:onu_id>/traffic` | - |
@@ -460,7 +460,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/update-field` | - |
 | DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
 | POST | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
-| GET | `/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>` | - |
+| GET | `/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>` | ya |
 | GET | `/api/onu/next-id` | - |
 | POST | `/api/pre-register` | - |
 | POST | `/api/provision/unified` | - |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | - |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (0/29)
+## routes_system (2/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -552,9 +552,9 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/customization/column` | - |
 | GET | `/api/customization/columns` | - |
 | POST | `/api/customization/reset` | - |
-| GET | `/api/customization/rx-colors` | - |
+| GET | `/api/customization/rx-colors` | ya |
 | POST | `/api/customization/rx-colors` | - |
-| GET | `/api/customization/signal-filter` | - |
+| GET | `/api/customization/signal-filter` | ya |
 | POST | `/api/customization/signal-filter` | - |
 | GET | `/api/ip-lookup/settings` | - |
 | PUT | `/api/ip-lookup/settings` | - |

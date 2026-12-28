@@ -25,7 +25,12 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/ftth/stats'), ('GET', '/api/ftth/pon'), ('GET', '/api/notifications'),
           ('GET', '/api/uptime/onu/<int:onu_id>'), ('GET', '/api/uptime/olt/<int:olt_id>'),
           ('GET', '/api/technician-areas'), ('GET', '/api/technician-areas/nodes'), ('GET', '/api/incidents'),
-          ('GET', '/api/incidents/<int:inc_id>'), ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
+          ('GET', '/api/incidents/<int:inc_id>'), ('GET', '/api/onu/<int:onu_id>/detail'), ('GET', '/api/onu/<int:onu_id>/rx-history'),
+          ('GET', '/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>'),
+          ('GET', '/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus'),
+          ('GET', '/api/olt/<int:olt_id>/pon-port-by-name/<path:port_name>/onus'),
+          ('GET', '/api/customization/signal-filter'), ('GET', '/api/customization/rx-colors'),
+          ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
 
 
 def main():

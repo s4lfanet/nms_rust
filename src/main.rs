@@ -11,6 +11,7 @@ mod ftth;
 mod limit;
 mod monitor;
 mod olt;
+mod onu_view;
 mod onus;
 mod pages;
 mod password;

@@ -2067,6 +2067,17 @@ def verify_chain(source, env):
     assert 'CHAIN True' in done.stdout, (done.stdout, done.stderr[-2000:])
     print('OK rantai hash log aktivitas diverifikasi Python')
 
+def ensure_alert_rule(source, env):
+    """Pemantau alert Python membuat aturan bawaan di latar belakang. Bila itu terjadi di sela
+    permintaan Python dan Rust, jawabannya berbeda; jadi aturan dibuat dulu di sini."""
+    make = ('from app import app\nfrom models import db, AlertRule\n'
+            'with app.app_context():\n    if not AlertRule.query.first():\n'
+            "        db.session.add(AlertRule(name='Default Alert Rule'))\n        db.session.commit()")
+    done = subprocess.run([sys.executable, '-c', make], cwd=source, env=env,
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -2114,6 +2125,7 @@ def main():
             assert ps == rs == 401 and json.loads(pb) == json.loads(rb), (label, ps, rs)
             print('OK', label)
 
+        ensure_alert_rule(source, env)
         login_tests(db, source, env)
         admin_tests(db)
         page_tests(db, source)

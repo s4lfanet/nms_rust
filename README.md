@@ -15,6 +15,7 @@ Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Sudah dipindah: login, logout
 dashboard, denyut jaringan, daftar teknisi, dan daftar Semua ONU (ekspor masih di Python),
 detail OLT, daftar dan pohon FTTH, statistik FTTH, lonceng notifikasi,
 uptime, insiden, wilayah teknisi,
+detail ONU dan riwayat redaman,
 riwayat/aturan alert, dan jadwal pemeliharaan
 (semuanya hanya membaca database). Yang menghubungi OLT langsung tetap di Python. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
 

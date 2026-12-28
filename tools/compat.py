@@ -464,12 +464,30 @@ def ftth_tests(db):
                      resolved_at=f'2026-12-0{i} 09:00:00.500000' if state == 'resolved' else None)
     insert('incident_logs', incident_id=one, username='', action='system', status='open', note='dibuat', photo='',
            created_at=at)
+    full = db.execute('SELECT id, olt_id, frame, slot, port, onu_id FROM onus WHERE id = ?', (onu,)).fetchone()
+    for minutes in (5, 90, 3000):
+        insert('onu_rx_samples', onu_id=onu, olt_id=full[1], rx_dbm=-21.5, tx_dbm=2.1, onu_rx_dbm=None,
+               polled_at=ago(minutes=minutes))
+    for days in (1, 20, 60, 200):
+        insert('onu_rx_hourly', onu_id=onu, olt_id=full[1], hour=ago(days=days), rx_min=-23, rx_avg=-22.25,
+               rx_max=-21, samples=4)
+    insert('onu_anomaly', onu_id=onu, olt_id=full[1], metric='rx', baseline=-20, current=-24, delta=-4,
+           detected_at=at)
+    insert('olt_pon_ports', id=7001, olt_id=full[1], port_number=1, port_name=f'gpon-olt_{full[2]}/{full[3]}/{full[4]}')
     db.commit()
+    where = f'{full[1]}/{full[2]}/{full[4]}/{full[5]}'
+    name = f'gpon-olt_{full[2]}/{full[3]}/{full[4]}'
+    views = [f'/api/onu/{onu}/detail', '/api/onu/999999/detail', f'/api/onu/{onu}/rx-history',
+             f'/api/onu/{onu}/rx-history?range=7D', f'/api/onu/{onu}/rx-history?range=30d',
+             f'/api/onu/{onu}/rx-history?range=lain', '/api/onu/999999/rx-history', f'/api/onu/lookup/{where}',
+             '/api/onu/lookup/901/1/99/99', f'/api/olt/{full[1]}/pon-port/7001/onus', '/api/olt/999/pon-port/7001/onus',
+             f'/api/olt/{full[1]}/pon-port-by-name/{name}/onus', '/api/olt/901/pon-port-by-name/x/onus',
+             '/api/customization/signal-filter', '/api/customization/rx-colors']
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
              'available-onus', 'available-onus?olt_id=901', 'tree',
              'stats', 'pon']
-    return [f'/api/ftth/{p}' for p in paths] + [
+    return views + [f'/api/ftth/{p}' for p in paths] + [
         '/api/technician-areas', '/api/technician-areas/nodes', '/api/incidents', '/api/incidents?status=closed',
         '/api/incidents?status=all&limit=2', '/api/incidents?limit=0', f'/api/incidents/{one}',
         '/api/incidents/999999',
@@ -491,7 +509,7 @@ def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
         rs, rh, rb = request(RS, 'GET', path, cookie)
         assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
         assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
-    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden ({len(paths)} permintaan)')
+    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU ({len(paths)} permintaan)')
 
 
 def page_tests(db, source):
@@ -612,7 +630,7 @@ def main():
         paths = ftth_tests(db)
         same_pages(db, paths)
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
-        same_pages(db, [p for p in paths if 'notifications' in p], 'kelola', ('uji', 'lihat', 'saja'))
+        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p], 'kelola', ('uji', 'lihat', 'saja'))
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-68 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+75 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -98,11 +98,11 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/auth/me` | ya |
 | GET | `/logout` | - |
 
-## routes_auto_provision (0/4)
+## routes_auto_provision (1/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/ztp-config` | - |
+| GET | `/api/ztp-config` | ya |
 | POST | `/api/ztp-config` | - |
 | GET | `/api/ztp-logs` | - |
 | GET | `/api/ztp-options` | - |
@@ -258,7 +258,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
 
-## routes_incidents (2/7)
+## routes_incidents (3/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -268,7 +268,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/photos` | - |
 | GET | `/api/incidents/<int:inc_id>/photos/<name>` | - |
 | POST | `/api/incidents/<int:inc_id>/status` | - |
-| GET | `/api/incidents/report` | - |
+| GET | `/api/incidents/report` | ya |
 
 ## routes_mikrotik (4/25)
 
@@ -588,28 +588,28 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/technician-areas/scope` | - |
 | PUT | `/api/technician-areas/scope` | - |
 
-## routes_templates (0/8)
+## routes_templates (2/8)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/template` | - |
+| GET | `/api/template` | ya |
 | POST | `/api/template` | - |
 | DELETE | `/api/template/<int:tid>` | - |
 | PUT | `/api/template/<int:tid>` | - |
-| GET | `/api/tr069` | - |
+| GET | `/api/tr069` | ya |
 | POST | `/api/tr069` | - |
 | DELETE | `/api/tr069/<int:pid>` | - |
 | PUT | `/api/tr069/<int:pid>` | - |
 
-## routes_traffic (0/5)
+## routes_traffic (3/5)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/metrics/history` | - |
+| GET | `/api/metrics/history` | ya |
 | GET | `/api/traffic/grid` | - |
-| GET | `/api/traffic/history` | - |
+| GET | `/api/traffic/history` | ya |
 | GET | `/api/traffic/live` | - |
-| GET | `/api/traffic/meta` | - |
+| GET | `/api/traffic/meta` | ya |
 
 ## routes_users (10/12)
 

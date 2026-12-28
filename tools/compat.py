@@ -544,6 +544,36 @@ def ftth_tests(db):
               f'/api/onu/{onu}/link-state', '/api/onu/999999/link-state', f'/api/onu/{onu}/pppoe-events',
               f'/api/onu/{onu}/pppoe-events?days=30', f'/api/olt/{full[1]}/backups', '/api/olt/999999/backups',
               '/api/ftth/map-config', '/api/ftth/map/onu-pins']
+    db.execute("UPDATE olts SET cli_username = 'admin' WHERE id = ?", (full[1],))
+    insert('olt_uplinks', olt_id=full[1], port_number=1, port_name='xgei_1/3/1', admin_status='up')
+    insert('olt_uplinks', olt_id=full[1], port_number=2, port_name='', admin_status='up')
+    for minutes, rx in ((10, 100.1234), (11, 50.5), (90, 7.25), (60 * 24 * 2, 1.5)):
+        insert('traffic_logs', olt_id=full[1], port_type='pon', port_name='gpon-olt_1/1/1', rx_mbps=rx, tx_mbps=2,
+               recorded_at=ago(minutes=minutes))
+    for days in (1, 10):
+        insert('traffic_log_hourly', olt_id=full[1], port_type='pon', port_name='gpon-olt_1/1/1', rx_mbps_avg=12.34567,
+               tx_mbps_avg=1, hour_start=ago(days=days))
+    for hours in (1, 5, 40):
+        insert('metric_history', olt_id=full[1], onu_id=onu, metric_type='rx_power', value=-20.5,
+               recorded_at=ago(hours=hours))
+    insert('templates', name='Rumah', vendor='zte', model='F609', vlan=100, config='', created_at=at)
+    insert('tr069_profiles', name='ACS', acs_url='http://acs', acs_username='u', acs_password=sealed,
+           default_olt_id=full[1], vlan=10, vlan_mode='')
+    insert('tr069_profiles', name='Kosong', acs_password='')
+    for key, value in (('ztp_enabled', 'true'), ('ztp_vlans', '10, 20,x'), ('ztp_allowed_olts', str(full[1]))):
+        insert('system_config', key=key, value=value)
+    for tech, opened, acked, resolved, cause, status in (
+            ('Budi', ago(days=3), ago(days=3, minutes=-12), ago(days=3, minutes=-95), 'fiber', 'resolved'),
+            ('Budi', ago(days=2), None, ago(days=2, minutes=-31), 'power', 'resolved'),
+            ('', ago(days=2), None, ago(days=1), '', 'resolved'), ('', ago(hours=9), None, None, 'aneh', 'open')):
+        insert('incidents', node_type='odp', node_id=5, node_name='ODP-5', title='uji', status=status, cause=cause,
+               opened_at=opened, acknowledged_at=acked, resolved_at=resolved, resolved_by=tech, peak_affected=4)
+    db.commit()
+    port = 'olt_id=%d&port_name=gpon-olt_1/1/1' % full[1]
+    views += ['/api/traffic/meta', '/api/metrics/history', f'/api/metrics/history?hours=72&onu_id={onu}',
+              '/api/metrics/history?type=lain', '/api/template', '/api/tr069', '/api/ztp-config',
+              '/api/incidents/report', '/api/incidents/report?days=2']
+    views += [f'/api/traffic/history?{port}&period={p}' for p in ('1h', '1d', '7d', '30d', 'x')]
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
              'available-onus', 'available-onus?olt_id=901', 'tree',
@@ -570,7 +600,7 @@ def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
         rs, rh, rb = request(RS, 'GET', path, cookie)
         assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
         assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
-    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU, SNMP, sistem ({len(paths)} permintaan)')
+    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU, SNMP, sistem, trafik ({len(paths)} permintaan)')
 
 
 def page_tests(db, source):

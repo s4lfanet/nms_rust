@@ -526,6 +526,73 @@ def collector_settings_tests(db):
     print(f'OK sama pengaturan trap/flow/syslog ({len(calls)} permintaan)')
 
 
+def flow_tests(db):
+    """Halaman Trafik Aplikasi: data tiruan yang sama dibaca Python dan Rust."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('flow_buckets', 'flow_service_hours', 'flow_client_hours', 'snmp_devices', 'snmp_ports',
+              'pppoe_session_events')
+    before = {n: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {n}').fetchone()[0] for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        cursor = db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                            tuple(values.values()))
+        return cursor.lastrowid
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+    def at(minutes):
+        return (now - timedelta(minutes=minutes)).strftime('%Y-%m-%d %H:%M:%S.000000')
+
+    device = add('snmp_devices', name='Router flow', host='10.77.0.1', flow_ip='10.77.0.2')
+    add('snmp_ports', device_id=device, if_index=3, name='ether3')
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    add('pppoe_session_events', onu_id=onu, pppoe_user='lama', event='up', ip='10.5.0.1', at=at(900))
+    add('pppoe_session_events', onu_id=onu, pppoe_user='budi', event='up', ip='10.5.0.1', at=at(30))
+    services = ['YouTube', 'Google', 'TikTok', 'Lainnya', 'Zoom', 'Steam', 'Vidio', 'Canva', 'Apple', 'Shopee', 'GitHub']
+    for i, service in enumerate(services):
+        for minutes, index in ((20, 3), (80, 0), (2000, 3)):
+            volume = (i % 4 + 1) * 1000 + index
+            for table in ('flow_buckets', 'flow_service_hours'):
+                add(table, ts=at(minutes), exporter='10.77.0.2', if_index=index, service=service,
+                    down_bytes=volume, up_bytes=volume // 7)
+            for client in ('10.5.0.1', '10.5.0.2'):
+                add('flow_client_hours', ts=at(minutes), exporter='10.77.0.2', client_ip=client, service=service,
+                    down_bytes=volume + (client[-1] == '2') * 5, up_bytes=volume // 3)
+    add('flow_buckets', ts=at(10), exporter='10.99.9.9', if_index=7, service='Google', down_bytes=1, up_bytes=1)
+    db.commit()
+
+    paths = ['overview', 'overview?range=1h', 'overview?range=7d&if_index=3', f'overview?device_id={device}&range=30d',
+             'overview?range=aneh&exporter=10.99.9.9', 'clients', 'clients?service=Zoom&q=0.2',
+             f'clients?range=1h&device_id={device}', 'client/10.5.0.1', 'client/10.5.0.2?range=7d&exporter=10.77.0.2',
+             'client/10.5.9.9', 'interfaces', f'interfaces?device_id={device}', 'overview?device_id=99999',
+             'clients?if_index=x']
+    proxied = {'overview?device_id=99999', 'clients?if_index=x'}
+
+    def loose(value):
+        """`since` memakai jam saat diminta."""
+        if isinstance(value, dict):
+            return {k: (bool(v) if k == 'since' else loose(v)) for k, v in value.items()}
+        if isinstance(value, list):
+            return [loose(v) for v in value]
+        return value
+
+    for path in paths:
+        a = request(PY, 'GET', f'/api/flow/{path}', cookie)
+        b = request(RS, 'GET', f'/api/flow/{path}', cookie)
+        assert (b[1].get('x-nms-engine') == 'rust') == (path not in proxied), (path, b[0], b[2][:500])
+        assert a[0] == b[0] and loose(json.loads(a[2])) == loose(json.loads(b[2])), (path, a[2][:900], b[2][:900])
+    for table in tables:
+        db.execute(f'DELETE FROM {table} WHERE id > ?', (before[table],))
+    db.commit()
+    print(f'OK sama Trafik Aplikasi ({len(paths)} permintaan)')
+
+
 def ftth_trace_tests(db):
     """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
     tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
@@ -1869,6 +1936,7 @@ def main():
         ftth_write_tests(db, env)
         incident_status_tests(db)
         collector_settings_tests(db)
+        flow_tests(db)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

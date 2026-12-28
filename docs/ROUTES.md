@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-198 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+202 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -148,14 +148,14 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/downdetector/targets/<int:tid>` | ya |
 | GET | `/api/downdetector/targets/<int:tid>/history` | ya |
 
-## routes_flow (1/6)
+## routes_flow (5/6)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/flow/client/<path:ip>` | - |
-| GET | `/api/flow/clients` | - |
-| GET | `/api/flow/interfaces` | - |
-| GET | `/api/flow/overview` | - |
+| GET | `/api/flow/client/<path:ip>` | ya |
+| GET | `/api/flow/clients` | ya |
+| GET | `/api/flow/interfaces` | ya |
+| GET | `/api/flow/overview` | ya |
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 

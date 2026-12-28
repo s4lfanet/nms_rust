@@ -327,10 +327,35 @@ def ftth_write_tests(db, env):
         (n, 'PUT', '/api/ftth/map-config', {'google_key': ' ' + 'A' * 40 + ' '}),
         (x, 'PUT', '/api/ftth/map-config', {'google_key': 'pendek'}),
         (n, 'PUT', '/api/ftth/map-config', {'clear': True}),
+        # Hapus node
+        (n, 'POST', f'/api/ftth/jc/{jc}/splice', {'core_in': 1, 'core_out': 2}),
+        (n, 'POST', '/api/ftth/odc', {'name': 'ODC jc', 'feed_source': 'jc', 'jc_id': jc, 'jc_core_number': 2}),
+        (n, 'PUT', f'/api/ftth/odp-port/{port + 1}', {'feed_source': 'jc', 'jc_id': jc, 'jc_core_number': 1}),
+        (n, 'DELETE', f'/api/ftth/jc/{jc}', None),
+        (n, 'DELETE', f'/api/ftth/odp-port/{port}', None),
+        (n, 'DELETE', f'/api/ftth/odp/{odp}', None),
+        (n, 'DELETE', f'/api/ftth/odc/{odc}', None),
+        (n, 'DELETE', f'/api/ftth/odc/{odc2}', None),
+        (n, 'DELETE', f'/api/ftth/otb/{otb}', None),
+        (n, 'DELETE', f'/api/ftth/otb/{otb2}', None),
+        (n, 'DELETE', f'/api/ftth/odp/{odp2}', None),
+        (n, 'DELETE', f'/api/ftth/jc/{jc2}', None),
+        (x, 'DELETE', '/api/ftth/otb/99999', None),
+        (x, 'DELETE', '/api/ftth/odp-port/99999', None),
+        # Masih punya anak: kaskade ORM dikerjakan Python
+        (n, 'POST', '/api/ftth/otb', {'name': 'OTB induk'}),
+        (n, 'POST', '/api/ftth/odc', {'name': 'ODC induk', 'otb_id': otb, 'otb_core_number': 1}),
+        (n, 'POST', '/api/ftth/odp', {'name': 'ODP anak', 'odc_id': odc, 'odc_core_number': 1, 'total_ports': 1}),
+        (x, 'DELETE', f'/api/ftth/otb/{otb}', None),
     ]
+    photos = [Path(env['NMS_INSTANCE_DIR']) / 'ftth_photos' / kind / str(number)
+              for kind, number in (('otb', otb), ('odc', odc), ('odp', odp), ('jc', jc))]
 
     def run(port_no):
         restore(state)
+        for folder in photos:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / '0123456789abcdef.jpg').write_bytes(b'uji')
         mark = last_log(db)
         out = []
         for native, method, path, body in calls:
@@ -339,6 +364,7 @@ def ftth_write_tests(db, env):
                 engine = headers.get('x-nms-engine')
                 assert (engine == 'rust') == native, (method, path, body, status, engine, data[:500])
             out.append((method, path, status, scrub(json.loads(data)), comparable()))
+        assert not any(folder.exists() for folder in photos), [str(f) for f in photos if f.exists()]
         return out, log_rows(db, mark)
 
     python, python_log = run(PY)

@@ -6,6 +6,9 @@ use rusqlite::{types::Value as Sqlite, Connection, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod export;
+mod map;
+
 type Row = Map<String, Value>;
 
 /// ONU.onu_id_str (properti Python, bukan kolom).
@@ -27,6 +30,8 @@ pub enum FtthPage {
     Tree,
     Stats,
     Pon,
+    Map,
+    Export,
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -59,6 +64,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<FtthPage> {
         ["tree"] => FtthPage::Tree,
         ["stats"] => FtthPage::Stats,
         ["pon"] => FtthPage::Pon,
+        ["map"] => FtthPage::Map,
+        ["export.json"] => FtthPage::Export,
         _ => return None,
     })
 }
@@ -316,14 +323,18 @@ fn jcs(conn: &Connection, filter: &str, id: i64) -> Sql<Vec<Row>> {
 }
 
 fn odp_ports(conn: &Connection, odp: i64) -> Sql<Vec<Row>> {
-    let mut list = rows(
-        conn,
+    port_list(conn, "odp_id = ?1", odp)
+}
+
+/// `filter` berasal dari kode ini sendiri.
+fn port_list(conn: &Connection, filter: &str, id: i64) -> Sql<Vec<Row>> {
+    let sql = format!(
         "SELECT id, odp_id, port_number, onu_id, status, customer_name, customer_phone,
                 description, feed_source, jc_id, jc_core_number, cable_length_meters,
                 cable_attenuation_per_km
-         FROM ftth_odp_port WHERE odp_id = ?1 ORDER BY port_number",
-        [odp],
-    )?;
+         FROM ftth_odp_port WHERE {filter} ORDER BY port_number"
+    );
+    let mut list = rows(conn, &sql, [id])?;
     for row in &mut list {
         fallback(row, &["feed_source"], json!("direct"));
         finish_port(conn, row)?;
@@ -774,6 +785,9 @@ pub fn render(conn: &Connection, page: &FtthPage) -> Sql<Option<(StatusCode, Val
             None => return Ok(None),
         },
         FtthPage::Pon => items(pon_list(conn)?),
+        FtthPage::Map => map::map(conn)?,
+        // Butuh folder instance; dilayani pages.rs.
+        FtthPage::Export => return Ok(None),
     };
     Ok(Some((StatusCode::OK, body)))
 }

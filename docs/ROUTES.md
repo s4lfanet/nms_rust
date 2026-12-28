@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-182 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+185 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -300,7 +300,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (19/25)
+## routes_notifications (20/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -309,7 +309,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/alert-rules/recheck` | - |
 | GET | `/api/alerts/history` | ya |
 | GET | `/api/bot-config` | ya |
-| PUT | `/api/bot-config/<string:bot_type>` | - |
+| PUT | `/api/bot-config/<string:bot_type>` | ya |
 | POST | `/api/bot-config/telegram/test` | - |
 | POST | `/api/bot-config/whatsapp/test` | - |
 | GET | `/api/maintenance` | ya |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | - |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (11/29)
+## routes_system (13/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -557,7 +557,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/customization/signal-filter` | ya |
 | POST | `/api/customization/signal-filter` | ya |
 | GET | `/api/ip-lookup/settings` | - |
-| PUT | `/api/ip-lookup/settings` | - |
+| PUT | `/api/ip-lookup/settings` | ya |
 | GET | `/api/system-config` | ya |
 | PUT | `/api/system-config` | ya |
 | PUT | `/api/system/backup-auto` | - |
@@ -569,7 +569,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/system/restore-db` | - |
 | POST | `/api/system/restore-from-backup` | - |
 | GET | `/api/system/self-check` | - |
-| PUT | `/api/system/server-thresholds` | - |
+| PUT | `/api/system/server-thresholds` | ya |
 | POST | `/api/system/update/apply` | - |
 | GET | `/api/system/update/check` | - |
 | PUT | `/api/traps/settings` | - |

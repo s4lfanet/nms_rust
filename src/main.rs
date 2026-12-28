@@ -27,6 +27,7 @@ mod proxy;
 mod reads;
 mod session;
 mod settings_read;
+mod settings_write;
 mod snmp;
 mod snmp_read;
 mod trace;

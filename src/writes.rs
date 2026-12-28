@@ -8,7 +8,7 @@
 use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, extras, field, olt, web, App,
+    db, extras, field, ftth_write, olt, web, App,
 };
 use axum::{
     body::Body,
@@ -24,7 +24,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
 
 type Data = Map<String, Value>;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Write {
     AddArea,
     AreaScope,
@@ -39,6 +39,7 @@ pub enum Write {
     AlertRule(i64),
     AddWindow,
     Extra(extras::Extra),
+    Ftth(ftth_write::FtthWrite),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -64,7 +65,9 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("DELETE", ["tr069", id]) => DeleteTr069(number(id)?),
         ("PUT", ["alert-rules", id]) => AlertRule(number(id)?),
         ("POST", ["maintenance"]) => AddWindow,
-        _ => Extra(extras::route(method, path)?),
+        _ => extras::route(method, path)
+            .map(Extra)
+            .or_else(|| ftth_write::route(method, path).map(Ftth))?,
     })
 }
 
@@ -92,6 +95,7 @@ pub async fn handle(
         let data = data.cloned().unwrap_or_default();
         match write {
             Write::Extra(extra) => extras::run(conn, me, extra, &data, &agent),
+            Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
             _ => run(conn, &cfg, me, write, &data),
         }
     })
@@ -473,7 +477,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) => return Ok(None),
+        Extra(_) | Ftth(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -649,6 +653,6 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) => None,
+        Extra(_) | Ftth(_) => None,
     })
 }

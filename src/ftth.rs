@@ -129,6 +129,24 @@ fn finish(conn: &Connection, row: &mut Row) -> Sql<()> {
     Ok(())
 }
 
+/// Satu node atau port PON untuk jawaban simpan.
+pub(crate) fn item(conn: &Connection, kind: &str, id: i64) -> Sql<Option<Row>> {
+    let list = match kind {
+        "otb" => otbs(conn)?,
+        "odc" => odcs(conn, "id = ?1", id)?,
+        "odp" => odps(conn, "id = ?1", id)?,
+        "jc" => jcs(conn, "id = ?1", id)?,
+        "pon" => pon_list(conn)?,
+        _ => return Ok(None),
+    };
+    Ok(list.into_iter().find(|r| r["id"].as_i64() == Some(id)))
+}
+
+pub(crate) fn odp_port(conn: &Connection, odp: i64, id: i64) -> Sql<Option<Row>> {
+    let list = odp_ports(conn, odp)?;
+    Ok(list.into_iter().find(|r| r["id"].as_i64() == Some(id)))
+}
+
 fn otbs(conn: &Connection) -> Sql<Vec<Row>> {
     let sql = format!(
         "SELECT id, name, type, model, location, olt_id, pon_port, total_cores, fibers_per_tube,

@@ -230,6 +230,128 @@ def action_tests(db):
     print(f'OK sama aksi notifikasi & pemeliharaan ({len(calls)} permintaan)')
 
 
+def ftth_write_tests(db, env):
+    """Simpan FTTH: rangkaian yang sama di Python dan Rust; jawaban, tabel, log harus sama."""
+    tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_otb_port',
+              'ftth_pon_port', 'ftth_fiber_core', 'ftth_core_assignment_history', 'system_config', 'onus')
+    stamps = ('created_at', 'updated_at')
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    onu = db.execute('SELECT id FROM onus WHERE id NOT IN (SELECT onu_id FROM ftth_odp_port WHERE onu_id IS NOT NULL) '
+                     'ORDER BY id LIMIT 1').fetchone()[0]
+
+    def snapshot():
+        return {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def scrub(value):
+        """Waktu simpan berbeda antar jalan; isi lain harus persis."""
+        if isinstance(value, dict):
+            return {k: (v is not None if k in stamps else scrub(v)) for k, v in value.items()}
+        if isinstance(value, list):
+            return [scrub(v) for v in value]
+        return value
+
+    def comparable():
+        out = {}
+        for n in tables:
+            columns = [r[1] for r in db.execute(f'PRAGMA table_info({n})')]
+            out[n] = [scrub(dict(zip(columns, row))) for row in db.execute(f'SELECT * FROM {n} ORDER BY id')]
+        out['system_config'] = [{k: v for k, v in r.items() if not k.startswith('gmaps') and k != 'value'}
+                                if str(r['key']).startswith('gmaps') else r for r in out['system_config']]
+        return out
+
+    state = snapshot()
+    nxt = {n: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {n}').fetchone()[0] + 1 for n in tables}
+    jc, otb, odc, odp, pon, splice = (nxt[n] for n in (
+        'ftth_jc', 'ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_pon_port', 'ftth_jc_splice'))
+    jc2, otb2, odc2, odp2 = jc + 1, otb + 1, odc + 1, odp + 1
+    port = nxt['ftth_odp_port']
+    n, x = True, False  # dilayani Rust / diserahkan ke Python
+    field = {'cable_label': '  FO-1  ', 'cable_type': 'ADSS', 'cable_cores': 24, 'cable_route': 'T1-T2',
+             'node_status': '', 'installed_at': '2026-03-04T00:00:00'}
+    calls = [
+        (n, 'POST', '/api/ftth/otb', {'name': 'OTB uji', 'olt_id': olt, 'pon_port': 'gpon-olt_1/1/1',
+                                      'total_cores': 4, 'latitude': -6, 'longitude': 106.5, **field}),
+        (x, 'POST', '/api/ftth/otb', {'name': 'x', 'cable_type': 'aneh'}),
+        (n, 'POST', '/api/ftth/jc', {'name': 'JC uji', 'parent_type': 'otb', 'parent_id': otb, 'total_cores': 4,
+                                     'cable_length_meters': 120.5, 'cable_attenuation_per_km': None}),
+        (n, 'POST', f'/api/ftth/jc/{jc}/splice', {'core_in': 1, 'core_out': 2, 'label': 'a'}),
+        (x, 'POST', f'/api/ftth/jc/{jc}/splice', {'core_in': 2, 'core_out': 2}),
+        (x, 'POST', f'/api/ftth/jc/{jc}/splice', {'core_in': 2, 'core_out': 99}),
+        (n, 'PUT', f'/api/ftth/jc/{jc}/splice/{splice}', {'core_in': 2, 'core_out': 3, 'tube_in_label': 't'}),
+        (n, 'POST', '/api/ftth/odc', {'name': 'ODC uji', 'feed_source': 'jc', 'jc_id': jc, 'jc_core_number': 3}),
+        (x, 'POST', '/api/ftth/odc', {'name': 'bentrok', 'feed_source': 'jc', 'jc_id': jc, 'jc_core_number': 3}),
+        (n, 'PUT', f'/api/ftth/odc/{odc}', {'feed_source': 'otb', 'otb_id': otb, 'otb_core_number': 3,
+                                             'splitter_model': '1:8'}),
+        (x, 'POST', '/api/ftth/odc', {'name': 'bentrok', 'otb_id': otb, 'otb_core_number': 3}),
+        (n, 'POST', '/api/ftth/odp', {'name': 'ODP uji', 'odc_id': odc, 'odc_core_number': 1, 'total_ports': 2}),
+        (x, 'POST', '/api/ftth/odp', {'name': 'bentrok', 'odc_id': odc, 'odc_core_number': 1}),
+        (n, 'POST', '/api/ftth/odp', {'name': 'ODP anak', 'feed_source': 'odp', 'parent_odp_port_id': port,
+                                      'total_ports': 1}),
+        (x, 'POST', '/api/ftth/odp', {'name': 'x', 'feed_source': 'odp', 'parent_odp_port_id': port}),
+        (x, 'PUT', f'/api/ftth/odp/{odp}', {'feed_source': 'odp', 'parent_odp_port_id': port + 2}),
+        (n, 'PUT', f'/api/ftth/odp/{odp}', {'total_ports': 4, 'description': 'tambah'}),
+        (x, 'PUT', f'/api/ftth/odp-port/{port}', {'onu_id': onu}),
+        (n, 'PUT', f'/api/ftth/odp-port/{port + 1}', {'customer_name': 'Budi', 'feed_source': 'jc', 'jc_id': jc,
+                                                       'jc_core_number': 1, 'status': 'used'}),
+        (n, 'PUT', f'/api/ftth/odp-port/{port + 1}', {'feed_source': 'direct', 'status': 'available'}),
+        (n, 'PUT', f'/api/ftth/otb/{otb}', {'total_cores': 6, 'name': 'OTB ubah', 'node_status': 'maintenance'}),
+        (n, 'PUT', f'/api/ftth/jc/{jc}', {'name': 'JC ubah', 'parent_type': 'otb', 'parent_id': otb}),
+        (n, 'POST', '/api/ftth/jc', {'name': 'JC 2', 'parent_type': 'jc', 'parent_id': jc}),
+        (x, 'PUT', f'/api/ftth/jc/{jc}', {'parent_type': 'jc', 'parent_id': jc2}),
+        (n, 'POST', '/api/ftth/otb', {'name': 'OTB jc', 'feed_source': 'jc', 'jc_id': jc, 'jc_core_number': 4}),
+        (n, 'PUT', f'/api/ftth/otb/{otb2}', {'feed_source': 'pon', 'olt_id': olt}),
+        (n, 'POST', '/api/ftth/pon', {'olt_id': olt, 'olt_name': 'O', 'otb_id': otb, 'otb_core_number': 1,
+                                      'pon_name': 'gpon-olt_1/1/1'}),
+        (x, 'POST', '/api/ftth/pon', {'otb_id': otb, 'otb_core_number': 1}),
+        (n, 'PUT', f'/api/ftth/pon/{pon}', {'otb_core_number': 2, 'description': 'geser', 'frame': 1}),
+        (n, 'PUT', f'/api/ftth/cores/otb/{otb}/5', {'status': 'damaged', 'attenuation_db': 1.5, 'notes': ' putus '}),
+        (n, 'PUT', f'/api/ftth/cores/otb/{otb}/5', {'status': 'available', 'attenuation_db': ''}),
+        (n, 'PUT', f'/api/ftth/cores/otb/{otb}/3', {'status': 'damaged'}),
+        (x, 'PUT', f'/api/ftth/cores/otb/{otb}/3', {'status': 'available'}),
+        (x, 'PUT', f'/api/ftth/cores/otb/{otb}/999', {'status': 'reserved'}),
+        (n, 'PUT', f'/api/ftth/odc/{odc}', {'otb_core_number': 4}),
+        (n, 'DELETE', f'/api/ftth/jc/{jc}/splice/{splice}', None),
+        (n, 'PUT', '/api/ftth/budget-settings', {'ftth_connector_loss_db': 1, 'ftth_olt_tx_dbm': 4.5}),
+        (x, 'PUT', '/api/ftth/budget-settings', {'ftth_splice_loss_db': 9}),
+        (n, 'PUT', '/api/ftth/map-config', {'google_key': ' ' + 'A' * 40 + ' '}),
+        (x, 'PUT', '/api/ftth/map-config', {'google_key': 'pendek'}),
+        (n, 'PUT', '/api/ftth/map-config', {'clear': True}),
+    ]
+
+    def run(port_no):
+        restore(state)
+        mark = last_log(db)
+        out = []
+        for native, method, path, body in calls:
+            status, headers, data = request(port_no, method, path, cookie, body, {'X-Requested-With': 'XMLHttpRequest'})
+            if port_no == RS:
+                engine = headers.get('x-nms-engine')
+                assert (engine == 'rust') == native, (method, path, body, status, engine, data[:500])
+            out.append((method, path, status, scrub(json.loads(data)), comparable()))
+        return out, log_rows(db, mark)
+
+    python, python_log = run(PY)
+    rust, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a[:4] == b[:4], ('jawaban', a[:4], b[:4])
+        for name in tables:
+            assert a[4][name] == b[4][name], ('tabel', a[0], a[1], name, a[4][name][-4:], b[4][name][-4:])
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    restore(state)
+    print(f'OK sama simpan FTTH ({len(calls)} permintaan)')
+
+
 def write_tests(db, env):
     """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
     from cryptography.fernet import Fernet
@@ -1109,6 +1231,7 @@ def main():
         same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p or 'search' in p or 'scope' in p], 'kelola', ('uji', 'lihat', 'saja'))
         action_tests(db)
         write_tests(db, env)
+        ftth_write_tests(db, env)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

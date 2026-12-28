@@ -11,6 +11,7 @@ mod db;
 mod extras;
 mod field;
 mod ftth;
+mod ftth_write;
 mod insight;
 mod limit;
 mod misc;

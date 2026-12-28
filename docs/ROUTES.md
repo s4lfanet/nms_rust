@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-162 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+174 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -129,24 +129,24 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/search` | ya |
 | GET | `/api/technicians` | ya |
 
-## routes_downdetector (1/14)
+## routes_downdetector (13/14)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| POST | `/api/dnsmon/domains` | - |
-| DELETE | `/api/dnsmon/domains/<int:did>` | - |
+| POST | `/api/dnsmon/domains` | ya |
+| DELETE | `/api/dnsmon/domains/<int:did>` | ya |
 | PUT | `/api/dnsmon/domains/<int:did>` | ya |
-| GET | `/api/dnsmon/overview` | - |
-| POST | `/api/dnsmon/resolvers` | - |
-| DELETE | `/api/dnsmon/resolvers/<int:rid>` | - |
-| PUT | `/api/dnsmon/resolvers/<int:rid>` | - |
-| GET | `/api/downdetector/overview` | - |
+| GET | `/api/dnsmon/overview` | ya |
+| POST | `/api/dnsmon/resolvers` | ya |
+| DELETE | `/api/dnsmon/resolvers/<int:rid>` | ya |
+| PUT | `/api/dnsmon/resolvers/<int:rid>` | ya |
+| GET | `/api/downdetector/overview` | ya |
 | POST | `/api/downdetector/run` | - |
-| PUT | `/api/downdetector/settings` | - |
-| POST | `/api/downdetector/targets` | - |
-| DELETE | `/api/downdetector/targets/<int:tid>` | - |
-| PUT | `/api/downdetector/targets/<int:tid>` | - |
-| GET | `/api/downdetector/targets/<int:tid>/history` | - |
+| PUT | `/api/downdetector/settings` | ya |
+| POST | `/api/downdetector/targets` | ya |
+| DELETE | `/api/downdetector/targets/<int:tid>` | ya |
+| PUT | `/api/downdetector/targets/<int:tid>` | ya |
+| GET | `/api/downdetector/targets/<int:tid>/history` | ya |
 
 ## routes_flow (0/6)
 

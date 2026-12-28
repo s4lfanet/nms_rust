@@ -9,7 +9,7 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, extras, field, ftth_write, olt, web, App,
+    db, dd, extras, field, ftth_write, olt, web, App,
 };
 use axum::{
     body::Body,
@@ -42,6 +42,7 @@ pub enum Write {
     Extra(extras::Extra),
     Ftth(ftth_write::FtthWrite),
     Acs(acs::AcsWrite),
+    Dd(dd::DdWrite),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -70,7 +71,8 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         _ => extras::route(method, path)
             .map(Extra)
             .or_else(|| ftth_write::route(method, path).map(Ftth))
-            .or_else(|| acs::route(method, path).map(Acs))?,
+            .or_else(|| acs::route(method, path).map(Acs))
+            .or_else(|| dd::route(method, path).map(Dd))?,
     })
 }
 
@@ -100,6 +102,7 @@ pub async fn handle(
             Write::Extra(extra) => extras::run(conn, me, extra, &data, &agent),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
             Write::Acs(write) => acs::run(conn, &cfg, me, write, &data),
+            Write::Dd(write) => dd::run(conn, me, write, &data),
             _ => run(conn, &cfg, me, write, &data),
         }
     })
@@ -481,7 +484,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Ftth(_) | Acs(_) => return Ok(None),
+        Extra(_) | Ftth(_) | Acs(_) | Dd(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -657,6 +660,6 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Ftth(_) | Acs(_) => None,
+        Extra(_) | Ftth(_) | Acs(_) | Dd(_) => None,
     })
 }

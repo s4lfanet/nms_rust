@@ -441,9 +441,16 @@ def settings_tests(db):
     cli = db.execute('SELECT telnet_enabled, ssh_enabled FROM olts WHERE id = ?', (olt,)).fetchone()
     db.execute('UPDATE olts SET telnet_enabled = 0, ssh_enabled = 0 WHERE id = ?', (olt,))
     db.execute("DELETE FROM bot_config")
+    from cryptography.fernet import Fernet
+    secret = next(line.split('=', 1)[1] for line in ENV_FILE.read_text().splitlines() if line.startswith('SECRET_KEY='))
+    box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.strip().encode()).digest()))
+
+    def seal(value):  # seperti aplikasi asli: kolom token/kunci terenkripsi
+        return box.encrypt(value.encode()).decode() if value else ''
+
     for kind, token, url, key in (('telegram', 'abcdefghij', '', ''), ('whatsapp', 'auto', 'https://api.fonnte.com/send',
                                   'kunci-rahasia-panjang'), ('whatsapp', '', 'http://10.0.0.1/send/message', 'abc')):
-        values = {'bot_type': kind, 'enabled': 1, 'bot_token': token, 'api_url': url, 'api_key': key}
+        values = {'bot_type': kind, 'enabled': 1, 'bot_token': seal(token), 'api_url': url, 'api_key': seal(key)}
         for col in db.execute('PRAGMA table_info(bot_config)').fetchall():
             if col[3] and col[4] is None and col[1] not in values and not col[5]:
                 values[col[1]] = '2026-01-01 00:00:00.000000' if 'DATE' in col[2].upper() else ''

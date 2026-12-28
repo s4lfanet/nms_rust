@@ -18,6 +18,7 @@ uptime, insiden, wilayah teknisi,
 detail ONU dan riwayat redaman,
 perangkat SNMP,
 pengaturan sistem, verifikasi log, MikroTik (baca), backup OLT, data peta,
+simpan/ubah/hapus wilayah teknisi, template, profil TR069, aturan alert dan jadwal pemeliharaan,
 aksi notifikasi (baca, tangani, hapus), hapus jadwal pemeliharaan,
 riwayat trafik, template, TR069, pengaturan ZTP, ringkasan gangguan,
 riwayat/aturan alert, dan jadwal pemeliharaan

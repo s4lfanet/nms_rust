@@ -230,6 +230,113 @@ def action_tests(db):
     print(f'OK sama aksi notifikasi & pemeliharaan ({len(calls)} permintaan)')
 
 
+def write_tests(db, env):
+    """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
+    from cryptography.fernet import Fernet
+    key = next(line.split('=', 1)[1].strip() for line in (Path(env['NMS_DATA_DIR']) / '.env').read_text().splitlines()
+               if line.startswith('SECRET_KEY='))
+    box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
+    tables = ('technician_areas', 'templates', 'tr069_profiles', 'alert_rules', 'maintenance_windows', 'system_config')
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    admin = db.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0]
+    other = db.execute('SELECT id FROM users WHERE id != ? ORDER BY id LIMIT 1', (admin,)).fetchone()[0]
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    odp = db.execute('SELECT id FROM ftth_odp ORDER BY id LIMIT 1').fetchone()[0]
+
+    def snapshot():
+        return {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def comparable():
+        out = {}
+        for n in tables:
+            columns = [r[1] for r in db.execute(f'PRAGMA table_info({n})')]
+            rows = []
+            for row in db.execute(f'SELECT * FROM {n} ORDER BY id'):
+                values = dict(zip(columns, row))
+                for stamp in ('created_at', 'updated_at'):
+                    if stamp in values:
+                        values[stamp] = values[stamp] is not None
+                if values.get('acs_password'):
+                    values['acs_password'] = box.decrypt(values['acs_password'].encode()).decode()
+                rows.append(values)
+            out[n] = rows
+        return out
+
+    state = snapshot()
+    top = {n: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {n}').fetchone()[0] for n in tables}
+    area, template, profile, window = (top[n] + 1 for n in
+                                       ('technician_areas', 'templates', 'tr069_profiles', 'maintenance_windows'))
+    rule = db.execute('SELECT id FROM alert_rules ORDER BY id LIMIT 1').fetchone()
+    secret = '-'.join(['uji', 'acs'])
+    native, proxied = True, False
+    calls = [
+        (native, 'POST', '/api/technician-areas', {'user_id': other, 'node_type': 'olt', 'node_id': olt}),
+        (native, 'POST', '/api/technician-areas', {'user_id': other, 'node_type': 'olt', 'node_id': olt, 'role': 'backup'}),
+        (proxied, 'POST', '/api/technician-areas', {'user_id': 999999, 'node_type': 'olt', 'node_id': olt}),
+        (native, 'POST', '/api/technician-areas/bulk',
+         {'user_ids': [other, admin, other], 'role': 'primary',
+          'nodes': [{'node_type': 'odp', 'node_id': odp}, {'node_type': 'olt', 'node_id': olt}]}),
+        (proxied, 'POST', '/api/technician-areas/bulk', {'user_ids': [], 'nodes': []}),
+        (native, 'PUT', '/api/technician-areas/scope', {'scope': 'area'}),
+        (native, 'PUT', '/api/technician-areas/scope', {'scope': 'lain'}),
+        (native, 'DELETE', f'/api/technician-areas/{area}', None),
+        (proxied, 'DELETE', '/api/technician-areas/999999', None),
+        (native, 'POST', '/api/template', {'name': 'Satu', 'vendor': 'zte', 'vlan': 200, 'config': '{}'}),
+        (native, 'POST', '/api/template', {}),
+        (native, 'PUT', f'/api/template/{template}', {'name': 'Dua', 'description': 'd'}),
+        (native, 'PUT', f'/api/template/{template}', {}),
+        (native, 'DELETE', f'/api/template/{template}', None),
+        (proxied, 'DELETE', '/api/template/999999', None),
+        (native, 'POST', '/api/tr069', {'name': 'ACS', 'acs_url': 'http://acs', 'acs_password': secret,
+                                        'default_olt_id': olt, 'vlan': 30}),
+        (native, 'POST', '/api/tr069', {'name': 'Polos'}),
+        (native, 'PUT', f'/api/tr069/{profile}', {'acs_password': '***', 'vlan_mode': 'untag', 'default_olt_id': None}),
+        (native, 'PUT', f'/api/tr069/{profile}', {'acs_password': secret + '2', 'name': 'ACS2'}),
+        (native, 'DELETE', f'/api/tr069/{profile}', None),
+        (proxied, 'PUT', '/api/tr069/999999', {'name': 'x'}),
+        (native, 'POST', '/api/maintenance', {'start_time': '2026-12-01T10:00:00.000Z', 'reason': 'kabel',
+                                              'end_time': '2026-12-01T19:30:00+07:00', 'olt_id': olt}),
+        (native, 'POST', '/api/maintenance', {'start_time': '2026-12-02T10:00:00.250Z', 'node_type': 'odp',
+                                              'node_id': odp, 'end_time': '2026-12-03T10:00:00Z', 'olt_id': olt}),
+        (proxied, 'POST', '/api/maintenance', {'start_time': '2026-12-02T10:00:00Z', 'end_time': '2026-12-01T10:00:00Z'}),
+        (native, 'DELETE', f'/api/maintenance/{window}', None),
+        (proxied, 'PUT', '/api/alert-rules/999999', {'name': 'x'}),
+    ]
+    if rule:
+        calls += [(native, 'PUT', f'/api/alert-rules/{rule[0]}',
+                   {'name': 'Aturan', 'enabled': False, 'rx_threshold': -25, 'olt_cpu_threshold': 70.5,
+                    'notify_push': True, 'target_roles': '1,2'})]
+
+    def run(port):
+        restore(state)
+        mark = last_log(db)
+        out = []
+        for is_native, method, path, body in calls:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == is_native, (method, path, body, status, data)
+            out.append((method, path, status, json.loads(data)))
+            out.append(comparable())
+        out.append(log_rows(db, mark))
+        return out
+
+    python, rust = run(PY), run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('tulis beda', a, b)
+    restore(state)
+    print(f'OK sama simpan/ubah/hapus ({len(calls)} permintaan)')
+
+
 def admin_tests(db):
     """User, role, dan profil: Python dan Rust mulai dari database yang sama."""
     first = '-'.join(['uji', 'sandi', 'satu'])
@@ -787,6 +894,7 @@ def main():
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
         same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p], 'kelola', ('uji', 'lihat', 'saja'))
         action_tests(db)
+        write_tests(db, env)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

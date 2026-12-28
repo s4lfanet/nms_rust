@@ -325,6 +325,22 @@ fn status_history(conn: &Connection, olt: i64, limit: i64, status: &str) -> Sql<
 }
 
 /// models.decrypt_field: coba kunci sekarang, lalu SECRET_KEY, lalu anggap teks biasa.
+/// models.encrypt_field. None = tidak ada kunci.
+pub fn encrypt(cfg: &Config, value: &str) -> Option<String> {
+    use base64::{engine::general_purpose::URL_SAFE, Engine};
+    use sha2::{Digest, Sha256};
+    if value.is_empty() {
+        return Some(String::new());
+    }
+    let secret = cfg
+        .credential_key
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or(cfg.secret_key.as_deref())?;
+    let key = fernet::Fernet::new(&URL_SAFE.encode(Sha256::digest(secret)))?;
+    Some(key.encrypt(value.as_bytes()))
+}
+
 pub fn decrypt(cfg: &Config, value: &str) -> String {
     use base64::{engine::general_purpose::URL_SAFE, Engine};
     use sha2::{Digest, Sha256};

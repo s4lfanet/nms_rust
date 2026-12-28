@@ -50,7 +50,7 @@ fn first(conn: &Connection, sql: &str, id: i64) -> Sql<Option<Row>> {
 }
 
 /// Node FTTH (ftth_topology.get_node): nama dan koordinat.
-fn node(conn: &Connection, kind: &str, id: &Value) -> Sql<Option<Row>> {
+pub(crate) fn node(conn: &Connection, kind: &str, id: &Value) -> Sql<Option<Row>> {
     let id = id.as_i64().unwrap_or(0);
     if id == 0 || !NODE_TYPES.contains(&kind) {
         return Ok(None);
@@ -66,7 +66,7 @@ fn olt_name(conn: &Connection, id: &Value) -> Sql<Option<String>> {
     .optional()
 }
 
-fn areas(conn: &Connection) -> Sql<Value> {
+pub(crate) fn areas(conn: &Connection) -> Sql<Value> {
     let mut list = rows(
         conn,
         "SELECT a.id AS id, a.user_id AS user_id,

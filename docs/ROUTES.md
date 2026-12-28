@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-82 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+94 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -300,12 +300,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (13/25)
+## routes_notifications (15/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/alert-rules` | ya |
-| PUT | `/api/alert-rules/<int:rule_id>` | - |
+| PUT | `/api/alert-rules/<int:rule_id>` | ya |
 | POST | `/api/alert-rules/recheck` | - |
 | GET | `/api/alerts/history` | ya |
 | GET | `/api/bot-config` | - |
@@ -313,7 +313,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/bot-config/telegram/test` | - |
 | POST | `/api/bot-config/whatsapp/test` | - |
 | GET | `/api/maintenance` | ya |
-| POST | `/api/maintenance` | - |
+| POST | `/api/maintenance` | ya |
 | DELETE | `/api/maintenance/<int:window_id>` | ya |
 | GET | `/api/notifications` | ya |
 | DELETE | `/api/notifications/<int:notif_id>` | ya |
@@ -576,30 +576,30 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/traps/status` | - |
 | GET | `/api/ws-token` | - |
 
-## routes_tech_areas (2/7)
+## routes_tech_areas (6/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/technician-areas` | ya |
-| POST | `/api/technician-areas` | - |
-| DELETE | `/api/technician-areas/<int:area_id>` | - |
-| POST | `/api/technician-areas/bulk` | - |
+| POST | `/api/technician-areas` | ya |
+| DELETE | `/api/technician-areas/<int:area_id>` | ya |
+| POST | `/api/technician-areas/bulk` | ya |
 | GET | `/api/technician-areas/nodes` | ya |
 | GET | `/api/technician-areas/scope` | - |
-| PUT | `/api/technician-areas/scope` | - |
+| PUT | `/api/technician-areas/scope` | ya |
 
-## routes_templates (2/8)
+## routes_templates (8/8)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/template` | ya |
-| POST | `/api/template` | - |
-| DELETE | `/api/template/<int:tid>` | - |
-| PUT | `/api/template/<int:tid>` | - |
+| POST | `/api/template` | ya |
+| DELETE | `/api/template/<int:tid>` | ya |
+| PUT | `/api/template/<int:tid>` | ya |
 | GET | `/api/tr069` | ya |
-| POST | `/api/tr069` | - |
-| DELETE | `/api/tr069/<int:pid>` | - |
-| PUT | `/api/tr069/<int:pid>` | - |
+| POST | `/api/tr069` | ya |
+| DELETE | `/api/tr069/<int:pid>` | ya |
+| PUT | `/api/tr069/<int:pid>` | ya |
 
 ## routes_traffic (3/5)
 

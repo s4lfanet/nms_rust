@@ -593,6 +593,122 @@ def flow_tests(db):
     print(f'OK sama Trafik Aplikasi ({len(paths)} permintaan)')
 
 
+def snmp_write_tests(db):
+    """Simpan data SNMP: jawaban, tabel, dan log harus sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('snmp_devices', 'snmp_ports', 'snmp_sensors', 'snmp_sensor_rules', 'snmp_maintenance',
+              'snmp_olt_links')
+    before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def restore():
+        for n, rows_ in before.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in rows_:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    add('snmp_devices', id=9100, name='Uji tulis', host='10.88.0.1', port=161, enabled=1)
+    add('snmp_ports', id=9200, device_id=9100, if_index=4, name='sfp4', speed_mbps=1000, in_bps=250000000,
+        out_bps=1000, ignored=0, watched=0, deleted=0)
+    add('snmp_sensors', id=9300, device_id=9100, kind='cpu', key='cpu', name='CPU', value=5)
+    db.commit()
+    seeded = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+
+    def next_id(table):
+        return db.execute(f'SELECT COALESCE(MAX(id), 0) + 1 FROM {table}').fetchone()[0]
+
+    window, link, rule = (next_id(n) for n in ('snmp_maintenance', 'snmp_olt_links', 'snmp_sensor_rules'))
+    soon = (datetime.now(timezone.utc) + timedelta(days=1)).strftime('%Y-%m-%dT%H:%M')
+    n, x = True, False
+    calls = [
+        (n, 'POST', '/api/snmp/maintenance', {'device_id': 9100, 'end': soon, 'reason': '  ganti SFP  '}),
+        (n, 'POST', '/api/snmp/maintenance', {'start': '2026-01-01T07:00:00+07:00', 'end': '2026-01-02T00:00:00.000Z'}),
+        (x, 'POST', '/api/snmp/maintenance', {'start': '2026-01-02T00:00', 'end': '2026-01-01T00:00'}),
+        (x, 'POST', '/api/snmp/maintenance', {'end': soon, 'device_id': 5555}),
+        (x, 'POST', '/api/snmp/maintenance', {'end': 'besok'}),
+        (n, 'DELETE', f'/api/snmp/maintenance/{window}', None),
+        (x, 'DELETE', '/api/snmp/maintenance/99999', None),
+        (n, 'POST', '/api/snmp/olt-links', {'olt_id': olt, 'device_id': '9100', 'port_id': 9200}),
+        (x, 'POST', '/api/snmp/olt-links', {'olt_id': olt, 'device_id': 9100, 'port_id': 9200}),
+        (n, 'POST', '/api/snmp/olt-links', {'olt_id': olt, 'device_id': 9100}),
+        (x, 'POST', '/api/snmp/olt-links', {'olt_id': olt, 'device_id': 9100, 'port_id': ''}),
+        (n, 'DELETE', f'/api/snmp/olt-links/{link}', None),
+        (x, 'DELETE', '/api/snmp/olt-links/99999', None),
+        (n, 'POST', '/api/snmp/devices/9100/rules', {'metric': 'in', 'port_id': 9200, 'warn': 100, 'crit': 200}),
+        (n, 'POST', '/api/snmp/devices/9100/rules', {'metric': 'cpu:cpu', 'op': 'lt', 'warn': 2.5, 'crit': '',
+                                                      'minutes': 30, 'name': ' CPU rendah ', 'enabled': False}),
+        (x, 'POST', '/api/snmp/devices/9100/rules', {'metric': 'mem:mem', 'warn': 1}),
+        (x, 'POST', '/api/snmp/devices/9100/rules', {'metric': 'cpu:cpu'}),
+        (x, 'POST', '/api/snmp/devices/9100/rules', {'metric': 'cpu:cpu', 'warn': 9, 'crit': 1}),
+        (n, 'PUT', f'/api/snmp/rules/{rule}', {'crit': 500, 'minutes': 5}),
+        (n, 'PUT', f'/api/snmp/rules/{rule + 1}', {'enabled': True, 'name': ''}),
+        (x, 'PUT', f'/api/snmp/rules/{rule}', {'op': 'eq'}),
+        (n, 'DELETE', f'/api/snmp/rules/{rule}', None),
+        (x, 'DELETE', '/api/snmp/rules/99999', None),
+        (n, 'PUT', '/api/snmp/ports/9200', {'watched': True, 'customer': '  PT Uji  ', 'commit_mbps': 100,
+                                             'overage_rate': -5}),
+        (n, 'PUT', '/api/snmp/ports/9200', {'ignored': True, 'commit_mbps': '', 'customer': None}),
+        (x, 'PUT', '/api/snmp/ports/9200', {'commit_mbps': 'banyak'}),
+        (x, 'PUT', '/api/snmp/ports/99999', {'ignored': True}),
+    ]
+    stamps = ('created_at',)
+
+    def comparable():
+        out = {}
+        for name in tables:
+            columns = [r[1] for r in db.execute(f'PRAGMA table_info({name})')]
+            out[name] = [{k: (v is not None if k in stamps else v) for k, v in zip(columns, row)}
+                         for row in db.execute(f'SELECT * FROM {name} ORDER BY id')]
+        # start kosong = jam saat diminta
+        if out['snmp_maintenance']:
+            for row in out['snmp_maintenance']:
+                if row['end_time'].startswith(soon[:10]):
+                    row['start_time'] = bool(row['start_time'])
+        return out
+
+    def scrub(body):
+        item = body.get('item')
+        if item and item['end'].startswith(soon[:10]):
+            item['start'] = bool(item['start'])
+        return body
+
+    def run(port):
+        for name, rows_ in seeded.items():
+            db.execute(f'DELETE FROM {name}')
+            for row in rows_:
+                db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+        mark = last_log(db)
+        out = []
+        for native, method, path, body in calls:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:500])
+            out.append((method, path, str(body), status, scrub(json.loads(data)), comparable()))
+        return out, log_rows(db, mark)
+
+    python, python_log = run(PY)
+    rust, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a[:5] == b[:5], ('jawaban', a[:5], b[:5])
+        for name in tables:
+            assert a[5][name] == b[5][name], ('tabel', a[:3], name, a[5][name][-3:], b[5][name][-3:])
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    restore()
+    print(f'OK sama simpan SNMP ({len(calls)} permintaan)')
+
+
 def ftth_trace_tests(db):
     """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
     tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
@@ -1937,6 +2053,7 @@ def main():
         incident_status_tests(db)
         collector_settings_tests(db)
         flow_tests(db)
+        snmp_write_tests(db)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

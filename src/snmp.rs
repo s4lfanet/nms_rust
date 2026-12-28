@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Row = Map<String, Value>;
 
+pub mod write;
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum SnmpPage {
     Devices,

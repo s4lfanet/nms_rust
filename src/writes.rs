@@ -8,7 +8,7 @@
 use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, field, olt, App,
+    db, extras, field, olt, web, App,
 };
 use axum::{
     body::Body,
@@ -38,6 +38,7 @@ pub enum Write {
     DeleteTr069(i64),
     AlertRule(i64),
     AddWindow,
+    Extra(extras::Extra),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -63,7 +64,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("DELETE", ["tr069", id]) => DeleteTr069(number(id)?),
         ("PUT", ["alert-rules", id]) => AlertRule(number(id)?),
         ("POST", ["maintenance"]) => AddWindow,
-        _ => return None,
+        _ => Extra(extras::route(method, path)?),
     })
 }
 
@@ -76,13 +77,23 @@ pub async fn handle(
     peer: IpAddr,
 ) -> Option<Response<Body>> {
     let cfg = Arc::clone(&app.cfg);
+    let agent = web::latin1(headers, "user-agent").unwrap_or_default();
+    // Reset kolom tidak membaca body; jangan syaratkan JSON seperti POST lain.
+    let method = match write {
+        Write::Extra(extras::Extra::ResetColumns) => &Method::DELETE,
+        _ => method,
+    };
     admin::respond(app, method, headers, body, peer, move |conn, me, data| {
         // Python tidak menyalakan foreign key; samakan perilakunya.
         conn.pragma_update(None, "foreign_keys", false)?;
         if me.must_change {
             return Ok(None);
         }
-        run(conn, &cfg, me, write, data.unwrap_or(&Data::new()))
+        let data = data.cloned().unwrap_or_default();
+        match write {
+            Write::Extra(extra) => extras::run(conn, me, extra, &data, &agent),
+            _ => run(conn, &cfg, me, write, &data),
+        }
     })
     .await
 }
@@ -462,6 +473,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
+        Extra(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -637,5 +649,6 @@ fn run(
             tx.commit()?;
             done()
         }
+        Extra(_) => None,
     })
 }

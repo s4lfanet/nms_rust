@@ -7,6 +7,7 @@ mod alerts;
 mod auth;
 mod config;
 mod db;
+mod extras;
 mod field;
 mod ftth;
 mod insight;

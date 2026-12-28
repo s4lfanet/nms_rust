@@ -786,6 +786,33 @@ def snmp_table_tests(db):
     print(f'OK sama baca SNMP ({len(paths) + 4} permintaan)')
 
 
+def onu_export_tests(db, env):
+    """CSV semua ONU sama persis dengan Python untuk berbagai saringan dan urutan."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt = db.execute('SELECT olt_id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    queries = ['', f'?olt={olt}', f'?olt={olt}&pon=1/1/1', f'?olt={olt}&pon=slot/1', '?status=online',
+               '?status=problem', '?signal=green', '?signal=red', '?signal=na', '?signal=los_na',
+               '?signal=anomaly', '?search=a', '?search=%22', '?vendor=zte']
+    for column in ('olt', 'name', 'rx_onu', 'distance', 'status'):
+        queries += [f'?sort_by={column}', f'?sort_by={column}&sort_dir=desc']
+    native = 0
+    for q in queries:
+        path = '/api/all-onus/export' + q
+        a = request(PY, 'GET', path, cookie)
+        b = request(RS, 'GET', path, cookie)
+        assert a[0] == b[0] == 200, (path, a[0], b[0])
+        assert a[2] == b[2], (path, a[2][:1500], b[2][:1500])
+        if b[1].get('x-nms-engine') == 'rust':
+            native += 1
+            for header in ('content-type', 'content-disposition'):
+                assert a[1].get(header) == b[1].get(header), (header, a[1], b[1])
+    assert native == len(queries), (native, len(queries))
+    print(f'OK sama CSV ONU ({len(queries)} permintaan)')
+
+
 def ftth_export_check(db, env, cookie):
     """Cadangan FTTH (dengan foto dan status core) sama dengan Python."""
     photos = Path(env['NMS_INSTANCE_DIR']) / 'ftth_photos' / 'odp' / '8301'
@@ -2250,6 +2277,7 @@ def main():
         snmp_write_tests(db)
         snmp_table_tests(db)
         ftth_map_tests(db, env)
+        onu_export_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

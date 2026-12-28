@@ -112,10 +112,10 @@ fn cell(value: &Value) -> Option<String> {
     })
 }
 
-struct Csv(String);
+pub(crate) struct Csv(pub(crate) String);
 
 impl Csv {
-    fn line(&mut self, values: &[Value]) -> Option<()> {
+    pub(crate) fn line(&mut self, values: &[Value]) -> Option<()> {
         let cells: Option<Vec<String>> = values.iter().map(cell).collect();
         let joined = cells?.join(",");
         // csv.writer menulis "" untuk baris berisi satu nilai kosong.

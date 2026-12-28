@@ -14,7 +14,8 @@ Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Sudah dipindah: login, logout
 `/api/auth/me`, user, role, hak akses, dan profil (unggah logo masih di Python),
 dashboard, denyut jaringan, daftar teknisi, dan daftar Semua ONU (ekspor masih di Python),
 detail OLT, daftar dan pohon FTTH, statistik FTTH, lonceng notifikasi,
-uptime, riwayat/aturan alert, dan jadwal pemeliharaan
+uptime, insiden, wilayah teknisi,
+riwayat/aturan alert, dan jadwal pemeliharaan
 (semuanya hanya membaca database). Yang menghubungi OLT langsung tetap di Python. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
 
 Catatan login: hitungan percobaan gagal dipegang Rust di memori, jadi ikut kosong bila

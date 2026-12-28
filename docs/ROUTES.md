@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-43 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+47 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -258,12 +258,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
 
-## routes_incidents (0/7)
+## routes_incidents (2/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/incidents` | - |
-| GET | `/api/incidents/<int:inc_id>` | - |
+| GET | `/api/incidents` | ya |
+| GET | `/api/incidents/<int:inc_id>` | ya |
 | POST | `/api/incidents/<int:inc_id>/notes` | - |
 | POST | `/api/incidents/<int:inc_id>/photos` | - |
 | GET | `/api/incidents/<int:inc_id>/photos/<name>` | - |
@@ -576,15 +576,15 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/traps/status` | - |
 | GET | `/api/ws-token` | - |
 
-## routes_tech_areas (0/7)
+## routes_tech_areas (2/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/technician-areas` | - |
+| GET | `/api/technician-areas` | ya |
 | POST | `/api/technician-areas` | - |
 | DELETE | `/api/technician-areas/<int:area_id>` | - |
 | POST | `/api/technician-areas/bulk` | - |
-| GET | `/api/technician-areas/nodes` | - |
+| GET | `/api/technician-areas/nodes` | ya |
 | GET | `/api/technician-areas/scope` | - |
 | PUT | `/api/technician-areas/scope` | - |
 

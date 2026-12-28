@@ -6,6 +6,7 @@ mod alerts;
 mod auth;
 mod config;
 mod db;
+mod field;
 mod ftth;
 mod limit;
 mod monitor;

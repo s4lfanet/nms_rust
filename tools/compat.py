@@ -452,12 +452,27 @@ def ftth_tests(db):
     dead = db.execute('SELECT id FROM onus WHERE id != ? ORDER BY id LIMIT 1', (onu,)).fetchone()[0]
     db.execute("UPDATE onus SET status = 'los' WHERE id = ?", (dead,))
     insert('uptime_log', olt_id=901, onu_id=dead, new_status='los', changed_at=ago(days=5))
+    odp_port_onu = db.execute('SELECT onu_id FROM ftth_odp_port WHERE onu_id IS NOT NULL').fetchone()[0]
+    db.execute('UPDATE ftth_odp SET latitude = -6.21, longitude = 106.8125 WHERE id = ?', (odp,))
+    tech = db.execute("SELECT id FROM users WHERE username = 'tek-uji'").fetchone()[0]
+    for kind, node in (('olt', 901), ('odp', odp), ('jc', 99999)):
+        insert('technician_areas', user_id=tech, node_type=kind, node_id=node, role='primary', created_at=at)
+    for i, state in enumerate(('open', 'resolved', 'merged', 'on_site'), 1):
+        one = insert('incidents', node_type='odp', node_id=odp, node_name='ODP C', status=state, olt_id=901,
+                     title=f'uji {i}', affected_onu_ids=json.dumps([odp_port_onu, onu, 999999]),
+                     assigned_user_ids=f'{tech}, x,999999', opened_at=f'2026-12-0{i} 08:00:00.000000',
+                     resolved_at=f'2026-12-0{i} 09:00:00.500000' if state == 'resolved' else None)
+    insert('incident_logs', incident_id=one, username='', action='system', status='open', note='dibuat', photo='',
+           created_at=at)
     db.commit()
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
              'available-onus', 'available-onus?olt_id=901', 'tree',
              'stats', 'pon']
     return [f'/api/ftth/{p}' for p in paths] + [
+        '/api/technician-areas', '/api/technician-areas/nodes', '/api/incidents', '/api/incidents?status=closed',
+        '/api/incidents?status=all&limit=2', '/api/incidents?limit=0', f'/api/incidents/{one}',
+        '/api/incidents/999999',
         '/api/alerts/history', '/api/alerts/history?page=2&per_page=1', '/api/alerts/history?type=los',
         '/api/alerts/history?olt_id=902', '/api/alert-rules', '/api/maintenance',
         '/api/notifications', '/api/notifications?unread=true&limit=2', '/api/notifications?type=alarm',
@@ -476,7 +491,7 @@ def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
         rs, rh, rb = request(RS, 'GET', path, cookie)
         assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
         assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
-    print(f'OK sama FTTH, alert, notifikasi, uptime ({len(paths)} permintaan)')
+    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden ({len(paths)} permintaan)')
 
 
 def page_tests(db, source):

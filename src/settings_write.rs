@@ -4,7 +4,7 @@
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
-    db, extras, olt,
+    db, extras, olt, settings_read,
 };
 use axum::http::Method;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql, TransactionBehavior};
@@ -17,6 +17,10 @@ pub enum SettingsWrite {
     Thresholds,
     IpLookup,
     Bot(String),
+    Ai,
+    AcsLabel(i64),
+    AcsCr(i64),
+    AcsCrDelete(i64),
 }
 
 pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
@@ -31,8 +35,19 @@ pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
         {
             SettingsWrite::Bot((*kind).to_string())
         }
+        ("POST", ["ai", "settings"]) => SettingsWrite::Ai,
+        ("PUT", ["acs", "devices", id, "label"]) => SettingsWrite::AcsLabel(number(id)?),
+        ("PUT", ["acs", "devices", id, "cr"]) => SettingsWrite::AcsCr(number(id)?),
+        ("DELETE", ["acs", "devices", id, "cr"]) => SettingsWrite::AcsCrDelete(number(id)?),
         _ => return None,
     })
+}
+
+fn number(text: &str) -> Option<i64> {
+    if text.is_empty() || text.len() > 9 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn config_value(conn: &Connection, key: &str) -> Sql<Option<String>> {
@@ -299,6 +314,219 @@ fn bot(conn: &Connection, cfg: &Config, kind: &str, data: &Row) -> Sql<Option<Re
     Ok(admin::ok(json!({"success": true})))
 }
 
+// ─── Pengaturan AI ───
+
+fn ai_settings(conn: &Connection, cfg: &Config, data: &Row) -> Sql<Option<Reply>> {
+    const KEYS: [&str; 10] = [
+        "ai_enabled",
+        "ai_provider",
+        "ai_base_url",
+        "ai_model",
+        "ai_max_tokens",
+        "ai_allowed_senders",
+        "ai_channel_whatsapp",
+        "ai_channel_telegram",
+        "ai_stt_base_url",
+        "ai_stt_model",
+    ];
+    // str() Python hanya ditiru untuk teks, boolean, dan bilangan bulat.
+    let shown = |value: Option<&Value>| match value {
+        None => Some("None".to_string()),
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Bool(b)) => Some(if *b { "True" } else { "False" }.into()),
+        Some(Value::Number(n)) => n.as_i64().map(|i| i.to_string()),
+        Some(_) => None,
+    };
+    match data.get("ai_provider") {
+        None => {}
+        Some(Value::String(p)) if ["", "anthropic", "openai"].contains(&p.as_str()) => {}
+        Some(_) => return Ok(None),
+    }
+    for key in KEYS {
+        let Some(value) = data.get(key) else {
+            continue;
+        };
+        let text = match value {
+            Value::Bool(b) => (if *b { "1" } else { "0" }).to_string(),
+            Value::String(_) | Value::Number(_) => match shown(Some(value)) {
+                Some(text) => text,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let text: String = text.trim().chars().take(2000).collect();
+        extras::set_config(conn, key, &text)?;
+    }
+    for (field, clear, key) in [
+        ("api_key", "clear_api_key", "ai_api_key_enc"),
+        ("stt_api_key", "clear_stt_api_key", "ai_stt_key_enc"),
+    ] {
+        match data.get(field) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(s)) => {
+                if !s.is_empty() {
+                    let Some(sealed) = olt::encrypt(cfg, s.trim()) else {
+                        return Ok(None);
+                    };
+                    extras::set_config(conn, key, &sealed)?;
+                }
+            }
+            Some(_) => return Ok(None),
+        }
+        match data.get(clear) {
+            None | Some(Value::Null | Value::Bool(false)) => {}
+            Some(Value::Bool(true)) => extras::set_config(conn, key, "")?,
+            Some(_) => return Ok(None),
+        }
+    }
+    let (Some(provider), Some(enabled)) = (
+        shown(data.get("ai_provider")),
+        shown(data.get("ai_enabled")),
+    ) else {
+        return Ok(None);
+    };
+    let Some(mut current) = settings_read::ai(conn, cfg)? else {
+        return Ok(None);
+    };
+    Ok(admin::saved(
+        json!({"success": true, "config": current["config"].take()}),
+        Note {
+            action: "ai_settings",
+            category: "settings",
+            target: String::new(),
+            detail: format!("provider={provider} enabled={enabled}"),
+        },
+    ))
+}
+
+// ─── Label & kredensial CR modem ───
+
+fn device_exists(conn: &Connection, id: i64) -> Sql<bool> {
+    Ok(conn
+        .query_row("SELECT 1 FROM acs_devices WHERE id = ?1", [id], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// str(nilai or '') untuk teks/null saja.
+fn optional_text<'a>(data: &'a Row, key: &str) -> Option<&'a str> {
+    match data.get(key) {
+        None | Some(Value::Null) => Some(""),
+        Some(Value::String(s)) => Some(s),
+        Some(_) => None,
+    }
+}
+
+fn acs_note(action: &'static str, id: i64, detail: String) -> Note {
+    Note {
+        action,
+        category: "acs",
+        target: id.to_string(),
+        detail,
+    }
+}
+
+fn label(conn: &Connection, me: &Me, id: i64, data: &Row) -> Sql<Option<Reply>> {
+    let Some(label) = optional_text(data, "label").map(str::trim) else {
+        return Ok(None);
+    };
+    if !device_exists(conn, id)? || label.chars().count() > 100 || label.chars().any(|c| c < ' ') {
+        return Ok(None);
+    }
+    if label.is_empty() {
+        conn.execute("DELETE FROM acs_device_label WHERE device_id = ?1", [id])?;
+    } else {
+        let changed = conn.execute(
+            "UPDATE acs_device_label SET label = ?1, updated_by = ?2, updated_at = ?3
+             WHERE device_id = ?4",
+            params![label, me.username, db::now_stored(), id],
+        )?;
+        if changed == 0 {
+            conn.execute(
+                "INSERT INTO acs_device_label (device_id, label, updated_by, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![id, label, me.username, db::now_stored()],
+            )?;
+        }
+    }
+    Ok(admin::saved(
+        json!({"success": true, "label": (!label.is_empty()).then_some(label)}),
+        acs_note("acs_label", id, label.to_string()),
+    ))
+}
+
+fn cr_text_ok(text: &str) -> bool {
+    text.chars().count() <= 128 && !text.chars().any(|c| c < ' ' || c == '"' || c == '\\')
+}
+
+fn cr_set(conn: &Connection, cfg: &Config, me: &Me, id: i64, data: &Row) -> Sql<Option<Reply>> {
+    let Some(user) = optional_text(data, "username").map(str::trim) else {
+        return Ok(None);
+    };
+    let password = match data.get("password") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(s)) => s,
+        Some(_) => return Ok(None),
+    };
+    if !device_exists(conn, id)? || user.is_empty() || !cr_text_ok(user) || !cr_text_ok(password) {
+        return Ok(None);
+    }
+    let found: Option<String> = conn
+        .query_row(
+            "SELECT password_enc FROM acs_device_cr WHERE device_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let sealed = if password.is_empty() {
+        None
+    } else {
+        match olt::encrypt(cfg, password) {
+            Some(sealed) => Some(sealed),
+            None => return Ok(None),
+        }
+    };
+    let has_password = match (&found, &sealed) {
+        (None, None) => return Ok(None),
+        (None, Some(sealed)) => {
+            conn.execute(
+                "INSERT INTO acs_device_cr (device_id, username, password_enc, updated_at, updated_by)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, user, sealed, db::now_stored(), me.username],
+            )?;
+            true
+        }
+        (Some(old), sealed) => {
+            let stored = sealed.as_ref().unwrap_or(old);
+            conn.execute(
+                "UPDATE acs_device_cr SET username = ?1, password_enc = ?2, updated_at = ?3,
+                        updated_by = ?4 WHERE device_id = ?5",
+                params![user, stored, db::now_stored(), me.username, id],
+            )?;
+            !stored.is_empty()
+        }
+    };
+    Ok(admin::saved(
+        json!({"success": true, "username": user, "has_password": has_password}),
+        acs_note(
+            "acs_cr_set",
+            id,
+            "kredensial Connection Request modem diperbarui".into(),
+        ),
+    ))
+}
+
+fn cr_delete(conn: &Connection, id: i64) -> Sql<Option<Reply>> {
+    if !device_exists(conn, id)? {
+        return Ok(None);
+    }
+    conn.execute("DELETE FROM acs_device_cr WHERE device_id = ?1", [id])?;
+    Ok(admin::saved(
+        json!({"success": true, "username": "", "has_password": false}),
+        acs_note("acs_cr_delete", id, String::new()),
+    ))
+}
+
 pub fn run(
     conn: &mut Connection,
     cfg: &Config,
@@ -306,8 +534,11 @@ pub fn run(
     write: SettingsWrite,
     data: &Row,
 ) -> Sql<Option<Reply>> {
+    let cr = || me.has("view_onus") && me.has("genieacs_manage") && me.has("configure_onu");
     let allowed = match write {
         SettingsWrite::Bot(_) => me.has("customization"),
+        SettingsWrite::AcsLabel(_) => me.has("genieacs_manage"),
+        SettingsWrite::AcsCr(_) | SettingsWrite::AcsCrDelete(_) => cr(),
         _ => me.super_admin,
     };
     if !allowed {
@@ -318,6 +549,10 @@ pub fn run(
         SettingsWrite::Thresholds => thresholds(&tx, data)?,
         SettingsWrite::IpLookup => ip_lookup(&tx, cfg, data)?,
         SettingsWrite::Bot(kind) => bot(&tx, cfg, kind, data)?,
+        SettingsWrite::Ai => ai_settings(&tx, cfg, data)?,
+        SettingsWrite::AcsLabel(id) => label(&tx, me, *id, data)?,
+        SettingsWrite::AcsCr(id) => cr_set(&tx, cfg, me, *id, data)?,
+        SettingsWrite::AcsCrDelete(id) => cr_delete(&tx, *id)?,
     };
     if reply.is_some() {
         tx.commit()?;

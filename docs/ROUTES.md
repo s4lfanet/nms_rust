@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-185 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+189 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -44,14 +44,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/acs/config` | - |
 | POST | `/api/onu/<int:onu_id>/acs/tasks/<int:task_id>/cancel` | - |
 
-## routes_acs_admin (4/15)
+## routes_acs_admin (7/15)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| DELETE | `/api/acs/devices/<int:device_id>/cr` | - |
+| DELETE | `/api/acs/devices/<int:device_id>/cr` | ya |
 | GET | `/api/acs/devices/<int:device_id>/cr` | - |
-| PUT | `/api/acs/devices/<int:device_id>/cr` | - |
-| PUT | `/api/acs/devices/<int:device_id>/label` | - |
+| PUT | `/api/acs/devices/<int:device_id>/cr` | ya |
+| PUT | `/api/acs/devices/<int:device_id>/label` | ya |
 | PUT | `/api/acs/devices/<int:device_id>/tags` | - |
 | GET | `/api/acs/enrolment` | - |
 | POST | `/api/acs/enrolment/<action>` | - |
@@ -64,13 +64,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/acs/tags/bulk` | - |
 | GET | `/api/acs/tasks` | ya |
 
-## routes_ai (1/6)
+## routes_ai (2/6)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/ai/ask` | - |
 | GET | `/api/ai/settings` | ya |
-| POST | `/api/ai/settings` | - |
+| POST | `/api/ai/settings` | ya |
 | POST | `/api/ai/test` | - |
 | POST | `/api/ai/transcribe` | - |
 | POST | `/api/internal/ai/wa-inbound` | - |

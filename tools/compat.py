@@ -448,6 +448,10 @@ def ftth_tests(db):
                                   (902, None, 'offline', ago(days=40)), (901, onu, 'los', ago(days=2)),
                                   (901, onu, 'online', ago(days=1))):
         insert('uptime_log', olt_id=olt, onu_id=one, new_status=state, changed_at=when)
+    # ONU yang masih mati, sejak sebelum rentang dan tanpa catatan pulih.
+    dead = db.execute('SELECT id FROM onus WHERE id != ? ORDER BY id LIMIT 1', (onu,)).fetchone()[0]
+    db.execute("UPDATE onus SET status = 'los' WHERE id = ?", (dead,))
+    insert('uptime_log', olt_id=901, onu_id=dead, new_status='los', changed_at=ago(days=5))
     db.commit()
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
@@ -459,7 +463,7 @@ def ftth_tests(db):
         '/api/notifications', '/api/notifications?unread=true&limit=2', '/api/notifications?type=alarm',
         '/api/notifications?type=unregister', '/api/notifications?type=general',
         f'/api/uptime/onu/{onu}', f'/api/uptime/onu/{onu}?range=1', '/api/uptime/olt/901',
-        '/api/uptime/olt/901?range=2', '/api/uptime/olt/902', '/api/uptime/olt/903']
+        '/api/uptime/olt/901?range=2', '/api/uptime/olt/902', '/api/uptime/olt/903', f'/api/uptime/onu/{dead}', f'/api/uptime/onu/{dead}?range=3']
 
 
 def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):

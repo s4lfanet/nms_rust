@@ -171,54 +171,106 @@ fn since(now: OffsetDateTime, days: i64) -> String {
     db::timestamps(now - time::Duration::days(days)).0
 }
 
-/// Sama seperti Python: waktu offline tidak pernah dijumlahkan, jadi selalu 100%.
-fn onu_uptime(conn: &Connection, onu: i64, days: i64, now: OffsetDateTime) -> Sql<Value> {
-    let mut logs = rows(
-        conn,
-        "SELECT new_status, changed_at FROM uptime_log WHERE onu_id = ?1 AND changed_at >= ?2
-         ORDER BY changed_at",
-        rusqlite::params![onu, since(now, days)],
-    )?;
-    let incidents = logs.iter().filter(|l| l["new_status"] != "online").count();
-    let last = logs.last_mut().map_or(Value::Null, |log| {
-        utc(log, "changed_at", "+00:00");
-        log["changed_at"].clone()
-    });
-    Ok(json!({
-        "onu_id": onu, "range_days": days, "uptime_pct": 100.0,
-        "total_incidents": incidents, "last_incident": last,
-    }))
+/// (status baru, waktu) kejadian dalam rentang, lalu lama mati menurut _offline_seconds.
+struct Outages {
+    logs: Vec<(String, String)>,
+    seconds: f64,
 }
 
-/// None = gangguan belum berakhir (Python) atau waktu tidak terbaca.
-fn olt_uptime(conn: &Connection, olt: i64, days: i64, now: OffsetDateTime) -> Sql<Option<Value>> {
-    let logs = rows(
-        conn,
-        "SELECT new_status, changed_at FROM uptime_log
-         WHERE olt_id = ?1 AND onu_id IS NULL AND changed_at >= ?2 ORDER BY changed_at",
-        rusqlite::params![olt, since(now, days)],
-    )?;
-    let parse = |v: &Value| time::PrimitiveDateTime::parse(text(v), SQL_TIME).ok();
-    let mut offline = 0.0;
-    let mut incidents = 0;
-    for (i, log) in logs.iter().enumerate() {
-        if log["new_status"] != "offline" {
-            continue;
-        }
-        incidents += 1;
-        let back = logs[i + 1..].iter().find(|l| l["new_status"] == "online");
-        let (Some(start), Some(end)) = (
-            parse(&log["changed_at"]),
-            back.and_then(|l| parse(&l["changed_at"])),
-        ) else {
+/// `scope` berasal dari kode ini sendiri. None = waktu tidak terbaca (Python).
+fn outages(
+    conn: &Connection,
+    scope: &str,
+    id: i64,
+    days: i64,
+    now: OffsetDateTime,
+    down: &[&str],
+    still_down: bool,
+) -> Sql<Option<Outages>> {
+    let start = since(now, days);
+    let read = |sql: String| -> Sql<Vec<(String, String)>> {
+        let mut stmt = conn.prepare(&sql)?;
+        let found = stmt.query_map(rusqlite::params![id, start], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            ))
+        })?;
+        found.collect()
+    };
+    let select = format!("SELECT new_status, changed_at FROM uptime_log WHERE {scope} AND");
+    let logs = read(format!("{select} changed_at >= ?2 ORDER BY changed_at"))?;
+    let before = read(format!(
+        "{select} changed_at < ?2 ORDER BY changed_at DESC LIMIT 1"
+    ))?;
+    let parse = |v: &str| time::PrimitiveDateTime::parse(v, SQL_TIME).ok();
+    let Some(begin) = parse(&start) else {
+        return Ok(None);
+    };
+    let mut down_since = before
+        .first()
+        .filter(|(status, _)| down.contains(&status.as_str()))
+        .map(|_| begin);
+    let mut seconds = 0.0;
+    for (status, at) in &logs {
+        let Some(at) = parse(at) else {
             return Ok(None);
         };
-        offline += (end - start).as_seconds_f64();
+        if down.contains(&status.as_str()) {
+            down_since = down_since.or(Some(at));
+        } else if status == "online" {
+            if let Some(from) = down_since.take() {
+                seconds += (at - from).as_seconds_f64();
+            }
+        }
     }
+    if let Some(from) = down_since.filter(|_| still_down) {
+        let until = time::PrimitiveDateTime::new(now.date(), now.time());
+        seconds += (until - from).as_seconds_f64().max(0.0);
+    }
+    Ok(Some(Outages { logs, seconds }))
+}
+
+const ONU_DOWN: [&str; 3] = ["offline", "dyinggasp", "los"];
+
+fn onu_uptime(conn: &Connection, onu: i64, days: i64, now: OffsetDateTime) -> Sql<Option<Value>> {
+    let status: Option<String> = conn
+        .query_row("SELECT status FROM onus WHERE id = ?1", [onu], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let still_down = status.is_some_and(|s| ONU_DOWN.contains(&s.as_str()));
+    let Some(found) = outages(conn, "onu_id = ?1", onu, days, now, &ONU_DOWN, still_down)? else {
+        return Ok(None);
+    };
+    let incidents = found.logs.iter().filter(|(s, _)| s != "online").count();
+    let mut last = serde_json::Map::new();
+    let at = found.logs.last().map_or(Value::Null, |(_, at)| json!(at));
+    last.insert("at".into(), at);
+    utc(&mut last, "at", "+00:00");
+    Ok(Some(json!({
+        "onu_id": onu, "range_days": days,
+        "uptime_pct": percent(days as f64 * 86400.0, found.seconds),
+        "total_incidents": incidents, "last_incident": last["at"],
+    })))
+}
+
+fn olt_uptime(conn: &Connection, olt: i64, days: i64, now: OffsetDateTime) -> Sql<Option<Value>> {
+    let still_down = conn
+        .query_row(
+            "SELECT COALESCE(is_online, 0) = 0 FROM olts WHERE id = ?1",
+            [olt],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    let scope = "olt_id = ?1 AND onu_id IS NULL";
+    let Some(found) = outages(conn, scope, olt, days, now, &["offline"], still_down)? else {
+        return Ok(None);
+    };
     Ok(Some(json!({
         "olt_id": olt, "range_days": days,
-        "uptime_pct": percent(days as f64 * 86400.0, offline),
-        "total_incidents": incidents,
+        "uptime_pct": percent(days as f64 * 86400.0, found.seconds),
+        "total_incidents": found.logs.iter().filter(|(s, _)| s == "offline").count(),
     })))
 }
 
@@ -234,7 +286,7 @@ pub fn render(
             unread,
             kind,
         } => Some(notifications(conn, user, *limit, *unread, kind)?),
-        MonitorPage::OnuUptime { onu, days } => Some(onu_uptime(conn, *onu, *days, now)?),
+        MonitorPage::OnuUptime { onu, days } => onu_uptime(conn, *onu, *days, now)?,
         MonitorPage::OltUptime { olt, days } => olt_uptime(conn, *olt, *days, now)?,
     })
 }

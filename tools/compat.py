@@ -236,7 +236,9 @@ def write_tests(db, env):
     key = next(line.split('=', 1)[1].strip() for line in (Path(env['NMS_DATA_DIR']) / '.env').read_text().splitlines()
                if line.startswith('SECRET_KEY='))
     box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
-    tables = ('technician_areas', 'templates', 'tr069_profiles', 'alert_rules', 'maintenance_windows', 'system_config')
+    tables = ('technician_areas', 'templates', 'tr069_profiles', 'alert_rules', 'maintenance_windows', 'system_config',
+              'onu_custom_columns', 'ftth_fiber_path', 'ftth_pon_port', 'ftth_jc', 'ftth_otb_port', 'onus',
+              'incident_logs', 'push_subscriptions', 'olt_config_backups', 'dns_domains')
     status, headers, data = request(PY, 'POST', '/api/auth/login',
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
@@ -263,7 +265,7 @@ def write_tests(db, env):
             rows = []
             for row in db.execute(f'SELECT * FROM {n} ORDER BY id'):
                 values = dict(zip(columns, row))
-                for stamp in ('created_at', 'updated_at'):
+                for stamp in ('created_at', 'updated_at', 'last_seen_at'):
                     if stamp in values:
                         values[stamp] = values[stamp] is not None
                 if values.get('acs_password'):
@@ -316,6 +318,60 @@ def write_tests(db, env):
         calls += [(native, 'PUT', f'/api/alert-rules/{rule[0]}',
                    {'name': 'Aturan', 'enabled': False, 'rx_threshold': -25, 'olt_cpu_threshold': 70.5,
                     'notify_push': True, 'target_roles': '1,2'})]
+
+    def add(table, **v):
+        for _, name, _, required, default, key in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if required and not key and default is None and name not in v:
+                v[name] = 0
+        return db.execute(f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})",
+                          list(v.values())).lastrowid
+
+    restore(state)
+    otb_port = db.execute('SELECT id FROM ftth_otb_port ORDER BY id LIMIT 1').fetchone()
+    otb_port = otb_port[0] if otb_port else add('ftth_otb_port', otb_id=1, port_number=1)
+    pon = add('ftth_pon_port', olt_id=olt, frame=1, slot=9, port=9, pon_name='uji')
+    add('ftth_jc', name='JC-pon', parent_type='pon', parent_id=pon)
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    incident = db.execute('SELECT id FROM incidents ORDER BY id LIMIT 1').fetchone()[0]
+    backup = add('olt_config_backups', olt_id=olt, config_text='x', config_size=1)
+    domain = add('dns_domains', domain='uji.example', enabled=1, builtin=0)
+    db.commit()
+    state = snapshot()
+    path = db.execute('SELECT COALESCE(MAX(id), 0) + 1 FROM ftth_fiber_path').fetchone()[0]
+    push = {'endpoint': ' https://push.example/abc ', 'keys': {'p256dh': 'k' * 250, 'auth': 'a'}}
+    calls += [
+        (native, 'POST', '/api/customization/column',
+         {'columns': [{'name': 'Nama', 'key': 'name'}, {'name': 'SN', 'key': 'serial_number', 'desktop': False,
+                                                        'mobile': True}]}),
+        (native, 'POST', '/api/customization/reset', None),
+        (native, 'POST', '/api/customization/signal-filter', {'critical_threshold': -29, 'good_threshold': -24.45}),
+        (proxied, 'POST', '/api/customization/signal-filter', {'critical_threshold': -20, 'good_threshold': -25}),
+        (native, 'POST', '/api/customization/rx-colors',
+         {'ranges': [{'min': -40, 'max': -27.5, 'color': '#f00', 'label': 'Buruk é 📶 "x"'},
+                     {'min': -27.5, 'max': 0, 'color': 'green'}]}),
+        (native, 'PUT', '/api/system-config', {'timezone': 'Asia/Makassar', 'escalation_ttr_hours': 5,
+                                               'escalation_enabled': False, 'nms_name': 'Uji'}),
+        (native, 'POST', '/api/ztp-config', {'ztp_enabled': True, 'ztp_vlans': [10, 20], 'ztp_vlan_mode': 'untag',
+                                             'ztp_profile': 'p', 'ztp_allowed_olts': [olt]}),
+        (proxied, 'POST', '/api/ztp-config', {'ztp_profile': 'a\nb'}),
+        (native, 'POST', '/api/ftth/paths', {'from_type': 'otb', 'from_id': 1, 'to_type': 'odp', 'to_id': 2,
+                                             'coordinates': [[-6.2000001234, 106.8], [-7, 110.5]]}),
+        (native, 'PUT', f'/api/ftth/paths/{path}', {'path_type': 'manual'}),
+        (native, 'PUT', f'/api/ftth/paths/{path}', {'coordinates': [[1.5, 2.25]], 'path_type': 'auto'}),
+        (native, 'DELETE', f'/api/ftth/paths/{path}', None),
+        (proxied, 'DELETE', '/api/ftth/paths/999999', None),
+        (native, 'PUT', f'/api/ftth/otb-port/{otb_port}', {'label': 'Ruko', 'description': 'd'}),
+        (native, 'DELETE', f'/api/ftth/pon/{pon}', None),
+        (native, 'POST', f'/api/onu/{onu}/map-lock', {}),
+        (native, 'POST', f'/api/onu/{onu}/map-lock', {'locked': False}),
+        (native, 'POST', f'/api/incidents/{incident}/notes', {'note': '  dicek lapangan  '}),
+        (native, 'POST', '/api/push/subscribe', push),
+        (native, 'POST', '/api/push/subscribe', push),
+        (native, 'POST', '/api/push/unsubscribe', {'endpoint': 'https://push.example/abc'}),
+        (native, 'DELETE', f'/api/olt/{olt}/backup/{backup}', None),
+        (proxied, 'DELETE', f'/api/olt/999999/backup/{backup}', None),
+        (native, 'PUT', f'/api/dnsmon/domains/{domain}', {'enabled': False}),
+    ]
 
     def run(port):
         restore(state)

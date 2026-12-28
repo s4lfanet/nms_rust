@@ -102,7 +102,7 @@ fn split_permissions(text: Option<String>) -> Vec<String> {
 pub(crate) struct Me {
     pub(crate) id: i64,
     pub(crate) username: String,
-    super_admin: bool,
+    pub(crate) super_admin: bool,
     pub(crate) must_change: bool,
     password_hash: String,
     perms: Vec<String>,

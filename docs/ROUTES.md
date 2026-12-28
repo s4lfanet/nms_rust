@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-94 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+111 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -98,12 +98,12 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/auth/me` | ya |
 | GET | `/logout` | - |
 
-## routes_auto_provision (1/4)
+## routes_auto_provision (2/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/ztp-config` | ya |
-| POST | `/api/ztp-config` | - |
+| POST | `/api/ztp-config` | ya |
 | GET | `/api/ztp-logs` | - |
 | GET | `/api/ztp-options` | - |
 
@@ -129,13 +129,13 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/search` | - |
 | GET | `/api/technicians` | ya |
 
-## routes_downdetector (0/14)
+## routes_downdetector (1/14)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/dnsmon/domains` | - |
 | DELETE | `/api/dnsmon/domains/<int:did>` | - |
-| PUT | `/api/dnsmon/domains/<int:did>` | - |
+| PUT | `/api/dnsmon/domains/<int:did>` | ya |
 | GET | `/api/dnsmon/overview` | - |
 | POST | `/api/dnsmon/resolvers` | - |
 | DELETE | `/api/dnsmon/resolvers/<int:rid>` | - |
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (14/59)
+## routes_ftth (20/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -199,29 +199,29 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ftth/odp/<int:odp_id>/seed-onu-coords` | - |
 | GET | `/api/ftth/otb` | ya |
 | POST | `/api/ftth/otb` | - |
-| PUT | `/api/ftth/otb-port/<int:port_id>` | - |
+| PUT | `/api/ftth/otb-port/<int:port_id>` | ya |
 | DELETE | `/api/ftth/otb/<int:otb_id>` | - |
 | PUT | `/api/ftth/otb/<int:otb_id>` | - |
 | GET | `/api/ftth/otb/<int:otb_id>/ports` | - |
 | POST | `/api/ftth/parse-maps-link` | - |
 | GET | `/api/ftth/paths` | ya |
-| POST | `/api/ftth/paths` | - |
-| DELETE | `/api/ftth/paths/<int:path_id>` | - |
-| PUT | `/api/ftth/paths/<int:path_id>` | - |
+| POST | `/api/ftth/paths` | ya |
+| DELETE | `/api/ftth/paths/<int:path_id>` | ya |
+| PUT | `/api/ftth/paths/<int:path_id>` | ya |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>` | - |
 | POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
 | DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
 | GET | `/api/ftth/pon` | ya |
 | POST | `/api/ftth/pon` | - |
-| DELETE | `/api/ftth/pon/<int:pon_id>` | - |
+| DELETE | `/api/ftth/pon/<int:pon_id>` | ya |
 | PUT | `/api/ftth/pon/<int:pon_id>` | - |
 | GET | `/api/ftth/pon/real/<int:olt_id>` | - |
 | GET | `/api/ftth/quality` | - |
 | GET | `/api/ftth/stats` | ya |
 | GET | `/api/ftth/trace/onu/<int:onu_id>` | - |
 | GET | `/api/ftth/tree` | ya |
-| POST | `/api/onu/<int:onu_id>/map-lock` | - |
+| POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
 ## routes_genieacs (0/30)
 
@@ -258,13 +258,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
 
-## routes_incidents (3/7)
+## routes_incidents (4/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/incidents` | ya |
 | GET | `/api/incidents/<int:inc_id>` | ya |
-| POST | `/api/incidents/<int:inc_id>/notes` | - |
+| POST | `/api/incidents/<int:inc_id>/notes` | ya |
 | POST | `/api/incidents/<int:inc_id>/photos` | - |
 | GET | `/api/incidents/<int:inc_id>/photos/<name>` | - |
 | POST | `/api/incidents/<int:inc_id>/status` | - |
@@ -300,7 +300,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (15/25)
+## routes_notifications (17/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -322,9 +322,9 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/notifications/acknowledge-all` | ya |
 | POST | `/api/notifications/clear` | ya |
 | POST | `/api/notifications/read-all` | ya |
-| POST | `/api/push/subscribe` | - |
+| POST | `/api/push/subscribe` | ya |
 | POST | `/api/push/test` | - |
-| POST | `/api/push/unsubscribe` | - |
+| POST | `/api/push/unsubscribe` | ya |
 | GET | `/api/push/vapid-key` | - |
 | GET | `/api/unregistered-count` | - |
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (3/39)
+## routes_olt_settings (4/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -386,7 +386,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/olt/<int:olt_id>/auto-backup` | - |
 | POST | `/api/olt/<int:olt_id>/backup-config` | - |
 | POST | `/api/olt/<int:olt_id>/backup-save` | - |
-| DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | - |
+| DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | ya |
 | GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | - |
 | GET | `/api/olt/<int:olt_id>/backups` | ya |
 | DELETE | `/api/olt/<int:olt_id>/cli-users` | - |
@@ -542,24 +542,24 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | - |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (4/29)
+## routes_system (9/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/action-logs` | - |
 | POST | `/api/action-logs/archive` | - |
 | GET | `/api/action-logs/verify` | ya |
-| POST | `/api/customization/column` | - |
+| POST | `/api/customization/column` | ya |
 | GET | `/api/customization/columns` | - |
-| POST | `/api/customization/reset` | - |
+| POST | `/api/customization/reset` | ya |
 | GET | `/api/customization/rx-colors` | ya |
-| POST | `/api/customization/rx-colors` | - |
+| POST | `/api/customization/rx-colors` | ya |
 | GET | `/api/customization/signal-filter` | ya |
-| POST | `/api/customization/signal-filter` | - |
+| POST | `/api/customization/signal-filter` | ya |
 | GET | `/api/ip-lookup/settings` | - |
 | PUT | `/api/ip-lookup/settings` | - |
 | GET | `/api/system-config` | ya |
-| PUT | `/api/system-config` | - |
+| PUT | `/api/system-config` | ya |
 | PUT | `/api/system/backup-auto` | - |
 | POST | `/api/system/backup-db` | - |
 | DELETE | `/api/system/backups/<filename>` | - |

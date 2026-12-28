@@ -1,0 +1,683 @@
+//! Simpan/ubah/hapus lanjutan: kustomisasi tampilan, pengaturan sistem & ZTP,
+//! jalur fiber, port OTB, kunci pin peta, catatan insiden, langganan push.
+//!
+//! Sama seperti writes.rs: hanya jalur sukses yang lazim; selain itu Python.
+
+use crate::{
+    admin::{self, saved, Me, Note, Reply},
+    db, olt,
+};
+use axum::http::Method;
+use rusqlite::{params, Connection, OptionalExtension, Result as Sql, TransactionBehavior};
+use serde_json::{json, Map, Value};
+
+type Data = Map<String, Value>;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Extra {
+    ResetColumns,
+    SaveColumns,
+    SignalFilter,
+    RxColors,
+    SystemConfig,
+    Ztp,
+    CreatePath,
+    UpdatePath(i64),
+    DeletePath(i64),
+    DeletePon(i64),
+    OtbPort(i64),
+    MapLock(i64),
+    IncidentNote(i64),
+    PushSubscribe,
+    PushUnsubscribe,
+    DeleteBackup(i64, i64),
+    DnsDomain(i64),
+}
+
+fn number(text: &str) -> Option<i64> {
+    if text.is_empty() || text.len() > 18 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+pub fn route(method: &Method, path: &str) -> Option<Extra> {
+    use Extra::*;
+    let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
+    Some(match (method.as_str(), parts.as_slice()) {
+        ("POST", ["customization", "reset"]) => ResetColumns,
+        ("POST", ["customization", "column"]) => SaveColumns,
+        ("POST", ["customization", "signal-filter"]) => SignalFilter,
+        ("POST", ["customization", "rx-colors"]) => RxColors,
+        ("PUT", ["system-config"]) => SystemConfig,
+        ("POST", ["ztp-config"]) => Ztp,
+        ("POST", ["ftth", "paths"]) => CreatePath,
+        ("PUT", ["ftth", "paths", id]) => UpdatePath(number(id)?),
+        ("DELETE", ["ftth", "paths", id]) => DeletePath(number(id)?),
+        ("DELETE", ["ftth", "pon", id]) => DeletePon(number(id)?),
+        ("PUT", ["ftth", "otb-port", id]) => OtbPort(number(id)?),
+        ("POST", ["onu", id, "map-lock"]) => MapLock(number(id)?),
+        ("POST", ["incidents", id, "notes"]) => IncidentNote(number(id)?),
+        ("POST", ["push", "subscribe"]) => PushSubscribe,
+        ("POST", ["push", "unsubscribe"]) => PushUnsubscribe,
+        ("DELETE", ["olt", olt, "backup", id]) => DeleteBackup(number(olt)?, number(id)?),
+        ("PUT", ["dnsmon", "domains", id]) => DnsDomain(number(id)?),
+        _ => return None,
+    })
+}
+
+/// json.dumps Python (pemisah bawaan, ensure_ascii). None = bentuk yang
+/// tidak bisa ditiru persis.
+fn dumps(value: &Value) -> Option<String> {
+    Some(match value {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => i.to_string(),
+            None => float(n.as_f64().filter(|_| n.is_f64())?)?,
+        },
+        Value::String(s) => quote(s)?,
+        Value::Array(list) => {
+            let parts: Option<Vec<String>> = list.iter().map(dumps).collect();
+            format!("[{}]", parts?.join(", "))
+        }
+        Value::Object(map) => {
+            let parts: Option<Vec<String>> = map
+                .iter()
+                .map(|(k, v)| Some(format!("{}: {}", quote(k)?, dumps(v)?)))
+                .collect();
+            format!("{{{}}}", parts?.join(", "))
+        }
+    })
+}
+
+/// repr(float) Python untuk rentang tanpa notasi ilmiah.
+fn float(value: f64) -> Option<String> {
+    (value == 0.0 || (1e-4..1e16).contains(&value.abs())).then(|| format!("{value:?}"))
+}
+
+fn quote(text: &str) -> Option<String> {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < ' ' || c == '\u{7f}' => return None,
+            c if c.is_ascii() => out.push(c),
+            c => {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    Some(out)
+}
+
+/// Python menolak karakter kontrol pada jalur yang menuju CLI OLT.
+fn clean(value: &Value) -> bool {
+    match value {
+        Value::String(s) => !s.chars().any(|c| c < ' ' || c == '\u{7f}'),
+        Value::Array(list) => list.iter().all(clean),
+        Value::Object(map) => map.values().all(clean),
+        _ => true,
+    }
+}
+
+fn done() -> Option<Reply> {
+    admin::ok(json!({"success": true}))
+}
+
+fn note(action: &'static str, category: &'static str, target: &str, detail: String) -> Note {
+    Note {
+        action,
+        category,
+        target: target.into(),
+        detail,
+    }
+}
+
+fn set_config(conn: &Connection, key: &str, value: &str) -> Sql<()> {
+    let changed = conn.execute(
+        "UPDATE system_config SET value = ?1 WHERE key = ?2",
+        params![value, key],
+    )?;
+    if changed == 0 {
+        conn.execute(
+            "INSERT INTO system_config (key, value, updated_at) VALUES (?1, ?2, ?3)",
+            params![key, value, db::now_stored()],
+        )?;
+    }
+    Ok(())
+}
+
+fn exists(conn: &Connection, sql: &str, id: i64) -> Sql<bool> {
+    Ok(conn.query_row(sql, [id], |_| Ok(())).optional()?.is_some())
+}
+
+/// Teks opsional: tidak dikirim → bawaan; bukan teks → None.
+fn string<'a>(data: &'a Data, key: &str, default: &'a str) -> Option<&'a str> {
+    data.get(key).map_or(Some(default), Value::as_str)
+}
+
+struct Column<'a> {
+    name: &'a str,
+    key: &'a str,
+    desktop: bool,
+    mobile: bool,
+}
+
+fn columns(data: &Data) -> Option<Vec<Column<'_>>> {
+    let list = match data.get("columns") {
+        None => return Some(Vec::new()),
+        Some(value) => value.as_array()?,
+    };
+    list.iter()
+        .map(|item| {
+            let item = item.as_object()?;
+            let flag = |key: &str, default| item.get(key).map_or(Some(default), Value::as_bool);
+            Some(Column {
+                name: item.get("name")?.as_str()?,
+                key: item.get("key")?.as_str()?,
+                desktop: flag("desktop", true)?,
+                mobile: flag("mobile", false)?,
+            })
+        })
+        .collect()
+}
+
+fn replace_columns(conn: &Connection, list: &[Column]) -> Sql<()> {
+    conn.execute("DELETE FROM onu_custom_columns", [])?;
+    for (i, column) in list.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO onu_custom_columns
+                 (column_key, column_name, visible_desktop, visible_mobile, sort_order)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                column.key,
+                column.name,
+                column.desktop,
+                column.mobile,
+                i as i64
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+const DEFAULT_COLUMNS: [(&str, &str); 11] = [
+    ("OLT", "olt"),
+    ("Name", "name"),
+    ("Description", "description"),
+    ("PPPoE", "pppoe"),
+    ("ONU ID", "onu_id_str"),
+    ("Status", "status"),
+    ("RX OLT", "rx_power"),
+    ("RX ONU", "onu_rx_power"),
+    ("SN / MAC", "serial_number"),
+    ("Actual Type", "actual_type"),
+    ("Action", "action"),
+];
+
+const OPEN_KEYS: [&str; 8] = [
+    "alert_check_interval",
+    "timezone",
+    "odp_outage_threshold",
+    "outage_correlation_enabled",
+    "outage_ratio_threshold",
+    "escalation_enabled",
+    "escalation_ack_minutes",
+    "escalation_ttr_hours",
+];
+
+fn system_config(conn: &mut Connection, me: &Me, data: &Data) -> Sql<Option<Reply>> {
+    if !me.super_admin
+        && (!me.has("customization") || data.keys().any(|k| !OPEN_KEYS.contains(&k.as_str())))
+    {
+        return Ok(None);
+    }
+    // str(value) Python hanya ditiru untuk teks, bilangan bulat, dan boolean.
+    let values: Option<Vec<(&String, String)>> = data
+        .iter()
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(s) => s.clone(),
+                Value::Bool(true) => "True".into(),
+                Value::Bool(false) => "False".into(),
+                Value::Number(n) => n.as_i64()?.to_string(),
+                _ => return None,
+            };
+            Some((key, text))
+        })
+        .collect();
+    let Some(values) = values else {
+        return Ok(None);
+    };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for (key, value) in values {
+        set_config(&tx, key, &value)?;
+    }
+    tx.commit()?;
+    Ok(done())
+}
+
+fn ztp(conn: &mut Connection, data: &Data) -> Sql<Option<Reply>> {
+    let ids = |key: &str| -> Option<String> {
+        let list = match data.get(key) {
+            None => return Some(String::new()),
+            Some(value) => value.as_array()?,
+        };
+        let numbers: Option<Vec<String>> = list
+            .iter()
+            .map(|v| v.as_i64().map(|i| i.to_string()))
+            .collect();
+        Some(numbers?.join(","))
+    };
+    let enabled = data.get("ztp_enabled").map_or(Some(false), Value::as_bool);
+    let (Some(enabled), Some(vlans), Some(allowed), Some(profile), Some(traffic), Some(sla)) = (
+        enabled,
+        ids("ztp_vlans"),
+        ids("ztp_allowed_olts"),
+        string(data, "ztp_profile", ""),
+        string(data, "ztp_traffic_profile", ""),
+        string(data, "ztp_epon_sla", ""),
+    ) else {
+        return Ok(None);
+    };
+    let mode = match data.get("ztp_vlan_mode").and_then(Value::as_str) {
+        Some("untag") => "untag",
+        _ => "tag",
+    };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for (key, value) in [
+        ("ztp_enabled", if enabled { "true" } else { "false" }),
+        ("ztp_vlans", vlans.as_str()),
+        ("ztp_vlan_mode", mode),
+        ("ztp_profile", profile),
+        ("ztp_traffic_profile", traffic),
+        ("ztp_epon_sla", sla),
+        ("ztp_allowed_olts", allowed.as_str()),
+    ] {
+        set_config(&tx, key, value)?;
+    }
+    tx.commit()?;
+    Ok(admin::ok(
+        json!({"success": true, "message": "Pengaturan ZTP disimpan"}),
+    ))
+}
+
+fn signal_filter(conn: &mut Connection, data: &Data) -> Sql<Option<Reply>> {
+    let level = |key: &str, default: f64| data.get(key).map_or(Some(default), Value::as_f64);
+    let (Some(critical), Some(good)) = (
+        level("critical_threshold", -28.0),
+        level("good_threshold", -26.0),
+    ) else {
+        return Ok(None);
+    };
+    if critical >= good || critical < -40.0 || good > -10.0 {
+        return Ok(None);
+    }
+    let change: f64 = format!("{:.1}", good - critical).parse().unwrap_or(0.0);
+    let (Some(shown_critical), Some(shown_good)) = (float(critical), float(good)) else {
+        return Ok(None);
+    };
+    let changed = conn.execute(
+        "UPDATE alert_rules SET rx_threshold = ?1, rx_change_threshold = ?2
+         WHERE id = (SELECT id FROM alert_rules LIMIT 1)",
+        params![critical, change],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    Ok(saved(
+        json!({"success": true}),
+        note(
+            "customization_save",
+            "general",
+            "signal-filter",
+            format!("Critical={shown_critical} Good={shown_good}"),
+        ),
+    ))
+}
+
+fn rx_colors(conn: &mut Connection, data: &Data) -> Sql<Option<Reply>> {
+    let Some(ranges) = data.get("ranges").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let complete = |r: &Value| {
+        r.as_object()
+            .is_some_and(|r| ["min", "max", "color"].iter().all(|k| r.contains_key(*k)))
+    };
+    if ranges.is_empty() || !ranges.iter().all(complete) {
+        return Ok(None);
+    }
+    let Some(text) = dumps(&Value::Array(ranges.clone())) else {
+        return Ok(None);
+    };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    set_config(&tx, "rx_color_ranges", &text)?;
+    tx.commit()?;
+    Ok(saved(
+        json!({"success": true}),
+        note(
+            "customization_save",
+            "general",
+            "rx-colors",
+            format!("Saved {} color ranges", ranges.len()),
+        ),
+    ))
+}
+
+fn create_path(conn: &Connection, data: &Data) -> Sql<Option<Reply>> {
+    let text = |key: &str| data.get(key).and_then(Value::as_str);
+    let int = |key: &str| data.get(key).and_then(Value::as_i64);
+    let coordinates = data.get("coordinates").map_or(Some("[]".into()), dumps);
+    let (Some(from), Some(from_id), Some(to), Some(to_id), Some(coordinates), Some(kind)) = (
+        text("from_type"),
+        int("from_id"),
+        text("to_type"),
+        int("to_id"),
+        coordinates,
+        string(data, "path_type", "manual"),
+    ) else {
+        return Ok(None);
+    };
+    conn.execute(
+        "INSERT INTO ftth_fiber_path
+             (from_type, from_id, to_type, to_id, coordinates, path_type, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        params![
+            from,
+            from_id,
+            to,
+            to_id,
+            coordinates,
+            kind,
+            db::now_stored()
+        ],
+    )?;
+    Ok(admin::ok(
+        json!({"success": true, "id": conn.last_insert_rowid()}),
+    ))
+}
+
+fn update_path(conn: &mut Connection, id: i64, data: &Data) -> Sql<Option<Reply>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !exists(&tx, "SELECT 1 FROM ftth_fiber_path WHERE id = ?1", id)? {
+        return Ok(None);
+    }
+    let mut changes = Vec::new();
+    if let Some(value) = data.get("coordinates") {
+        let Some(text) = dumps(value) else {
+            return Ok(None);
+        };
+        changes.push(("coordinates", text));
+    }
+    if let Some(value) = data.get("path_type") {
+        let Some(text) = value.as_str() else {
+            return Ok(None);
+        };
+        changes.push(("path_type", text.to_string()));
+    }
+    for (column, value) in changes {
+        // updated_at hanya berubah bila isinya memang berubah (onupdate).
+        tx.execute(
+            &format!(
+                "UPDATE ftth_fiber_path SET {column} = ?1, updated_at = ?2
+                 WHERE id = ?3 AND {column} IS NOT ?1"
+            ),
+            params![value, db::now_stored(), id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(done())
+}
+
+fn otb_port(conn: &mut Connection, id: i64, data: &Data) -> Sql<Option<Reply>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !exists(&tx, "SELECT 1 FROM ftth_otb_port WHERE id = ?1", id)? {
+        return Ok(None);
+    }
+    for column in ["label", "description"] {
+        if let Some(value) = data.get(column) {
+            let Some(text) = value.as_str() else {
+                return Ok(None);
+            };
+            tx.execute(
+                &format!("UPDATE ftth_otb_port SET {column} = ?1 WHERE id = ?2"),
+                params![text, id],
+            )?;
+        }
+    }
+    let port = olt::rows(
+        &tx,
+        "SELECT p.id AS id, p.otb_id AS otb_id, p.port_number AS port_number,
+                COALESCE(p.label, '') AS label, COALESCE(p.description, '') AS description,
+                CASE WHEN c.id IS NULL THEN 'available' ELSE 'used' END AS status,
+                c.id AS odc_id, CASE WHEN c.id IS NULL THEN '' ELSE c.name END AS odc_name
+         FROM ftth_otb_port p LEFT JOIN ftth_odc c
+              ON c.id = (SELECT id FROM ftth_odc WHERE otb_id = p.otb_id
+                         AND otb_core_number = p.port_number LIMIT 1)
+         WHERE p.id = ?1",
+        [id],
+    )?;
+    tx.commit()?;
+    Ok(admin::ok(
+        json!({"success": true, "port": port.into_iter().next()}),
+    ))
+}
+
+fn incident_note(conn: &mut Connection, me: &Me, id: i64, data: &Data) -> Sql<Option<Reply>> {
+    if !(me.has("receive_alerts") || me.has("manage_users")) {
+        return Ok(None);
+    }
+    let Some(text) = data.get("note").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let text: String = text.trim().chars().take(2000).collect();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !exists(&tx, "SELECT 1 FROM incidents WHERE id = ?1", id)? {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO incident_logs
+             (incident_id, created_at, username, action, status, note, photo)
+         SELECT ?1, ?2, COALESCE(NULLIF(full_name, ''), username), 'note', '', ?3, ''
+         FROM users WHERE id = ?4",
+        params![id, db::now_stored(), text, me.id],
+    )?;
+    tx.commit()?;
+    Ok(done())
+}
+
+fn subscribe(conn: &mut Connection, me: &Me, data: &Data, agent: &str) -> Sql<Option<Reply>> {
+    let endpoint = data.get("endpoint").and_then(Value::as_str).map(str::trim);
+    let key = |name: &str| {
+        data.get("keys")
+            .and_then(|k| k.get(name))
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    let (Some(endpoint), Some(p256dh), Some(auth)) = (endpoint, key("p256dh"), key("auth")) else {
+        return Ok(None);
+    };
+    if !endpoint.starts_with("https://") {
+        return Ok(None);
+    }
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let (p256dh, auth, agent) = (cut(p256dh, 200), cut(auth, 100), cut(agent, 300));
+    let now = db::now_stored();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE push_subscriptions SET user_id = ?1, p256dh = ?2, auth = ?3, user_agent = ?4,
+                last_seen_at = ?5 WHERE endpoint = ?6",
+        params![me.id, p256dh, auth, agent, now, endpoint],
+    )?;
+    if changed == 0 {
+        tx.execute(
+            "INSERT INTO push_subscriptions
+                 (user_id, endpoint, p256dh, auth, user_agent, created_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![me.id, endpoint, p256dh, auth, agent, now],
+        )?;
+    }
+    tx.commit()?;
+    Ok(done())
+}
+
+pub fn run(
+    conn: &mut Connection,
+    me: &Me,
+    extra: Extra,
+    data: &Data,
+    agent: &str,
+) -> Sql<Option<Reply>> {
+    use Extra::*;
+    let permission = match extra {
+        ResetColumns | SaveColumns | SignalFilter | RxColors => Some("customization"),
+        Ztp | CreatePath | UpdatePath(_) | DeletePath(_) | DeletePon(_) | OtbPort(_)
+        | DeleteBackup(..) | DnsDomain(_) => Some("settings_ip_olts"),
+        MapLock(_) => Some("configure_onu"),
+        SystemConfig | IncidentNote(_) | PushSubscribe | PushUnsubscribe => None,
+    };
+    if permission.is_some_and(|p| !me.has(p)) {
+        return Ok(None);
+    }
+    if matches!(extra, Ztp | MapLock(_) | DeleteBackup(..)) && !data.values().all(clean) {
+        return Ok(None);
+    }
+    Ok(match extra {
+        SystemConfig => system_config(conn, me, data)?,
+        Ztp => ztp(conn, data)?,
+        SignalFilter => signal_filter(conn, data)?,
+        RxColors => rx_colors(conn, data)?,
+        CreatePath => create_path(conn, data)?,
+        UpdatePath(id) => update_path(conn, id, data)?,
+        OtbPort(id) => otb_port(conn, id, data)?,
+        IncidentNote(id) => incident_note(conn, me, id, data)?,
+        PushSubscribe => subscribe(conn, me, data, agent)?,
+        PushUnsubscribe => {
+            let Some(endpoint) = string(data, "endpoint", "") else {
+                return Ok(None);
+            };
+            if !endpoint.trim().is_empty() {
+                conn.execute(
+                    "DELETE FROM push_subscriptions WHERE endpoint = ?1 AND user_id = ?2",
+                    params![endpoint.trim(), me.id],
+                )?;
+            }
+            done()
+        }
+        ResetColumns => {
+            let list: Vec<Column> = DEFAULT_COLUMNS
+                .iter()
+                .map(|(name, key)| Column {
+                    name,
+                    key,
+                    desktop: true,
+                    mobile: false,
+                })
+                .collect();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            replace_columns(&tx, &list)?;
+            tx.commit()?;
+            saved(
+                json!({"success": true}),
+                note(
+                    "customization_reset",
+                    "general",
+                    "columns",
+                    "Reset to default columns".into(),
+                ),
+            )
+        }
+        SaveColumns => {
+            let Some(list) = columns(data) else {
+                return Ok(None);
+            };
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            replace_columns(&tx, &list)?;
+            tx.commit()?;
+            saved(
+                json!({"success": true}),
+                note(
+                    "customization_save",
+                    "general",
+                    "columns",
+                    format!("Saved {} custom columns", list.len()),
+                ),
+            )
+        }
+        DeletePath(id) => match conn.execute("DELETE FROM ftth_fiber_path WHERE id = ?1", [id])? {
+            0 => None,
+            _ => done(),
+        },
+        DeletePon(id) => {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !exists(&tx, "SELECT 1 FROM ftth_pon_port WHERE id = ?1", id)? {
+                return Ok(None);
+            }
+            tx.execute(
+                "UPDATE ftth_jc SET parent_type = NULL, parent_id = NULL
+                 WHERE parent_type = 'pon' AND parent_id = ?1",
+                [id],
+            )?;
+            tx.execute("DELETE FROM ftth_pon_port WHERE id = ?1", [id])?;
+            tx.commit()?;
+            done()
+        }
+        MapLock(id) => {
+            let Some(locked) = data.get("locked").map_or(Some(true), Value::as_bool) else {
+                return Ok(None);
+            };
+            let changed = conn.execute(
+                "UPDATE onus SET map_locked = ?1 WHERE id = ?2",
+                params![locked, id],
+            )?;
+            if changed == 0 {
+                return Ok(None);
+            }
+            let shown = if locked { "True" } else { "False" };
+            saved(
+                json!({"success": true, "map_locked": locked}),
+                note(
+                    if locked { "map_lock" } else { "map_unlock" },
+                    "onu",
+                    &id.to_string(),
+                    format!("locked={shown}"),
+                ),
+            )
+        }
+        DeleteBackup(olt, id) => {
+            let changed = conn.execute(
+                "DELETE FROM olt_config_backups WHERE id = ?1 AND olt_id = ?2",
+                params![id, olt],
+            )?;
+            match changed {
+                0 => None,
+                _ => admin::ok(json!({"success": true, "message": "Backup deleted"})),
+            }
+        }
+        DnsDomain(id) => {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !exists(&tx, "SELECT 1 FROM dns_domains WHERE id = ?1", id)? {
+                return Ok(None);
+            }
+            if let Some(value) = data.get("enabled") {
+                let Some(enabled) = value.as_bool() else {
+                    return Ok(None);
+                };
+                tx.execute(
+                    "UPDATE dns_domains SET enabled = ?1 WHERE id = ?2",
+                    params![enabled, id],
+                )?;
+            }
+            tx.commit()?;
+            done()
+        }
+    })
+}

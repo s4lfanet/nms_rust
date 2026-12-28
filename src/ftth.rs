@@ -32,6 +32,8 @@ pub enum FtthPage {
     Pon,
     Map,
     Export,
+    Csv,
+    Photos(String, i64),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -66,6 +68,10 @@ pub fn page(path: &str, query: Option<&str>) -> Option<FtthPage> {
         ["pon"] => FtthPage::Pon,
         ["map"] => FtthPage::Map,
         ["export.json"] => FtthPage::Export,
+        ["export"] => FtthPage::Csv,
+        ["photos", kind, id] if !kind.is_empty() => {
+            FtthPage::Photos((*kind).to_string(), number(id)?)
+        }
         _ => return None,
     })
 }
@@ -787,7 +793,7 @@ pub fn render(conn: &Connection, page: &FtthPage) -> Sql<Option<(StatusCode, Val
         FtthPage::Pon => items(pon_list(conn)?),
         FtthPage::Map => map::map(conn)?,
         // Butuh folder instance; dilayani pages.rs.
-        FtthPage::Export => return Ok(None),
+        FtthPage::Export | FtthPage::Csv | FtthPage::Photos(..) => return Ok(None),
     };
     Ok(Some((StatusCode::OK, body)))
 }

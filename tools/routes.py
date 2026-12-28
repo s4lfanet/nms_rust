@@ -56,6 +56,8 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/public/branding'),
     ('GET', '/api/ftth/map'),
     ('GET', '/api/ftth/export.json'),
+    ('GET', '/api/ftth/export'),
+    ('GET', '/api/ftth/photos/<kind>/<int:node_id>'),
     ('GET', '/api/snmp/summary'),
     ('GET', '/api/snmp/olt-links'),
     ('GET', '/api/snmp/devices/<int:device_id>/tables'),

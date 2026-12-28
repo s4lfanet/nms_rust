@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-216 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+218 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (50/59)
+## routes_ftth (52/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -170,7 +170,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/cores/<int:core_id>/history` | ya |
 | GET | `/api/ftth/cores/<owner_type>/<int:owner_id>` | ya |
 | PUT | `/api/ftth/cores/<owner_type>/<int:owner_id>/<int:core_number>` | ya |
-| GET | `/api/ftth/export` | - |
+| GET | `/api/ftth/export` | ya |
 | GET | `/api/ftth/export.json` | ya |
 | GET | `/api/ftth/impact/<node_type>/<int:node_id>` | ya |
 | POST | `/api/ftth/import` | - |
@@ -208,7 +208,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ftth/paths` | ya |
 | DELETE | `/api/ftth/paths/<int:path_id>` | ya |
 | PUT | `/api/ftth/paths/<int:path_id>` | ya |
-| GET | `/api/ftth/photos/<kind>/<int:node_id>` | - |
+| GET | `/api/ftth/photos/<kind>/<int:node_id>` | ya |
 | POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
 | DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |

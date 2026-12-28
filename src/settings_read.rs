@@ -335,12 +335,15 @@ fn masked(secret: &str) -> String {
     }
 }
 
-fn bots(conn: &Connection) -> Sql<Value> {
+fn bots(conn: &Connection, cfg: &Config) -> Sql<Value> {
     let configs: Vec<Value> = olt::rows(conn, "SELECT * FROM bot_config", [])?
         .iter()
         .map(|c| {
             let text = |k: &str| c[k].as_str().unwrap_or("");
-            let (token, key) = (text("bot_token"), text("api_key"));
+            // Kedua kolom tersimpan terenkripsi (BotConfig.bot_token/api_key).
+            let token = olt::decrypt(cfg, text("bot_token"));
+            let key = olt::decrypt(cfg, text("api_key"));
+            let (token, key) = (token.as_str(), key.as_str());
             let kind = text("bot_type");
             let shown = if kind == "telegram" {
                 masked(token)
@@ -484,7 +487,7 @@ pub fn render(
             if !allowed("customization")? {
                 return Ok(None);
             }
-            Some(bots(conn)?)
+            Some(bots(conn, cfg)?)
         }
         SettingsPage::Ai => {
             if !misc::access(conn, user, "customization")?.0 {

@@ -441,9 +441,16 @@ def settings_tests(db):
     cli = db.execute('SELECT telnet_enabled, ssh_enabled FROM olts WHERE id = ?', (olt,)).fetchone()
     db.execute('UPDATE olts SET telnet_enabled = 0, ssh_enabled = 0 WHERE id = ?', (olt,))
     db.execute("DELETE FROM bot_config")
+    from cryptography.fernet import Fernet
+    secret = next(line.split('=', 1)[1] for line in ENV_FILE.read_text().splitlines() if line.startswith('SECRET_KEY='))
+    box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.strip().encode()).digest()))
+
+    def seal(value):  # seperti aplikasi asli: kolom token/kunci terenkripsi
+        return box.encrypt(value.encode()).decode() if value else ''
+
     for kind, token, url, key in (('telegram', 'abcdefghij', '', ''), ('whatsapp', 'auto', 'https://api.fonnte.com/send',
                                   'kunci-rahasia-panjang'), ('whatsapp', '', 'http://10.0.0.1/send/message', 'abc')):
-        values = {'bot_type': kind, 'enabled': 1, 'bot_token': token, 'api_url': url, 'api_key': key}
+        values = {'bot_type': kind, 'enabled': 1, 'bot_token': seal(token), 'api_url': url, 'api_key': seal(key)}
         for col in db.execute('PRAGMA table_info(bot_config)').fetchall():
             if col[3] and col[4] is None and col[1] not in values and not col[5]:
                 values[col[1]] = '2026-01-01 00:00:00.000000' if 'DATE' in col[2].upper() else ''
@@ -481,6 +488,77 @@ def settings_tests(db):
     db.execute('DELETE FROM bot_config')
     db.commit()
     print(f'OK log & pengaturan ({len(paths) + 2} permintaan)')
+
+
+def settings_write_tests(db):
+    """Simpan ambang server, info IP, dan konfigurasi bot: jawaban, isi tabel, dan log sama."""
+    from cryptography.fernet import Fernet
+    secret = next(line.split('=', 1)[1] for line in ENV_FILE.read_text().splitlines() if line.startswith('SECRET_KEY='))
+    box = Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.strip().encode()).digest()))
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('system_config', 'bot_config', 'alert_rules', 'ip_info')
+
+    def dump():
+        return {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def restore(state):
+        for n, rows in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in rows:
+                db.execute(f'INSERT INTO {n} VALUES ({",".join("?" * len(row))})', tuple(row))
+        db.commit()
+
+    def plain(value):
+        if isinstance(value, str) and value.startswith('gAAAA'):
+            return 'sandi:' + box.decrypt(value.encode()).decode()
+        if isinstance(value, str) and len(value) >= 19 and value[:2] == '20' and value[10] == ' ':
+            return 'waktu'
+        return value
+
+    def comparable():
+        out = {}
+        for n, rows in dump().items():
+            cols = [c[1] for c in db.execute(f'PRAGMA table_info({n})').fetchall()]
+            out[n] = sorted(str([plain(v) for c, v in zip(cols, row) if c != 'id']) for row in rows)
+        return out
+
+    start = dump()
+    bot = '/api/bot-config/'
+    cases = [
+        ('/api/system/server-thresholds', {'srv_cpu_warn': 70, 'srv_load_crit': 4.5, 'srv_load_warn': 2.0, 'x': 1}),
+        ('/api/system/server-thresholds', {'srv_cpu_warn': 99}),
+        ('/api/system/server-thresholds', {'srv_cycles': '5'}),
+        ('/api/ip-lookup/settings', {'provider': 'ipinfo', 'token': '  token-uji  '}),
+        ('/api/ip-lookup/settings', {'provider': 'lain'}),
+        ('/api/ip-lookup/settings', {'token': ''}),
+        (bot + 'telegram', {'enabled': True, 'bot_token': 'rahasia-bot', 'chat_id': '-100'}),
+        (bot + 'telegram', {'enabled': False, 'bot_token': 'abc...', 'api_key': '***'}),
+        (bot + 'whatsapp', {'provider': ' fonnte ', 'sender': ' 62 ', 'bot_token': 'diabaikan', 'api_key': 'kunci'}),
+        (bot + 'whatsapp_native', {'enabled': True, 'phone_number': '628'}),
+        (bot + 'whatsapp', {'enabled': 'ya'}),
+    ]
+    native = 0
+    for path, body in cases:
+        before, mark = dump(), last_log(db)
+        results = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'PUT', path, cookie=cookie, body=body,
+                                            headers={'X-Requested-With': 'XMLHttpRequest'})
+            results.append((status, json.loads(data), comparable(), [tuple(r) for r in log_rows(db, mark)]))
+            native += port == RS and headers.get('x-nms-engine') == 'rust'
+            db.execute('DELETE FROM action_logs WHERE id > ?', (mark,))
+            after = dump()
+            restore(before)
+        a, b = results
+        for i, label in enumerate(('status', 'jawaban', 'tabel', 'log')):
+            assert a[i] == b[i], (path, body, label, a[i], b[i])
+        restore(after)
+    restore(start)
+    assert native == 8, native
+    print(f'OK simpan pengaturan ({len(cases)} permintaan, {native} dijawab Rust)')
 
 
 def acs_tests(db):
@@ -1593,6 +1671,7 @@ def main():
         ftth_write_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)
+        settings_write_tests(db)
         acs_tests(db)
         dd_tests(db)
         verify_chain(source, env)

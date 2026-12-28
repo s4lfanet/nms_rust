@@ -30,7 +30,10 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus'),
           ('GET', '/api/olt/<int:olt_id>/pon-port-by-name/<path:port_name>/onus'),
           ('GET', '/api/customization/signal-filter'), ('GET', '/api/customization/rx-colors'),
-          ('GET', '/api/snmp/devices'), ('GET', '/api/snmp/devices/<int:device_id>'),
+          ('GET', '/api/system-config'), ('GET', '/api/action-logs/verify'), ('GET', '/api/mikrotik'),
+          ('GET', '/api/mikrotik/link-state'), ('GET', '/api/onu/<int:onu_id>/link-state'),
+          ('GET', '/api/onu/<int:onu_id>/pppoe-events'), ('GET', '/api/olt/<int:olt_id>/backups'),
+          ('GET', '/api/ftth/map-config'), ('GET', '/api/ftth/map/onu-pins'), ('GET', '/api/snmp/devices'), ('GET', '/api/snmp/devices/<int:device_id>'),
           ('GET', '/api/snmp/devices/<int:device_id>/metrics'), ('GET', '/api/snmp/devices/<int:did>/rules'),
           ('GET', '/api/snmp/maintenance'), ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
 

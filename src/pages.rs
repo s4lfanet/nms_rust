@@ -1,6 +1,6 @@
 //! Halaman baca: dashboard, denyut jaringan, dan daftar teknisi (routes_dashboard.py).
 
-use crate::{alerts, db, field, ftth, monitor, olt, onu_view, onus, session, snmp, web, App};
+use crate::{alerts, db, field, ftth, misc, monitor, olt, onu_view, onus, session, snmp, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, Response, StatusCode},
@@ -23,6 +23,7 @@ pub enum Page {
     Field(field::FieldPage),
     Onu(onu_view::OnuPage),
     Snmp(snmp::SnmpPage),
+    Misc(misc::MiscPage),
 }
 
 /// None = bukan halaman yang dipindah, atau parameter tidak lazim (Python).
@@ -51,7 +52,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
             .or_else(|| monitor::page(path, query).map(Page::Monitor))
             .or_else(|| field::page(path, query).map(Page::Field))
             .or_else(|| onu_view::page(path, query).map(Page::Onu))
-            .or_else(|| snmp::page(path, query).map(Page::Snmp)),
+            .or_else(|| snmp::page(path, query).map(Page::Snmp))
+            .or_else(|| misc::page(path, query).map(Page::Misc)),
     }
 }
 
@@ -459,6 +461,9 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
                 let stamp = |at| db::timestamps(at).0;
                 let yesterday = stamp(now - time::Duration::days(1));
                 return snmp::render(&conn, &cfg, &page, can_manage, &stamp(now), &yesterday);
+            }
+            Page::Misc(page) => {
+                return misc::render(&conn, &cfg, &page, user_id, OffsetDateTime::now_utc())
             }
             Page::AllOnus(q) => match onus::all(&conn, &q)? {
                 Some(body) => body,

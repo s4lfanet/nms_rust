@@ -526,6 +526,24 @@ def ftth_tests(db):
     views += [f'/api/snmp/devices{tail}' for tail in ('', f'/{core}', f'/{child}', '/999999', f'/{core}/metrics',
                                                        f'/{core}/rules', '/999999/rules')]
     views += ['/api/snmp/maintenance', f'/api/snmp/maintenance?device_id={core}']
+    insert('system_config', key='wa_api_key', value='rahasia-uji')
+    insert('system_config', key='smtp_password', value='')
+    insert('system_config', key='gmaps_api_key_enc', value=sealed)
+    mk = insert('mikrotik_devices', name='BRAS', host='10.0.0.9', api_password=sealed, api_ssl=0, enabled=1,
+                health_at=at, last_polled_at=at, mem_used_pct=40, cpu_load=3)
+    insert('mikrotik_devices', name='Cadangan', host='10.0.0.8', api_password='', enabled=0)
+    insert('onu_link_states', onu_id=onu, mikrotik_id=mk, pppoe_user='pelanggan', session_up=1, rtt_ms=3,
+           link_state='up', checked_at=at)
+    for hours, event in ((2, 'down'), (1, 'up'), (24 * 20, 'down')):
+        insert('pppoe_session_events', onu_id=onu, event=event, ip='10.1.1.1', pppoe_user='pelanggan', at=ago(hours=hours))
+    insert('olt_config_backups', olt_id=full[1], config_text='x', config_size=1, backup_type='auto',
+           status='success', created_at=at)
+    db.execute('UPDATE onus SET latitude = -6.2, longitude = 106.8, map_locked = 1 WHERE id = ?', (onu,))
+    db.commit()
+    views += ['/api/system-config', '/api/action-logs/verify', '/api/mikrotik', '/api/mikrotik/link-state',
+              f'/api/onu/{onu}/link-state', '/api/onu/999999/link-state', f'/api/onu/{onu}/pppoe-events',
+              f'/api/onu/{onu}/pppoe-events?days=30', f'/api/olt/{full[1]}/backups', '/api/olt/999999/backups',
+              '/api/ftth/map-config', '/api/ftth/map/onu-pins']
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
              'available-onus', 'available-onus?olt_id=901', 'tree',
@@ -552,7 +570,7 @@ def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
         rs, rh, rb = request(RS, 'GET', path, cookie)
         assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
         assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
-    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU, SNMP ({len(paths)} permintaan)')
+    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU, SNMP, sistem ({len(paths)} permintaan)')
 
 
 def page_tests(db, source):
@@ -673,7 +691,7 @@ def main():
         paths = ftth_tests(db)
         same_pages(db, paths)
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
-        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p], 'kelola', ('uji', 'lihat', 'saja'))
+        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p], 'kelola', ('uji', 'lihat', 'saja'))
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

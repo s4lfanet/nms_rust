@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-59 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+68 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (12/59)
+## routes_ftth (14/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -182,9 +182,9 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | - |
 | PUT | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | - |
 | GET | `/api/ftth/map` | - |
-| GET | `/api/ftth/map-config` | - |
+| GET | `/api/ftth/map-config` | ya |
 | PUT | `/api/ftth/map-config` | - |
-| GET | `/api/ftth/map/onu-pins` | - |
+| GET | `/api/ftth/map/onu-pins` | ya |
 | GET | `/api/ftth/odc` | ya |
 | POST | `/api/ftth/odc` | - |
 | DELETE | `/api/ftth/odc/<int:odc_id>` | - |
@@ -270,16 +270,16 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/status` | - |
 | GET | `/api/incidents/report` | - |
 
-## routes_mikrotik (0/25)
+## routes_mikrotik (4/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/mikrotik` | - |
+| GET | `/api/mikrotik` | ya |
 | POST | `/api/mikrotik` | - |
 | DELETE | `/api/mikrotik/<int:dev_id>` | - |
 | PUT | `/api/mikrotik/<int:dev_id>` | - |
 | POST | `/api/mikrotik/<int:dev_id>/test` | - |
-| GET | `/api/mikrotik/link-state` | - |
+| GET | `/api/mikrotik/link-state` | ya |
 | GET | `/api/mikrotik/mac-match` | - |
 | POST | `/api/mikrotik/mac-match` | - |
 | POST | `/api/mikrotik/poll-now` | - |
@@ -291,9 +291,9 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/mikrotik/security/settings` | - |
 | POST | `/api/mikrotik/security/unblock` | - |
 | GET | `/api/onu/<int:onu_id>/diagnosis` | - |
-| GET | `/api/onu/<int:onu_id>/link-state` | - |
+| GET | `/api/onu/<int:onu_id>/link-state` | ya |
 | POST | `/api/onu/<int:onu_id>/ping` | - |
-| GET | `/api/onu/<int:onu_id>/pppoe-events` | - |
+| GET | `/api/onu/<int:onu_id>/pppoe-events` | ya |
 | GET | `/api/vps-routes` | - |
 | POST | `/api/vps-routes` | - |
 | DELETE | `/api/vps-routes/<int:rid>` | - |
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (2/39)
+## routes_olt_settings (3/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -388,7 +388,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/backup-save` | - |
 | DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | - |
 | GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | - |
-| GET | `/api/olt/<int:olt_id>/backups` | - |
+| GET | `/api/olt/<int:olt_id>/backups` | ya |
 | DELETE | `/api/olt/<int:olt_id>/cli-users` | - |
 | GET | `/api/olt/<int:olt_id>/cli-users` | - |
 | POST | `/api/olt/<int:olt_id>/cli-users` | - |
@@ -542,13 +542,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | - |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (2/29)
+## routes_system (4/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/action-logs` | - |
 | POST | `/api/action-logs/archive` | - |
-| GET | `/api/action-logs/verify` | - |
+| GET | `/api/action-logs/verify` | ya |
 | POST | `/api/customization/column` | - |
 | GET | `/api/customization/columns` | - |
 | POST | `/api/customization/reset` | - |
@@ -558,7 +558,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/customization/signal-filter` | - |
 | GET | `/api/ip-lookup/settings` | - |
 | PUT | `/api/ip-lookup/settings` | - |
-| GET | `/api/system-config` | - |
+| GET | `/api/system-config` | ya |
 | PUT | `/api/system-config` | - |
 | PUT | `/api/system/backup-auto` | - |
 | POST | `/api/system/backup-db` | - |

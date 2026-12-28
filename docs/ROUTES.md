@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-75 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+82 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -300,7 +300,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (6/25)
+## routes_notifications (13/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -314,14 +314,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/bot-config/whatsapp/test` | - |
 | GET | `/api/maintenance` | ya |
 | POST | `/api/maintenance` | - |
-| DELETE | `/api/maintenance/<int:window_id>` | - |
+| DELETE | `/api/maintenance/<int:window_id>` | ya |
 | GET | `/api/notifications` | ya |
-| DELETE | `/api/notifications/<int:notif_id>` | - |
-| POST | `/api/notifications/<int:notif_id>/acknowledge` | - |
-| POST | `/api/notifications/<int:notif_id>/read` | - |
-| POST | `/api/notifications/acknowledge-all` | - |
-| POST | `/api/notifications/clear` | - |
-| POST | `/api/notifications/read-all` | - |
+| DELETE | `/api/notifications/<int:notif_id>` | ya |
+| POST | `/api/notifications/<int:notif_id>/acknowledge` | ya |
+| POST | `/api/notifications/<int:notif_id>/read` | ya |
+| POST | `/api/notifications/acknowledge-all` | ya |
+| POST | `/api/notifications/clear` | ya |
+| POST | `/api/notifications/read-all` | ya |
 | POST | `/api/push/subscribe` | - |
 | POST | `/api/push/test` | - |
 | POST | `/api/push/unsubscribe` | - |

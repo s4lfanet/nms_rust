@@ -166,6 +166,70 @@ def state(db):
     ]
 
 
+def action_tests(db):
+    """Aksi notifikasi & pemeliharaan: isi tabel sesudahnya harus sama."""
+    tables = ('notifications', 'maintenance_windows')
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    admin = headers['set-cookie'].split(';')[0]
+
+    def snapshot():
+        return {t: db.execute(f'SELECT * FROM {t} ORDER BY id').fetchall() for t in tables}
+
+    def restore(state):
+        for t, saved in state.items():
+            db.execute(f'DELETE FROM {t}')
+            for row in saved:
+                db.execute(f"INSERT INTO {t} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def insert(table, **v):
+        for _, name, _, required, default, key in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if required and not key and default is None and name not in v:
+                v[name] = 0
+        return db.execute(f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})",
+                          list(v.values())).lastrowid
+
+    ids = [insert('notifications', title=f'n{i}', category=c, is_read=0, acknowledged=0)
+           for i, c in enumerate(('offline', 'unconfig', 'status', 'los', 'status', 'signal'))]
+    window = insert('maintenance_windows', reason='uji', created_by='admin', created_at='2026-12-01 00:00:00.000000',
+                    start_time='2026-12-01 00:00:00.000000', end_time='2026-12-02 00:00:00.000000')
+    db.commit()
+    calls = [('POST', f'/api/notifications/{ids[0]}/read'), ('POST', '/api/notifications/999999/read'),
+             ('POST', f'/api/notifications/{ids[1]}/acknowledge'), ('POST', '/api/notifications/999999/acknowledge'),
+             ('POST', '/api/notifications/read-all?type=alarm'), ('POST', '/api/notifications/acknowledge-all?type=general'),
+             ('DELETE', f'/api/notifications/{ids[2]}'), ('DELETE', '/api/notifications/999999'),
+             ('POST', '/api/notifications/read-all?type=unregister'), ('POST', '/api/notifications/read-all'),
+             ('POST', '/api/notifications/acknowledge-all'), ('POST', '/api/notifications/clear'),
+             ('DELETE', f'/api/maintenance/{window}'), ('DELETE', f'/api/maintenance/{window}')]
+    start = snapshot()
+
+    def run(port):
+        restore(start)
+        mark = last_log(db)
+        out = []
+        for method, path in calls:
+            status, headers, data = request(port, method, path, admin, None, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert headers.get('x-nms-engine') == 'rust', (method, path, status, data)
+            out.append((method, path, status, json.loads(data)))
+            state = snapshot()
+            # acknowledged_at berbeda menurut jam; cukup terisi atau tidak
+            columns = [r[1] for r in db.execute('PRAGMA table_info(notifications)')]
+            at = columns.index('acknowledged_at')
+            out.append([tuple(v if i != at else v is not None for i, v in enumerate(r))
+                        for r in state['notifications']])
+            out.append(len(state['maintenance_windows']))
+        out.append(log_rows(db, mark))
+        return out
+
+    python, rust = run(PY), run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('aksi beda', a, b)
+    print(f'OK sama aksi notifikasi & pemeliharaan ({len(calls)} permintaan)')
+
+
 def admin_tests(db):
     """User, role, dan profil: Python dan Rust mulai dari database yang sama."""
     first = '-'.join(['uji', 'sandi', 'satu'])
@@ -722,6 +786,7 @@ def main():
         same_pages(db, paths)
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
         same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p], 'kelola', ('uji', 'lihat', 'saja'))
+        action_tests(db)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

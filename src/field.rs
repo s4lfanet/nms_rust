@@ -111,7 +111,7 @@ fn nodes(conn: &Connection) -> Sql<Value> {
 }
 
 /// _summary; mengisi kolom turunan ke baris insiden.
-fn summary(conn: &Connection, row: &mut Row) -> Sql<()> {
+pub(crate) fn summary(conn: &Connection, row: &mut Row) -> Sql<()> {
     let found = node(conn, text(&row["node_type"]), &row["node_id"])?;
     let coordinate = |key: &str| found.as_ref().map_or(Value::Null, |n| n[key].clone());
     row.insert("lat".into(), coordinate("latitude"));
@@ -156,7 +156,8 @@ fn summary(conn: &Connection, row: &mut Row) -> Sql<()> {
     Ok(())
 }
 
-const COLUMNS: &str = "id, title, status, cause, category, node_type, node_id, node_name, olt_id,
+pub(crate) const COLUMNS: &str =
+    "id, title, status, cause, category, node_type, node_id, node_name, olt_id,
     affected_count, peak_affected, assigned_user_ids, acknowledged_by, resolved_by, opened_at,
     acknowledged_at, en_route_at, on_site_at, resolved_at, recovered_at, resolution_note,
     merged_into_id, escalation_level";

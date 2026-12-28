@@ -5,7 +5,7 @@
 
 use crate::{
     admin::{self, saved, Me, Note, Reply},
-    db, olt, web,
+    db, field, olt, web,
 };
 use axum::http::Method;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -31,6 +31,7 @@ pub enum Extra {
     OtbPort(i64),
     MapLock(i64),
     IncidentNote(i64),
+    IncidentStatus(i64),
     PushSubscribe,
     PushUnsubscribe,
     DeleteBackup(i64, i64),
@@ -63,6 +64,7 @@ pub fn route(method: &Method, path: &str) -> Option<Extra> {
         ("PUT", ["ftth", "otb-port", id]) => OtbPort(number(id)?),
         ("POST", ["onu", id, "map-lock"]) => MapLock(number(id)?),
         ("POST", ["incidents", id, "notes"]) => IncidentNote(number(id)?),
+        ("POST", ["incidents", id, "status"]) => IncidentStatus(number(id)?),
         ("POST", ["push", "subscribe"]) => PushSubscribe,
         ("POST", ["push", "unsubscribe"]) => PushUnsubscribe,
         ("DELETE", ["olt", olt, "backup", id]) => DeleteBackup(number(olt)?, number(id)?),
@@ -501,6 +503,100 @@ fn incident_note(conn: &mut Connection, me: &Me, id: i64, data: &Data) -> Sql<Op
     Ok(done())
 }
 
+/// Urutan status insiden (incidents.STATUS_ORDER) dan kolom waktunya.
+const STAGES: [(&str, &str); 4] = [
+    ("acknowledged", "acknowledged_at"),
+    ("en_route", "en_route_at"),
+    ("on_site", "on_site_at"),
+    ("resolved", "resolved_at"),
+];
+
+/// Semua penolakan dijawab Python (pesan galatnya).
+fn incident_status(conn: &mut Connection, me: &Me, id: i64, data: &Data) -> Sql<Option<Reply>> {
+    if !(me.has("receive_alerts") || me.has("manage_users")) {
+        return Ok(None);
+    }
+    let Some(new) = data.get("status").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let note = match data.get("note") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.trim().chars().take(2000).collect(),
+        _ => return Ok(None),
+    };
+    let Some(step) = STAGES.iter().position(|s| s.0 == new) else {
+        return Ok(None);
+    };
+    let resolved = new == "resolved";
+    if resolved && note.chars().count() < 3 {
+        return Ok(None);
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: Option<String> = tx
+        .query_row(
+            "SELECT COALESCE(status, '') FROM incidents WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    // Tingkat status sekarang: open = 0; status tertutup ditolak.
+    let level = match current.as_deref() {
+        Some("open") => Some(0),
+        Some(c) => STAGES[..3].iter().position(|s| s.0 == c).map(|i| i + 1),
+        None => None,
+    };
+    if level.is_none_or(|level| step < level) {
+        return Ok(None);
+    }
+    let who: String = tx.query_row(
+        "SELECT COALESCE(NULLIF(full_name, ''), username) FROM users WHERE id = ?1",
+        [me.id],
+        |r| r.get(0),
+    )?;
+    let now = db::now_stored();
+    for (_, column) in &STAGES[..=step] {
+        // Nama kolom konstanta.
+        tx.execute(
+            &format!("UPDATE incidents SET {column} = COALESCE({column}, ?1) WHERE id = ?2"),
+            params![now, id],
+        )?;
+    }
+    tx.execute(
+        "UPDATE incidents SET status = ?1,
+                acknowledged_by = COALESCE(NULLIF(acknowledged_by, ''), ?2)
+         WHERE id = ?3",
+        params![new, who, id],
+    )?;
+    if resolved {
+        tx.execute(
+            "UPDATE incidents SET resolved_by = ?1, resolution_note = ?2 WHERE id = ?3",
+            params![who, note, id],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO incident_logs
+             (incident_id, created_at, username, action, status, note, photo)
+         VALUES (?1, ?2, ?3, 'status', ?4, ?5, '')",
+        params![id, now, who, new, note],
+    )?;
+    let sql = format!("SELECT {} FROM incidents WHERE id = ?1", field::COLUMNS);
+    let Some(mut row) = olt::rows(&tx, &sql, [id])?.into_iter().next() else {
+        return Ok(None);
+    };
+    field::summary(&tx, &mut row)?;
+    tx.commit()?;
+    let detail = format!("{new}: {}", note.chars().take(200).collect::<String>());
+    Ok(admin::saved(
+        json!({"success": true, "incident": row}),
+        Note {
+            action: "incident_status",
+            category: "alerts",
+            target: format!("incident #{id}"),
+            detail,
+        },
+    ))
+}
+
 fn subscribe(conn: &mut Connection, me: &Me, data: &Data, agent: &str) -> Sql<Option<Reply>> {
     let endpoint = data.get("endpoint").and_then(Value::as_str).map(str::trim);
     let key = |name: &str| {
@@ -603,7 +699,9 @@ pub fn run(
         | DeleteBackup(..) | DnsDomain(_) => Some("settings_ip_olts"),
         MapLock(_) => Some("configure_onu"),
         CreateToken | RevokeToken(_) => Some("manage_api_tokens"),
-        SystemConfig | IncidentNote(_) | PushSubscribe | PushUnsubscribe => None,
+        SystemConfig | IncidentNote(_) | IncidentStatus(_) | PushSubscribe | PushUnsubscribe => {
+            None
+        }
     };
     if permission.is_some_and(|p| !me.has(p)) {
         return Ok(None);
@@ -620,6 +718,7 @@ pub fn run(
         UpdatePath(id) => update_path(conn, id, data)?,
         OtbPort(id) => otb_port(conn, id, data)?,
         IncidentNote(id) => incident_note(conn, me, id, data)?,
+        IncidentStatus(id) => incident_status(conn, me, id, data)?,
         PushSubscribe => subscribe(conn, me, data, agent)?,
         PushUnsubscribe => {
             let Some(endpoint) = string(data, "endpoint", "") else {

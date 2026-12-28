@@ -5,11 +5,14 @@
 
 use crate::{
     admin::{self, saved, Me, Note, Reply},
-    db, olt,
+    db, olt, web,
 };
 use axum::http::Method;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql, TransactionBehavior};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 
 type Data = Map<String, Value>;
 
@@ -32,6 +35,8 @@ pub enum Extra {
     PushUnsubscribe,
     DeleteBackup(i64, i64),
     DnsDomain(i64),
+    CreateToken,
+    RevokeToken(i64),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -62,6 +67,8 @@ pub fn route(method: &Method, path: &str) -> Option<Extra> {
         ("POST", ["push", "unsubscribe"]) => PushUnsubscribe,
         ("DELETE", ["olt", olt, "backup", id]) => DeleteBackup(number(olt)?, number(id)?),
         ("PUT", ["dnsmon", "domains", id]) => DnsDomain(number(id)?),
+        ("POST", ["v1", "tokens"]) => CreateToken,
+        ("POST", ["v1", "tokens", id, "revoke"]) => RevokeToken(number(id)?),
         _ => return None,
     })
 }
@@ -529,6 +536,59 @@ fn subscribe(conn: &mut Connection, me: &Me, data: &Data, agent: &str) -> Sql<Op
     Ok(done())
 }
 
+/// routes_api_v1.create_token; token asli hanya dikembalikan sekali.
+fn create_token(conn: &mut Connection, me: &Me, data: &Data) -> Sql<Option<Reply>> {
+    let name = data.get("name").and_then(Value::as_str).map(str::trim);
+    let days = match data.get("expires_days") {
+        None | Some(Value::Null) => Some(0),
+        Some(value) => value.as_i64().filter(|d| (0..=36_500).contains(d)),
+    };
+    let (Some(name), Some(abilities), Some(days)) = (name, string(data, "abilities", "*"), days)
+    else {
+        return Ok(None);
+    };
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let mut bytes = [0u8; 32];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        return Ok(None);
+    }
+    let raw = format!("snms_{}", URL_SAFE_NO_PAD.encode(bytes));
+    let now = OffsetDateTime::now_utc();
+    let expires = (days > 0).then(|| db::timestamps(now + time::Duration::days(days)).0);
+    conn.execute(
+        "INSERT INTO api_tokens
+             (name, token_hash, prefix, user_id, abilities, expires_at, last_used_ip,
+              created_at, revoked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, 0)",
+        params![
+            name,
+            web::hex(&Sha256::digest(raw.as_bytes())),
+            &raw[..12],
+            me.id,
+            abilities,
+            expires,
+            db::timestamps(now).0
+        ],
+    )?;
+    let shown = expires.map(|s| {
+        let s = s.replacen(' ', "T", 1);
+        format!("{}Z", s.strip_suffix(".000000").unwrap_or(&s))
+    });
+    Ok(saved(
+        json!({"success": true, "error": null, "meta": {},
+               "data": {"token": raw, "id": conn.last_insert_rowid(), "name": name,
+                        "abilities": abilities, "expires_at": shown}}),
+        note(
+            "api_token_create",
+            "settings",
+            "",
+            format!("name={name} abilities={abilities}"),
+        ),
+    ))
+}
+
 pub fn run(
     conn: &mut Connection,
     me: &Me,
@@ -542,6 +602,7 @@ pub fn run(
         Ztp | CreatePath | UpdatePath(_) | DeletePath(_) | DeletePon(_) | OtbPort(_)
         | DeleteBackup(..) | DnsDomain(_) => Some("settings_ip_olts"),
         MapLock(_) => Some("configure_onu"),
+        CreateToken | RevokeToken(_) => Some("manage_api_tokens"),
         SystemConfig | IncidentNote(_) | PushSubscribe | PushUnsubscribe => None,
     };
     if permission.is_some_and(|p| !me.has(p)) {
@@ -661,6 +722,23 @@ pub fn run(
                 0 => None,
                 _ => admin::ok(json!({"success": true, "message": "Backup deleted"})),
             }
+        }
+        CreateToken => create_token(conn, me, data)?,
+        RevokeToken(id) => {
+            let name: Option<String> = conn
+                .query_row("SELECT name FROM api_tokens WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let Some(name) = name else {
+                return Ok(None);
+            };
+            conn.execute("UPDATE api_tokens SET revoked = 1 WHERE id = ?1", [id])?;
+            saved(
+                json!({"success": true, "data": {"id": id, "revoked": true},
+                       "error": null, "meta": {}}),
+                note("api_token_revoke", "settings", "", format!("name={name}")),
+            )
         }
         DnsDomain(id) => {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

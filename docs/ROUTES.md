@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-174 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+177 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (40/59)
+## routes_ftth (43/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -172,7 +172,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/ftth/cores/<owner_type>/<int:owner_id>/<int:core_number>` | ya |
 | GET | `/api/ftth/export` | - |
 | GET | `/api/ftth/export.json` | - |
-| GET | `/api/ftth/impact/<node_type>/<int:node_id>` | - |
+| GET | `/api/ftth/impact/<node_type>/<int:node_id>` | ya |
 | POST | `/api/ftth/import` | - |
 | GET | `/api/ftth/jc` | ya |
 | POST | `/api/ftth/jc` | ya |
@@ -217,9 +217,9 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/ftth/pon/<int:pon_id>` | ya |
 | PUT | `/api/ftth/pon/<int:pon_id>` | ya |
 | GET | `/api/ftth/pon/real/<int:olt_id>` | ya |
-| GET | `/api/ftth/quality` | - |
+| GET | `/api/ftth/quality` | ya |
 | GET | `/api/ftth/stats` | ya |
-| GET | `/api/ftth/trace/onu/<int:onu_id>` | - |
+| GET | `/api/ftth/trace/onu/<int:onu_id>` | ya |
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 

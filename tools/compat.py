@@ -352,6 +352,77 @@ def ftth_write_tests(db, env):
     print(f'OK sama simpan FTTH ({len(calls)} permintaan)')
 
 
+def ftth_trace_tests(db):
+    """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
+    tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
+              'ftth_fiber_core', 'olt_pon_ports')
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    saved = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    onus = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 4')]
+
+    def put(table, **values):
+        for col in db.execute(f'PRAGMA table_info({table})').fetchall():
+            name, kind, required, default = col[1], col[2].upper(), col[3], col[4]
+            if required and default is None and name not in values and name != 'id':
+                values[name] = '2026-01-01 00:00:00.000000' if 'DATE' in kind else \
+                    (0 if any(k in kind for k in ('INT', 'FLOAT', 'BOOL', 'REAL')) else '')
+        db.execute(f'INSERT OR REPLACE INTO {table} ({",".join(values)}) VALUES ({",".join("?" * len(values))})',
+                   list(values.values()))
+
+    for n in tables:
+        db.execute(f'DELETE FROM {n}')
+    put('ftth_otb', id=1, name='OTB Pusat', total_cores=12, olt_id=olt, pon_port='gpon-olt_1/2/3', latitude=-6.1,
+        longitude=106.8, cable_length_meters=120, feed_source='pon')
+    put('ftth_otb', id=2, name='Yatim', total_cores=4)
+    put('ftth_pon_port', id=1, olt_id=olt, frame=1, slot=2, port=3, otb_id=1, otb_core_number=1, pon_name='')
+    put('olt_pon_ports', id=1, olt_id=olt, port_name='gpon-olt_1/2/3', sfp_tx_power='4.25 dBm')
+    put('ftth_jc', id=1, name='JC Simpang', total_cores=12, parent_type='otb', parent_id=1, cable_length_meters=900,
+        cable_attenuation_per_km=0.25)
+    put('ftth_jc_splice', id=1, jc_id=1, core_in=1, core_out=5, label='biru')
+    put('ftth_odc', id=1, name='ODC Pasar', total_cores=8, feed_source='jc', jc_id=1, jc_core_number=5,
+        splitter_model='PLC 1x8', cable_length_meters=333)
+    put('ftth_odc', id=2, name='Barat', total_cores=2, feed_source='otb', otb_id=1, otb_core_number=1)
+    put('ftth_odc', id=3, name='Lepas', total_cores=2, feed_source='otb')
+    put('ftth_odp', id=1, name='ODP Melati', total_ports=2, feed_source='odc', odc_id=1, odc_core_number=2,
+        splitter_model='1:8', splitter_ratio_type='uneven', splitter_tap_loss_db=13.5,
+        splitter_through_loss_db=1.2, cable_length_meters=77)
+    put('ftth_odp_port', id=1, odp_id=1, port_number=1, onu_id=onus[0], status='used', cable_length_meters=45)
+    put('ftth_odp_port', id=2, odp_id=1, port_number=2, status='used')
+    put('ftth_odp', id=2, name='Anggrek', total_ports=8, feed_source='odp', parent_odp_port_id=2,
+        splitter_model='rahasia', latitude=-6.2, longitude=106.9)
+    put('ftth_odp_port', id=3, odp_id=2, port_number=1, onu_id=onus[1], status='used', feed_source='jc', jc_id=1,
+        jc_core_number=9)
+    put('ftth_odp', id=3, name='Kenanga', total_ports=8, feed_source='jc', jc_id=1, jc_core_number=7)
+    put('ftth_odp_port', id=4, odp_id=3, port_number=4, onu_id=onus[2], status='used')
+    put('ftth_odp', id=4, name='Mawar', total_ports=8, feed_source='odc', odc_id=2, odc_core_number=3,
+        splitter_model='1/16')
+    put('ftth_odp_port', id=5, odp_id=4, port_number=1, onu_id=onus[3], status='used')
+    put('ftth_fiber_core', id=1, owner_type='jc', owner_id=1, core_number=5, status='damaged')
+    put('ftth_fiber_core', id=2, owner_type='otb', owner_id=1, core_number=1, status='damaged')
+    db.execute('UPDATE onus SET onu_rx_power=-24.5, status=? WHERE id=?', ('online', onus[0]))
+    db.commit()
+
+    paths = ['/api/ftth/quality'] + [f'/api/ftth/trace/onu/{i}' for i in onus + [999999]]
+    paths += [f'/api/ftth/impact/{k}/{i}' for k in ('otb', 'jc', 'odc', 'odp') for i in (1, 2, 3, 99)]
+    native = 0
+    for path in paths:
+        a = request(PY, 'GET', path, cookie=cookie)
+        b = request(RS, 'GET', path, cookie=cookie)
+        assert (a[0], json.loads(a[2])) == (b[0], json.loads(b[2])), (path, a[0], b[0], a[2][:1500], b[2][:1500])
+        native += b[1].get('x-nms-engine') == 'rust'
+    assert native == 14, native  # id yang tidak ada (404) dijawab Python
+    print(f'Jalur FTTH: {len(paths)} permintaan sama ({native} dijawab Rust)')
+    for n, rows in saved.items():
+        db.execute(f'DELETE FROM {n}')
+        for row in rows:
+            db.execute(f'INSERT INTO {n} VALUES ({",".join("?" * len(row))})', tuple(row))
+    db.commit()
+
+
 def acs_tests(db):
     """Integrasi ACS (database saja): baca & simpan sama di Python dan Rust."""
     from datetime import datetime, timedelta, timezone
@@ -1189,16 +1260,17 @@ def ftth_tests(db):
 
 
 def search_tests(db):
-    """Pencarian Python selalu galat (onu_id_str bukan kolom); hasil Rust diperiksa langsung."""
+    """Pencarian global: hasil Rust harus sama dengan Python (sejak perbaikan di nms-ztec320 PR #299)."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
     cookie = headers['set-cookie'].split(';')[0]
-    assert request(PY, 'GET', '/api/search?q=odp', cookie)[0] == 500
 
     def results(query):
         status, headers, data = request(RS, 'GET', '/api/search?q=' + query, cookie)
         assert status == 200 and headers.get('x-nms-engine') == 'rust', (query, status, data)
+        status, _, old = request(PY, 'GET', '/api/search?q=' + query, cookie)
+        assert status == 200 and json.loads(old) == json.loads(data), (query, old, data)
         return json.loads(data)['results']
 
     assert [o['name'] for o in results('odp%20c')['odps']] == ['ODP C']
@@ -1207,7 +1279,7 @@ def search_tests(db):
     assert found and found[0]['type'] == 'onu', found
     assert results('tidakada') == {}
     assert results('ADMIN')['users'][0]['username'] == 'admin'
-    print('OK pencarian global (Rust; versi Python galat)')
+    print('OK pencarian global sama')
 
 
 def api_tests(db):
@@ -1278,14 +1350,12 @@ def api_tests(db):
             assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (label, path, ps, rs, pb[:600], rb[:600])
             assert rh.get('x-nms-engine') == 'rust', (label, path, ps)
             count += 1
-    assert get(PY, f'/api/v1/link-states?olt_id={olt}', tokens['penuh'])[0] == 500  # tidak ada kolom olt_id
-    rs, rh, rb = get(RS, f'/api/v1/link-states?olt_id={olt}', tokens['penuh'])
-    assert rs == 200 and json.loads(rb)['data'], rb
-    # Detail OLT di Python galat (variabel tak terdefinisi); Rust menjawab benar.
-    assert get(PY, f'/api/v1/olts/{olt}', tokens['penuh'])[0] == 500
-    rs, rh, rb = get(RS, f'/api/v1/olts/{olt}', tokens['penuh'])
-    data = json.loads(rb)['data']
-    assert rs == 200 and data['id'] == olt and data['onu_count'] > 0 and 'firmware_version' in data, rb
+    # Sejak nms-ztec320 PR #299 kedua rute ini tidak galat lagi di Python: harus sama.
+    for path in (f'/api/v1/link-states?olt_id={olt}', f'/api/v1/olts/{olt}'):
+        ps, _, pb = get(PY, path, tokens['penuh'])
+        rs, rh, rb = get(RS, path, tokens['penuh'])
+        assert (ps, json.loads(pb)) == (rs, json.loads(rb)) and rs == 200, (path, ps, rs, pb[:600], rb[:600])
+        assert rh.get('x-nms-engine') == 'rust', path
     for label, path, status in (('cabut', '/api/v1/olts', 401), ('lewat', '/api/v1/olts', 401),
                                 ('olt', '/api/v1/onus', 403), (None, '/api/v1/olts', 401),
                                 ('penuh', '/api/v1/onus/999999', 404)):
@@ -1464,6 +1534,7 @@ def main():
         action_tests(db)
         write_tests(db, env)
         ftth_write_tests(db, env)
+        ftth_trace_tests(db)
         acs_tests(db)
         dd_tests(db)
         verify_chain(source, env)

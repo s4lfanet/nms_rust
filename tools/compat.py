@@ -352,6 +352,118 @@ def ftth_write_tests(db, env):
     print(f'OK sama simpan FTTH ({len(calls)} permintaan)')
 
 
+def acs_tests(db):
+    """Integrasi ACS (database saja): baca & simpan sama di Python dan Rust."""
+    from datetime import datetime, timedelta
+    tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_label', 'acs_device_tag', 'acs_fault_ack',
+              'acs_map_history', 'system_config')
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+
+    def snapshot():
+        return {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def add(table, **values):
+        for _, name, kind, notnull, default, _pk in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if notnull and default is None and name != 'id' and name not in values:
+                values[name] = 0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    original = snapshot()
+    now = datetime.utcnow()
+    ago = lambda **k: (now - timedelta(**k)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    for n in tables[:-1]:
+        db.execute(f'DELETE FROM {n}')
+    add('acs_devices', id=1, device_key='K-1', serial_number='S1', model_name='M1', last_inform_at=ago(hours=1))
+    add('acs_devices', id=2, device_key='K-2', serial_number='S2', last_inform_at=ago(days=10))
+    add('acs_devices', id=3, device_key='K-3', serial_number='S3', last_inform_at=None)
+    add('acs_device_map', device_id=1, onu_id=onu)
+    add('acs_device_label', device_id=2, label='Rumah dua')
+    add('acs_device_tag', device_id=1, tag='b', created_at=ago(days=1))
+    add('acs_device_tag', device_id=2, tag='b', created_at=ago(days=1))
+    add('acs_device_tag', device_id=2, tag='a', created_at=ago(days=1))
+    for i in range(1, 9):
+        add('acs_tasks', id=i, device_key=f'K-{1 + i % 3}', rpc='Reboot' if i % 2 else 'GetParameterValues',
+            status='failed' if i < 7 else 'completed', fault_code=9000 + i % 2, fault_string=f'galat {i % 2}',
+            created_by='admin', created_at=ago(hours=i), finished_at=ago(hours=i) if i % 2 else None)
+    add('acs_fault_ack', task_id=2, acked_at=ago(hours=1), acked_by='x')
+    add('acs_map_history', onu_id=onu, device_key='K-1', action='link', at=ago(days=2))
+    add('acs_map_history', onu_id=None, device_key='K-2', action='stale', note='n', at=ago(days=1))
+    db.commit()
+    state = snapshot()
+
+    reads = ['/api/genieacs/settings', '/api/genieacs/status', '/api/acs/provider', '/api/acs/pins',
+             '/api/acs/map-history', f'/api/acs/map-history?onu_id={onu}', '/api/acs/map-history?device_key=K-2',
+             '/api/acs/tags', '/api/acs/silent', '/api/acs/tasks', '/api/acs/tasks?status=failed&per_page=2&page=2',
+             '/api/acs/tasks?rpc=Reboot', '/api/acs/faults', '/api/acs/faults?acked=1', '/api/acs/faults?code=9001',
+             '/api/acs/faults?per_page=2&page=2']
+    long = 'InternetGatewayDevice.DeviceInfo.UpTime'
+    writes = [
+        (True, 'POST', '/api/genieacs/settings', {'nbi_url': 'http://nbi:7557/', 'nbi_user': 'u', 'nbi_password': ''}),
+        (True, 'POST', '/api/acs/provider', {'provider': 'genieacs'}),
+        (False, 'POST', '/api/acs/provider', {'provider': 'lain'}),
+        (True, 'PUT', '/api/acs/pins', {'pins': [long, ' ' + long, '', None, 'Device.A.{i}']}),
+        (False, 'PUT', '/api/acs/pins', {'pins': ['A.B.Password']}),
+        (False, 'PUT', '/api/acs/pins', {'pins': 'x'}),
+        (True, 'POST', '/api/acs/faults/ack', {'task_ids': [1, 2, 3, 99]}),
+        (True, 'POST', '/api/acs/faults/ack', {'all': True, 'code': 9001}),
+        (True, 'POST', '/api/acs/faults/ack', {'all': True}),
+        (False, 'POST', '/api/acs/faults/ack', {'task_ids': []}),
+    ]
+
+    def clean(rows):
+        return [{k: (v is not None if k in ('updated_at', 'acked_at') else v) for k, v in dict(r).items()} for r in rows]
+
+    def run(port):
+        restore(state)
+        mark = last_log(db)
+        out = []
+
+        def get(path):
+            status, headers, data = request(port, 'GET', path, cookie)
+            if port == RS:
+                assert headers.get('x-nms-engine') == 'rust', (path, status, data[:500])
+            out.append((path, status, json.loads(data)))
+
+        for path in reads:
+            get(path)
+        for native, method, path, body in writes:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'XMLHttpRequest'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:500])
+            out.append((path, status, json.loads(data)))
+        for path in reads:
+            get(path)
+        columns = {n: [r[1] for r in db.execute(f'PRAGMA table_info({n})')] for n in tables}
+        rows = {n: clean(dict(zip(columns[n], r)) for r in db.execute(f'SELECT * FROM {n} ORDER BY id'))
+                for n in tables}
+        for r in rows['system_config']:
+            if r['key'] == 'genieacs_nbi_password':
+                r['value'] = bool(r['value'])
+        return out, rows, log_rows(db, mark)
+
+    python, python_rows, python_log = run(PY)
+    rust, rust_rows, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('jawaban', a, b)
+    for n in tables:
+        assert python_rows[n] == rust_rows[n], ('tabel', n, python_rows[n][-4:], rust_rows[n][-4:])
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    restore(original)
+    print(f'OK sama ACS ({len(reads) * 2 + len(writes)} permintaan)')
+
+
 def write_tests(db, env):
     """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
     from cryptography.fernet import Fernet
@@ -1232,6 +1344,7 @@ def main():
         action_tests(db)
         write_tests(db, env)
         ftth_write_tests(db, env)
+        acs_tests(db)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

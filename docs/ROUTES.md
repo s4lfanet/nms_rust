@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-149 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+162 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -18,7 +18,7 @@ Dibuat oleh `tools/routes.py`.
 |---|---|---|
 | GET | `/static/<path:filename>` | - |
 
-## routes_acs (0/21)
+## routes_acs (4/21)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -29,22 +29,22 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/acs/devices/<int:device_id>/config` | - |
 | POST | `/api/acs/devices/<int:device_id>/tasks/<int:task_id>/cancel` | - |
 | POST | `/api/acs/map` | - |
-| GET | `/api/acs/map-history` | - |
+| GET | `/api/acs/map-history` | ya |
 | DELETE | `/api/acs/map/<int:onu_id>` | - |
-| GET | `/api/acs/pins` | - |
-| PUT | `/api/acs/pins` | - |
+| GET | `/api/acs/pins` | ya |
+| PUT | `/api/acs/pins` | ya |
 | POST | `/api/acs/reconcile` | - |
 | GET | `/api/acs/remote` | - |
 | POST | `/api/acs/remote` | - |
 | POST | `/api/acs/remote/migrate` | - |
 | POST | `/api/acs/remote/test` | - |
-| GET | `/api/acs/silent` | - |
+| GET | `/api/acs/silent` | ya |
 | GET | `/api/onu/<int:onu_id>/acs` | - |
 | POST | `/api/onu/<int:onu_id>/acs/action` | - |
 | POST | `/api/onu/<int:onu_id>/acs/config` | - |
 | POST | `/api/onu/<int:onu_id>/acs/tasks/<int:task_id>/cancel` | - |
 
-## routes_acs_admin (0/15)
+## routes_acs_admin (4/15)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -55,14 +55,14 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/acs/devices/<int:device_id>/tags` | - |
 | GET | `/api/acs/enrolment` | - |
 | POST | `/api/acs/enrolment/<action>` | - |
-| GET | `/api/acs/faults` | - |
-| POST | `/api/acs/faults/ack` | - |
+| GET | `/api/acs/faults` | ya |
+| POST | `/api/acs/faults/ack` | ya |
 | GET | `/api/acs/overview` | - |
 | GET | `/api/acs/settings` | - |
 | PUT | `/api/acs/settings` | - |
-| GET | `/api/acs/tags` | - |
+| GET | `/api/acs/tags` | ya |
 | POST | `/api/acs/tags/bulk` | - |
-| GET | `/api/acs/tasks` | - |
+| GET | `/api/acs/tasks` | ya |
 
 ## routes_ai (0/6)
 
@@ -223,12 +223,12 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
-## routes_genieacs (0/30)
+## routes_genieacs (5/30)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/acs/provider` | - |
-| POST | `/api/acs/provider` | - |
+| GET | `/api/acs/provider` | ya |
+| POST | `/api/acs/provider` | ya |
 | GET | `/api/genieacs/bulk/jobs` | - |
 | GET | `/api/genieacs/bulk/jobs/<int:job_id>` | - |
 | POST | `/api/genieacs/bulk/jobs/<int:job_id>/cancel` | - |
@@ -237,10 +237,10 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/genieacs/bulk/run` | - |
 | GET | `/api/genieacs/faults` | - |
 | DELETE | `/api/genieacs/faults/<path:fault_id>` | - |
-| GET | `/api/genieacs/settings` | - |
-| POST | `/api/genieacs/settings` | - |
+| GET | `/api/genieacs/settings` | ya |
+| POST | `/api/genieacs/settings` | ya |
 | GET | `/api/genieacs/stale` | - |
-| GET | `/api/genieacs/status` | - |
+| GET | `/api/genieacs/status` | ya |
 | POST | `/api/genieacs/sync` | - |
 | POST | `/api/genieacs/test` | - |
 | GET | `/api/onu/<int:onu_id>/tr069` | - |

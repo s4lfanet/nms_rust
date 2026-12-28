@@ -1,8 +1,8 @@
 //! Halaman baca: dashboard, denyut jaringan, dan daftar teknisi (routes_dashboard.py).
 
 use crate::{
-    alerts, db, field, ftth, insight, misc, monitor, olt, onu_view, onus, reads, session, snmp,
-    web, App,
+    acs, alerts, db, field, ftth, insight, misc, monitor, olt, onu_view, onus, reads, session,
+    snmp, web, App,
 };
 use axum::{
     body::Body,
@@ -29,6 +29,7 @@ pub enum Page {
     Misc(misc::MiscPage),
     Insight(insight::InsightPage),
     Read(reads::ReadPage),
+    Acs(acs::AcsPage),
 }
 
 /// None = bukan halaman yang dipindah, atau parameter tidak lazim (Python).
@@ -60,7 +61,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
             .or_else(|| snmp::page(path, query).map(Page::Snmp))
             .or_else(|| misc::page(path, query).map(Page::Misc))
             .or_else(|| insight::page(path, query).map(Page::Insight))
-            .or_else(|| reads::page(path, query).map(Page::Read)),
+            .or_else(|| reads::page(path, query).map(Page::Read))
+            .or_else(|| acs::page(path, query).map(Page::Acs)),
     }
 }
 
@@ -476,6 +478,9 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
                 return insight::render(&conn, &cfg, &page, user_id, OffsetDateTime::now_utc())
             }
             Page::Read(page) => return reads::render(&conn, &page, user_id),
+            Page::Acs(page) => {
+                return acs::render(&conn, &page, user_id, OffsetDateTime::now_utc())
+            }
             Page::AllOnus(q) => match onus::all(&conn, &q)? {
                 Some(body) => body,
                 None => return Ok(None),

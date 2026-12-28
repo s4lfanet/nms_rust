@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Page {
     AllOnus(onus::Query),
+    OnuCsv(onus::Query),
     Dashboard,
     Pulse(i64),
     Technicians,
@@ -43,6 +44,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
         "/api/dashboard" => Some(Page::Dashboard),
         "/api/technicians" => Some(Page::Technicians),
         "/api/all-onus" => onus::Query::parse(query).map(Page::AllOnus),
+        "/api/all-onus/export" => onus::Query::parse(query).map(Page::OnuCsv),
         "/api/dashboard/pulse" => {
             let hours = query
                 .into_iter()
@@ -452,9 +454,13 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     let path = cfg.sqlite.clone()?;
     let sess = session::verify(&secret, web::session_cookie(headers)?, web::now())?;
     let user_id = sess.user_id;
+    const CSV: &str = "text/csv; charset=utf-8";
     let download = match page {
-        Page::Ftth(ftth::FtthPage::Export) => Some(("json", "application/json")),
-        Page::Ftth(ftth::FtthPage::Csv) => Some(("csv", "text/csv; charset=utf-8")),
+        Page::Ftth(ftth::FtthPage::Export) => {
+            Some(("ftth_infrastructure.json", "application/json"))
+        }
+        Page::Ftth(ftth::FtthPage::Csv) => Some(("ftth_infrastructure.csv", CSV)),
+        Page::OnuCsv(_) => Some(("all_onus.csv", CSV)),
         _ => None,
     };
     let result = tokio::task::spawn_blocking(move || -> Sql<Option<(StatusCode, Value)>> {
@@ -527,6 +533,10 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
                 Some(body) => body,
                 None => return Ok(None),
             },
+            Page::OnuCsv(q) => match onus::export(&conn, &q)? {
+                Some(text) => Value::String(text),
+                None => return Ok(None),
+            },
             Page::Dashboard => dashboard(&conn, &cfg.instance)?,
             Page::Pulse(hours) => pulse(&conn, hours, OffsetDateTime::now_utc())?,
             Page::Technicians => technicians(&conn)?,
@@ -548,13 +558,13 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     let now = web::now();
     let cookie = web::set_session(&app.cfg, &sess.refreshed(&secret, now), sess.permanent, now);
     let mut res = web::json(status, &body, headers, Some(cookie));
-    if let Some((ext, kind)) = download {
+    if let Some((file, kind)) = download {
         let content = match &body {
             Value::String(text) => text.clone().into_bytes(),
             other => indented(other)?,
         };
         *res.body_mut() = Body::from(content);
-        let name = format!("attachment; filename=ftth_infrastructure.{ext}");
+        let name = format!("attachment; filename={file}");
         res.headers_mut()
             .insert("content-disposition", HeaderValue::from_str(&name).ok()?);
         res.headers_mut()

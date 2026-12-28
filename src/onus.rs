@@ -1,5 +1,6 @@
 //! GET /api/all-onus (routes_dashboard.py::api_all_onus).
 
+use crate::ftth::export::Csv;
 use rusqlite::{
     params_from_iter, types::Value as Sqlv, Connection, OptionalExtension, Result as Sql,
 };
@@ -576,6 +577,120 @@ fn pon_ports(conn: &Connection, olt: i64) -> Sql<Vec<Value>> {
         }
     }
     Ok(out)
+}
+
+const EXPORT_HEADER: &str = "OLT Name Description Status Frame Slot Port ONU_ID Serial_Number \
+    Actual_Type PPPoE RX_dBm Distance_m Last_Dereg_Reason Technician Latitude Longitude ODP_Name \
+    ODP_Port Customer_Name Customer_Phone Last_Seen Last_Online Last_Offline";
+
+/// GET /api/all-onus/export: saringan sama dengan daftar, tanpa saringan vendor.
+pub fn export(conn: &Connection, q: &Query) -> Sql<Option<String>> {
+    let Some(ranges) = ranges(conn)? else {
+        return Ok(None);
+    };
+    let lowest = ranges.iter().min_by(|a, b| a.min.total_cmp(&b.min));
+    let q = Query {
+        vendor: "all".into(),
+        ..q.clone()
+    };
+    let Some(f) = filter(conn, &q, &ranges, lowest)? else {
+        return Ok(None);
+    };
+    let mut out = Csv(String::new());
+    let header: Vec<Value> = EXPORT_HEADER.split(' ').map(|h| json!(h)).collect();
+    if out.line(&header).is_none() {
+        return Ok(None);
+    }
+    let sql = format!(
+        "SELECT onus.id,
+                (SELECT name FROM olts WHERE id = onus.olt_id),
+                onus.name, onus.description, onus.status, onus.frame, onus.slot, onus.port,
+                onus.onu_id, onus.serial_number, onus.actual_type, onus.pppoe, onus.onu_rx_power,
+                onus.distance, onus.last_dereg_reason,
+                (SELECT full_name FROM users WHERE id = onus.technician_id),
+                onus.latitude, onus.longitude, onus.last_seen, onus.last_online, onus.last_offline
+         FROM onus{}{}",
+        f.sql(),
+        order(&q)
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(&f.values))?;
+    while let Some(r) = rows.next()? {
+        let id: i64 = r.get(0)?;
+        let text = |i| {
+            r.get::<_, Option<String>>(i)
+                .map(|v| json!(v.unwrap_or_default()))
+        };
+        let number = |i| r.get::<_, Option<i64>>(i);
+        let decimal = |i, places: usize| {
+            r.get::<_, Option<f64>>(i)
+                .map(|v| v.map_or_else(|| json!(""), |v| json!(format!("{v:.places$}"))))
+        };
+        let (frame, slot, port, onu_id) = (number(5)?, number(6)?, number(7)?, number(8)?);
+        let shown = |v: Option<i64>| v.map_or_else(|| "None".to_string(), |v| v.to_string());
+        let ports = conn
+            .prepare_cached(
+                "SELECT o.name, p.port_number, p.customer_name, p.customer_phone
+                 FROM ftth_odp_port p LEFT JOIN ftth_odp o ON o.id = p.odp_id WHERE p.onu_id = ?1",
+            )?
+            .query_map([id], |r| {
+                Ok([
+                    json!(r.get::<_, Option<String>>(0)?),
+                    json!(r.get::<_, Option<i64>>(1)?),
+                    json!(r.get::<_, Option<String>>(2)?),
+                    json!(r.get::<_, Option<String>>(3)?),
+                ])
+            })?
+            .collect::<Sql<Vec<_>>>()?;
+        // Satu ONU di dua port ODP: Python yang menentukan.
+        if ports.len() > 1 {
+            return Ok(None);
+        }
+        let [odp_name, odp_port, customer, phone] = ports
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| [json!(""), json!(""), json!(""), json!("")]);
+        let mut line = vec![
+            text(1)?,
+            text(2)?,
+            text(3)?,
+            json!(r.get::<_, Option<String>>(4)?),
+            json!(frame),
+            json!(slot),
+            json!(port),
+            json!(format!(
+                "{}/{}/{}:{}",
+                shown(frame),
+                shown(slot),
+                shown(port),
+                shown(onu_id)
+            )),
+            text(9)?,
+            text(10)?,
+            text(11)?,
+            decimal(12, 2)?,
+            json!(r.get::<_, Option<f64>>(13)?),
+            text(14)?,
+            text(15)?,
+            decimal(16, 6)?,
+            decimal(17, 6)?,
+            odp_name,
+            odp_port,
+            customer,
+            phone,
+        ];
+        // Kolom jarak bisa INTEGER atau REAL; tulis sesuai jenis simpannya.
+        if let rusqlite::types::ValueRef::Integer(v) = r.get_ref(13)? {
+            line[12] = json!(v);
+        }
+        for i in 18..21 {
+            line.push(json!(iso(r.get(i)?, "+00:00")));
+        }
+        if out.line(&line).is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(out.0))
 }
 
 /// None = ada yang tidak bisa ditiru persis; Python yang menjawab.

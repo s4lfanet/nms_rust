@@ -54,6 +54,8 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/ztp-options'), ('GET', '/api/ftth/budget-settings'),
           ('GET', '/api/technician-areas/scope'),
           ('GET', '/api/public/branding'),
+    ('PUT', '/api/system/server-thresholds'), ('PUT', '/api/ip-lookup/settings'),
+    ('PUT', '/api/bot-config/<string:bot_type>'),
     ('GET', '/api/action-logs'), ('GET', '/api/bot-config'), ('GET', '/api/ai/settings'),
     ('GET', '/api/push/vapid-key'), ('GET', '/api/onu/next-id'),
     ('GET', '/api/ftth/quality'), ('GET', '/api/ftth/trace/onu/<int:onu_id>'),

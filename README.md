@@ -16,6 +16,7 @@ dashboard, denyut jaringan, daftar teknisi, dan daftar Semua ONU (ekspor masih d
 detail OLT, daftar dan pohon FTTH, statistik FTTH, lonceng notifikasi,
 uptime, insiden, wilayah teknisi,
 detail ONU dan riwayat redaman,
+perangkat SNMP,
 riwayat/aturan alert, dan jadwal pemeliharaan
 (semuanya hanya membaca database). Yang menghubungi OLT langsung tetap di Python. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
 

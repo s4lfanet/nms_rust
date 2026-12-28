@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-54 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+59 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -488,31 +488,31 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/reports/olt-sla.<fmt>` | - |
 | GET | `/api/reports/poor-rx.<fmt>` | - |
 
-## routes_snmp (0/40)
+## routes_snmp (5/40)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/snmp/billing` | - |
-| GET | `/api/snmp/devices` | - |
+| GET | `/api/snmp/devices` | ya |
 | POST | `/api/snmp/devices` | - |
 | DELETE | `/api/snmp/devices/<int:device_id>` | - |
-| GET | `/api/snmp/devices/<int:device_id>` | - |
+| GET | `/api/snmp/devices/<int:device_id>` | ya |
 | PUT | `/api/snmp/devices/<int:device_id>` | - |
 | POST | `/api/snmp/devices/<int:device_id>/discover` | - |
-| GET | `/api/snmp/devices/<int:device_id>/metrics` | - |
+| GET | `/api/snmp/devices/<int:device_id>/metrics` | ya |
 | GET | `/api/snmp/devices/<int:device_id>/sparks` | - |
 | GET | `/api/snmp/devices/<int:device_id>/tables` | - |
 | POST | `/api/snmp/devices/<int:device_id>/tables/refresh` | - |
 | GET | `/api/snmp/devices/<int:device_id>/vlans` | - |
 | GET | `/api/snmp/devices/<int:device_id>/wireless` | - |
-| GET | `/api/snmp/devices/<int:did>/rules` | - |
+| GET | `/api/snmp/devices/<int:did>/rules` | ya |
 | POST | `/api/snmp/devices/<int:did>/rules` | - |
 | POST | `/api/snmp/digest/send` | - |
 | GET | `/api/snmp/discovery` | - |
 | POST | `/api/snmp/discovery/add` | - |
 | POST | `/api/snmp/discovery/scan` | - |
 | GET | `/api/snmp/graph` | - |
-| GET | `/api/snmp/maintenance` | - |
+| GET | `/api/snmp/maintenance` | ya |
 | POST | `/api/snmp/maintenance` | - |
 | DELETE | `/api/snmp/maintenance/<int:mid>` | - |
 | GET | `/api/snmp/olt-links` | - |

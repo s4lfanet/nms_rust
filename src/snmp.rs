@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Row = Map<String, Value>;
 
+mod tables;
 pub mod write;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -21,6 +22,10 @@ pub enum SnmpPage {
     Rules(i64),
     /// Saring menurut perangkat; 0 = semua.
     Maintenance(i64),
+    Summary,
+    OltLinks,
+    Tables(i64),
+    Port(i64),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -34,6 +39,10 @@ pub fn page(path: &str, query: Option<&str>) -> Option<SnmpPage> {
     let parts: Vec<&str> = path.strip_prefix("/api/snmp/")?.split('/').collect();
     Some(match parts.as_slice() {
         ["devices"] => SnmpPage::Devices,
+        ["summary"] => SnmpPage::Summary,
+        ["olt-links"] => SnmpPage::OltLinks,
+        ["devices", id, "tables"] => SnmpPage::Tables(number(id)?),
+        ["ports", id] => SnmpPage::Port(number(id)?),
         ["devices", id] => SnmpPage::Device(number(id)?),
         ["devices", id, "metrics"] => SnmpPage::Metrics(number(id)?),
         ["devices", id, "rules"] => SnmpPage::Rules(number(id)?),
@@ -408,6 +417,10 @@ pub fn render(
     let ok = |body| Some((StatusCode::OK, body));
     Ok(match page {
         SnmpPage::Devices => ok(devices(conn, cfg, manage, now)?),
+        SnmpPage::Summary => ok(tables::summary(conn)?),
+        SnmpPage::OltLinks => ok(tables::olt_links(conn)?),
+        SnmpPage::Tables(id) => tables::tables(conn, *id)?.and_then(ok),
+        SnmpPage::Port(id) => tables::port_detail(conn, *id)?.and_then(ok),
         SnmpPage::Device(id) => detail(conn, cfg, *id, manage)?,
         SnmpPage::Metrics(id) => ok(metrics(conn, *id)?),
         SnmpPage::Rules(id) => Some(rules(conn, *id)?),

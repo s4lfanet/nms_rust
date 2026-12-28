@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-210 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+214 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -488,7 +488,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/reports/olt-sla.<fmt>` | - |
 | GET | `/api/reports/poor-rx.<fmt>` | - |
 
-## routes_snmp (16/40)
+## routes_snmp (20/40)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -501,7 +501,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/snmp/devices/<int:device_id>/discover` | - |
 | GET | `/api/snmp/devices/<int:device_id>/metrics` | ya |
 | GET | `/api/snmp/devices/<int:device_id>/sparks` | ya |
-| GET | `/api/snmp/devices/<int:device_id>/tables` | - |
+| GET | `/api/snmp/devices/<int:device_id>/tables` | ya |
 | POST | `/api/snmp/devices/<int:device_id>/tables/refresh` | - |
 | GET | `/api/snmp/devices/<int:device_id>/vlans` | ya |
 | GET | `/api/snmp/devices/<int:device_id>/wireless` | ya |
@@ -515,10 +515,10 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/snmp/maintenance` | ya |
 | POST | `/api/snmp/maintenance` | ya |
 | DELETE | `/api/snmp/maintenance/<int:mid>` | ya |
-| GET | `/api/snmp/olt-links` | - |
+| GET | `/api/snmp/olt-links` | ya |
 | POST | `/api/snmp/olt-links` | ya |
 | DELETE | `/api/snmp/olt-links/<int:lid>` | ya |
-| GET | `/api/snmp/ports/<int:port_id>` | - |
+| GET | `/api/snmp/ports/<int:port_id>` | ya |
 | PUT | `/api/snmp/ports/<int:port_id>` | ya |
 | GET | `/api/snmp/ports/<int:port_id>/live` | - |
 | GET | `/api/snmp/report` | - |
@@ -529,7 +529,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/snmp/search` | - |
 | GET | `/api/snmp/settings` | - |
 | PUT | `/api/snmp/settings` | - |
-| GET | `/api/snmp/summary` | - |
+| GET | `/api/snmp/summary` | ya |
 | POST | `/api/snmp/test` | - |
 | GET | `/api/snmp/topology` | - |
 

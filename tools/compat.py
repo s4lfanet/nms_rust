@@ -709,6 +709,83 @@ def snmp_write_tests(db):
     print(f'OK sama simpan SNMP ({len(calls)} permintaan)')
 
 
+def snmp_table_tests(db):
+    """Ringkasan, penautan OLT, tabel ARP/MAC, dan rincian port: sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('snmp_devices', 'snmp_ports', 'snmp_arp', 'snmp_fdb', 'snmp_neighbors', 'snmp_olt_links',
+              'notifications', 'olts')
+    before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    t1, t0 = '2026-02-02 10:00:00.000000', '2026-02-01 10:00:00.000000'
+    olt = db.execute('SELECT id, name FROM olts ORDER BY id LIMIT 1').fetchone()
+    db.execute('UPDATE olts SET ip_address = ? WHERE id = ?', ('10.66.0.9', olt[0]))
+    db.execute('DELETE FROM snmp_olt_links')
+    add('snmp_devices', id=9400, name='Sw uji', host='10.66.0.1', enabled=1, status='up', tables_at=t1,
+        tables_note='ok')
+    add('snmp_devices', id=9401, name='Rt uji', host='10.66.0.2', enabled=1, status='down', status_reason='timeout',
+        status_changed_at=t0)
+    add('snmp_devices', id=9402, name='Mati', host='10.66.0.3', enabled=0, status='down')
+    add('snmp_ports', id=9500, device_id=9400, if_index=2, name='sfp2', alias='uplink', speed_mbps=10000,
+        in_bps=1234567, out_bps=7654321, watched=1, ignored=0, deleted=0, in_err_rate=0.12345, mtu=1500,
+        duplex='full', ip_addrs='["10.66.0.1/24"]', sfp_info='{"type": "SFP+"}', ext_stats='{"fcs": 2}',
+        ext_at=t0, dom_at=t1, dom_rx_dbm=-7.5, dom_rx_loss=0, oper_status='up', admin_status='up')
+    add('snmp_ports', id=9501, device_id=9400, if_index=1, name='ether1', in_bps=10, out_bps=0, watched=1,
+        ignored=0, deleted=0, sfp_info='{}', ip_addrs='[]')
+    add('snmp_ports', id=9502, device_id=9400, if_index=3, name='hilang', deleted=1, ignored=0)
+    for i, (mac, ip, seen, port) in enumerate((('aa:bb:cc:00:00:01', '10.66.0.9', t1, 9500),
+                                               ('aa:bb:cc:00:00:02', '10.66.0.20', t0, 9500),
+                                               ('aa:bb:cc:00:00:03', '10.66.0.30', t1, None))):
+        add('snmp_arp', id=9600 + i, device_id=9400, port_id=port, ip=ip, mac=mac, first_seen=t0, last_seen=seen)
+    add('snmp_arp', id=9610, device_id=9401, ip='10.66.0.44', mac='aa:bb:cc:00:00:04', last_seen=t1)
+    for i, (mac, port, index) in enumerate((('aa:bb:cc:00:00:01', 9501, 1), ('aa:bb:cc:00:00:04', 9500, 2),
+                                            ('aa:bb:cc:00:00:05', None, 7), ('aa:bb:cc:00:00:06', None, None))):
+        add('snmp_fdb', id=9700 + i, device_id=9400, port_id=port, if_index=index, vlan=100 + i, mac=mac,
+            first_seen=t0, last_seen=t1 if i % 2 == 0 else t0)
+    for i, (kind, target, category, severity, resolved) in enumerate((
+            ('snmp', 9401, 'snmp_cpu', 'warning', 0), ('snmp_port', 9500, 'snmp_port_down', 'critical', 0),
+            ('snmp', 9402, 'snmp_down', 'critical', 0), ('olt', 1, 'snmp_cpu', 'warning', 0),
+            ('snmp', 9400, 'snmp_temp', 'info', 0), ('snmp', 9400, 'snmp_temp', 'warning', 1))):
+        add('notifications', id=9800 + i, target_type=kind, target_id=target, category=category,
+            severity=severity, resolved=resolved, title=f'uji {i}', created_at=f'2026-02-0{i + 1} 00:00:00.000000')
+    db.commit()
+
+    def compare(path, native=True):
+        a = request(PY, 'GET', f'/api/snmp/{path}', cookie)
+        b = request(RS, 'GET', f'/api/snmp/{path}', cookie)
+        assert (b[1].get('x-nms-engine') == 'rust') == native, (path, b[0], b[2][:500])
+        assert a[0] == b[0] and json.loads(a[2]) == json.loads(b[2]), (path, a[2][:1500], b[2][:1500])
+
+    paths = ['summary', 'olt-links', 'devices/9400/tables', 'devices/9401/tables', 'ports/9500', 'ports/9501']
+    for path in paths:
+        compare(path)
+    compare('devices/99999/tables', False)
+    compare('ports/9502', False)
+    # Temuan lewat LLDP, lalu penautan manual
+    add('snmp_neighbors', id=9900, device_id=9401, port_id=None, remote_name=olt[1].upper(), remote_ip='',
+        protocol='lldp')
+    db.commit()
+    compare('olt-links')
+    add('snmp_olt_links', id=9950, olt_id=olt[0], device_id=9400, port_id=9500, created_by='admin')
+    db.commit()
+    compare('olt-links')
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama baca SNMP ({len(paths) + 4} permintaan)')
+
+
 def ftth_trace_tests(db):
     """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
     tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
@@ -2054,6 +2131,7 @@ def main():
         collector_settings_tests(db)
         flow_tests(db)
         snmp_write_tests(db)
+        snmp_table_tests(db)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

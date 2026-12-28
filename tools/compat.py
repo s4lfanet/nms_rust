@@ -786,6 +786,59 @@ def snmp_table_tests(db):
     print(f'OK sama baca SNMP ({len(paths) + 4} permintaan)')
 
 
+def snmp_search_tests(db, env):
+    """Cari MAC / IP: hasil sama dengan Python, termasuk pelanggan yang cocok."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('snmp_devices', 'snmp_ports', 'snmp_arp', 'snmp_fdb', 'onu_link_states')
+    before = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+    now = '2026-03-04 05:06:07.000000'
+    add('snmp_devices', id=9001, name='SW A', tables_at=now, host='10.9.0.1')
+    add('snmp_devices', id=9002, name='RTR B', tables_at=None, host='10.9.0.2')
+    add('snmp_ports', id=9101, device_id=9001, if_index=1, name='ge1', alias='uplink')
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    add('snmp_fdb', id=1, device_id=9001, port_id=9101, if_index=1, vlan=100, mac='aa:bb:cc:00:00:01',
+        first_seen=now, last_seen=now)
+    add('snmp_fdb', id=2, device_id=9001, port_id=None, if_index=7, mac='aa:bb:cc:00:00:02',
+        first_seen=now, last_seen='2026-03-01 00:00:00.000000')
+    add('snmp_arp', id=1, device_id=9002, ip='192.168.5.10', mac='aa:bb:cc:00:00:01', last_seen=now)
+    add('snmp_arp', id=2, device_id=9001, ip='192.168.5.11', mac='aa:bb:cc:00:00:02',
+        last_seen='2026-03-02 00:00:00.000000')
+    add('snmp_arp', id=3, device_id=9002, ip='192.168.5.12', mac='aa:bb:cc:00:00:03',
+        last_seen='2026-02-01 00:00:00.000000')
+    add('onu_link_states', onu_id=onu, caller_id='AA:BB:CC:00:00:01', pppoe_ip='192.168.5.12', pppoe_user='budi')
+    db.commit()
+    queries = ['', 'ab', 'halo', 'aa:bb:cc', 'AABBCC000002', 'aa-bb-cc-00-00-03', '192.168.5', '192.168.5.11',
+               '10.1', 'ffff']
+    found = 0
+    for q in queries:
+        path = '/api/snmp/search?q=' + q
+        a = request(PY, 'GET', path, cookie)
+        b = request(RS, 'GET', path, cookie)
+        assert b[1].get('x-nms-engine') == 'rust', (path, b[0], b[2][:500])
+        assert a[0] == b[0] == 200 and json.loads(a[2]) == json.loads(b[2]), (path, a[2], b[2])
+        found += len(json.loads(a[2])['results'])
+    assert found >= 8, found
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama cari SNMP ({len(queries)} permintaan, {found} hasil)')
+
+
 def onu_export_tests(db, env):
     """CSV semua ONU sama persis dengan Python untuk berbagai saringan dan urutan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -2278,6 +2331,7 @@ def main():
         snmp_table_tests(db)
         ftth_map_tests(db, env)
         onu_export_tests(db, env)
+        snmp_search_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

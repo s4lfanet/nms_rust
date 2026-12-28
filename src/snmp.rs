@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Row = Map<String, Value>;
 
+mod search;
 mod tables;
 pub mod write;
 
@@ -26,6 +27,7 @@ pub enum SnmpPage {
     OltLinks,
     Tables(i64),
     Port(i64),
+    Search(String),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -41,6 +43,11 @@ pub fn page(path: &str, query: Option<&str>) -> Option<SnmpPage> {
         ["devices"] => SnmpPage::Devices,
         ["summary"] => SnmpPage::Summary,
         ["olt-links"] => SnmpPage::OltLinks,
+        ["search"] => {
+            let found =
+                form_urlencoded::parse(query.unwrap_or("").as_bytes()).find(|(k, _)| k == "q");
+            SnmpPage::Search(found.map_or_else(String::new, |(_, v)| v.into_owned()))
+        }
         ["devices", id, "tables"] => SnmpPage::Tables(number(id)?),
         ["ports", id] => SnmpPage::Port(number(id)?),
         ["devices", id] => SnmpPage::Device(number(id)?),
@@ -418,6 +425,7 @@ pub fn render(
     Ok(match page {
         SnmpPage::Devices => ok(devices(conn, cfg, manage, now)?),
         SnmpPage::Summary => ok(tables::summary(conn)?),
+        SnmpPage::Search(q) => search::search(conn, q)?.and_then(ok),
         SnmpPage::OltLinks => ok(tables::olt_links(conn)?),
         SnmpPage::Tables(id) => tables::tables(conn, *id)?.and_then(ok),
         SnmpPage::Port(id) => tables::port_detail(conn, *id)?.and_then(ok),

@@ -354,7 +354,7 @@ def ftth_write_tests(db, env):
 
 def acs_tests(db):
     """Integrasi ACS (database saja): baca & simpan sama di Python dan Rust."""
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_label', 'acs_device_tag', 'acs_fault_ack',
               'acs_map_history', 'system_config')
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -381,7 +381,7 @@ def acs_tests(db):
                    tuple(values.values()))
 
     original = snapshot()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     ago = lambda **k: (now - timedelta(**k)).strftime('%Y-%m-%d %H:%M:%S.%f')
     for n in tables[:-1]:
         db.execute(f'DELETE FROM {n}')
@@ -462,6 +462,126 @@ def acs_tests(db):
     assert python_log == rust_log, ('log', python_log, rust_log)
     restore(original)
     print(f'OK sama ACS ({len(reads) * 2 + len(writes)} permintaan)')
+
+
+def dd_tests(db):
+    """Down Detector + DNS Monitor: baca & simpan sama di Python dan Rust."""
+    from datetime import datetime, timedelta, timezone
+    tables = ('dd_targets', 'dd_checks', 'dd_state', 'dns_resolvers', 'dns_domains', 'dns_checks',
+              'mikrotik_devices', 'system_config')
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+
+    def snapshot():
+        return {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def add(table, **values):
+        for _, name, kind, notnull, default, _pk in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if notnull and default is None and name != 'id' and name not in values:
+                values[name] = 0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    original = snapshot()
+    # Python menanam data bawaan saat overview pertama.
+    assert request(PY, 'GET', '/api/downdetector/overview', cookie)[0] == 200
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    ago = lambda **k: (now - timedelta(**k)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    for n in ('dd_checks', 'dd_state', 'dns_checks', 'mikrotik_devices'):
+        db.execute(f'DELETE FROM {n}')
+    add('mikrotik_devices', id=1, name='R1', host='192.168.88.1', enabled=1)
+    add('mikrotik_devices', id=2, name='R0', host='router.lan', enabled=1)
+    ids = [r[0] for r in db.execute('SELECT id FROM dd_targets ORDER BY id LIMIT 6')]
+    cases = [('up', 'up'), ('down', 'down'), ('up', 'down'), ('down', 'up'), ('degraded', 'slow'), ('unknown', 'slow')]
+    for target, (nms, router) in zip(ids, cases):
+        for source, state in (('nms', nms), ('mt:1', router), ('mt:99', 'down')):
+            add('dd_state', target_id=target, source=source, status=state, fails=0, since=ago(hours=1),
+                latency_ms=12.5, detail='d')
+        for minutes in (50, 20, 10, 5):
+            add('dd_checks', target_id=target, source='nms', ts=ago(minutes=minutes), ok=int(minutes != 10),
+                latency_ms=minutes + 0.25, detail='')
+    for resolver in ('8.8.8.8', '192.168.88.1'):
+        for i, domain in enumerate(('x.com', 'google.com', 'detik.com')):
+            for minutes in (40, 8, 2):
+                add('dns_checks', resolver=resolver, domain=domain, ts=ago(minutes=minutes, seconds=i),
+                    ok=int(not (i == 1 and minutes == 2)), latency_ms=(None if i == 2 and minutes == 2 else
+                    100.15 * (i + 1) * 2 + minutes), rcode='NOERROR', answers='1.2.3.4',
+                    flag='suspect' if i == 0 else '', detail='')
+    db.commit()
+    state = snapshot()
+    nxt = {n: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {n}').fetchone()[0] + 1 for n in tables}
+    target, resolver, domain = nxt['dd_targets'], nxt['dns_resolvers'], nxt['dns_domains']
+    reads = ['/api/downdetector/overview', '/api/dnsmon/overview', f'/api/downdetector/targets/{ids[0]}/history',
+             f'/api/downdetector/targets/{ids[1]}/history?hours=99']
+    n_, x_ = True, False
+    writes = [
+        (n_, 'POST', '/api/downdetector/targets', {'name': ' Uji ', 'host': 'WWW.Contoh.com.', 'check_icmp': False}),
+        (x_, 'POST', '/api/downdetector/targets', {'name': 'x', 'host': 'www.contoh.com'}),
+        (x_, 'POST', '/api/downdetector/targets', {'name': 'x', 'host': '10.0.0.1'}),
+        (n_, 'PUT', f'/api/downdetector/targets/{target}', {'category': 'game', 'enabled': False, 'host': 'a.b.co'}),
+        (n_, 'PUT', f'/api/downdetector/targets/{ids[0]}', {'host': 'lain.com', 'name': 'FB'}),
+        (x_, 'DELETE', f'/api/downdetector/targets/{ids[0]}', None),
+        (n_, 'DELETE', f'/api/downdetector/targets/{target}', None),
+        (n_, 'PUT', '/api/downdetector/settings', {'enabled': False, 'interval': 60, 'slow_ms': 900}),
+        (x_, 'PUT', '/api/downdetector/settings', {'interval': 45, 'fail_threshold': 99}),
+        (n_, 'POST', '/api/dnsmon/resolvers', {'name': 'ISP', 'ip': ' 10.1.1.1 ', 'kind': 'isp'}),
+        (x_, 'POST', '/api/dnsmon/resolvers', {'name': 'x', 'ip': '127.0.0.1'}),
+        (x_, 'POST', '/api/dnsmon/resolvers', {'name': 'x', 'ip': '8.8.8.8'}),
+        (n_, 'PUT', f'/api/dnsmon/resolvers/{resolver}', {'enabled': False}),
+        (n_, 'DELETE', f'/api/dnsmon/resolvers/{resolver}', None),
+        (x_, 'DELETE', '/api/dnsmon/resolvers/1', None),
+        (n_, 'POST', '/api/dnsmon/domains', {'domain': 'Contoh.ID'}),
+        (x_, 'POST', '/api/dnsmon/domains', {'domain': 'x.local'}),
+        (n_, 'DELETE', f'/api/dnsmon/domains/{domain}', None),
+    ]
+
+    def scrub(body):
+        if isinstance(body, dict):
+            body.pop('server_time', None)
+        return body
+
+    def run(port):
+        restore(state)
+        mark = last_log(db)
+        out = []
+
+        def get(path):
+            status, headers, data = request(port, 'GET', path, cookie)
+            if port == RS:
+                assert headers.get('x-nms-engine') == 'rust', (path, status, data[:500])
+            out.append((path, status, scrub(json.loads(data))))
+
+        for path in reads:
+            get(path)
+        for native, method, path, body in writes:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'XMLHttpRequest'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:500])
+            out.append((path, status, json.loads(data)))
+            rows = {n: [tuple(r) for r in db.execute(f'SELECT * FROM {n} ORDER BY id')] for n in tables[:-1]}
+            rows['system_config'] = [tuple(r) for r in db.execute(
+                "SELECT key, value FROM system_config WHERE key LIKE 'dd%' OR key LIKE 'dns%' ORDER BY key")]
+            out.append((path, rows))
+        for path in reads:
+            get(path)
+        return out, log_rows(db, mark)
+
+    python, python_log = run(PY)
+    rust, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('beda', a, b)
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    restore(original)
+    print(f'OK sama Down Detector ({len(reads) * 2 + len(writes)} permintaan)')
 
 
 def write_tests(db, env):
@@ -1345,6 +1465,7 @@ def main():
         write_tests(db, env)
         ftth_write_tests(db, env)
         acs_tests(db)
+        dd_tests(db)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

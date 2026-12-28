@@ -21,7 +21,12 @@ pub enum SettingsWrite {
     AcsLabel(i64),
     AcsCr(i64),
     AcsCrDelete(i64),
+    Trap,
+    Flow,
+    Syslog,
 }
+
+mod collectors;
 
 pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
@@ -39,6 +44,9 @@ pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
         ("PUT", ["acs", "devices", id, "label"]) => SettingsWrite::AcsLabel(number(id)?),
         ("PUT", ["acs", "devices", id, "cr"]) => SettingsWrite::AcsCr(number(id)?),
         ("DELETE", ["acs", "devices", id, "cr"]) => SettingsWrite::AcsCrDelete(number(id)?),
+        ("PUT", ["traps", "settings"]) => SettingsWrite::Trap,
+        ("PUT", ["flow", "settings"]) => SettingsWrite::Flow,
+        ("POST", ["syslog", "settings"]) => SettingsWrite::Syslog,
         _ => return None,
     })
 }
@@ -539,6 +547,9 @@ pub fn run(
         SettingsWrite::Bot(_) => me.has("customization"),
         SettingsWrite::AcsLabel(_) => me.has("genieacs_manage"),
         SettingsWrite::AcsCr(_) | SettingsWrite::AcsCrDelete(_) => cr(),
+        SettingsWrite::Trap | SettingsWrite::Flow | SettingsWrite::Syslog => {
+            me.has("settings_ip_olts")
+        }
         _ => me.super_admin,
     };
     if !allowed {
@@ -553,6 +564,9 @@ pub fn run(
         SettingsWrite::AcsLabel(id) => label(&tx, me, *id, data)?,
         SettingsWrite::AcsCr(id) => cr_set(&tx, cfg, me, *id, data)?,
         SettingsWrite::AcsCrDelete(id) => cr_delete(&tx, *id)?,
+        SettingsWrite::Trap => collectors::trap(&tx, cfg, data)?,
+        SettingsWrite::Flow => collectors::flow(&tx, data)?,
+        SettingsWrite::Syslog => collectors::syslog(&tx, data)?,
     };
     if reply.is_some() {
         tx.commit()?;

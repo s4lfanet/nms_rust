@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-195 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+198 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -148,7 +148,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/downdetector/targets/<int:tid>` | ya |
 | GET | `/api/downdetector/targets/<int:tid>/history` | ya |
 
-## routes_flow (0/6)
+## routes_flow (1/6)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -156,7 +156,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/flow/clients` | - |
 | GET | `/api/flow/interfaces` | - |
 | GET | `/api/flow/overview` | - |
-| PUT | `/api/flow/settings` | - |
+| PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
 ## routes_ftth (48/59)
@@ -533,16 +533,16 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/snmp/test` | - |
 | GET | `/api/snmp/topology` | - |
 
-## routes_syslog (0/4)
+## routes_syslog (1/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/syslog/clear` | - |
 | GET | `/api/syslog/search` | - |
-| POST | `/api/syslog/settings` | - |
+| POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (13/29)
+## routes_system (14/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -572,7 +572,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/system/server-thresholds` | ya |
 | POST | `/api/system/update/apply` | - |
 | GET | `/api/system/update/check` | - |
-| PUT | `/api/traps/settings` | - |
+| PUT | `/api/traps/settings` | ya |
 | GET | `/api/traps/status` | - |
 | GET | `/api/ws-token` | - |
 

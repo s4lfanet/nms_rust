@@ -3,7 +3,8 @@
 //!
 //! Semua dalam satu transaksi. Kalau ada yang tidak lolos (validasi, bentuk
 //! data tak lazim) transaksi dibatalkan dan Python yang menjawab, termasuk
-//! pesan galatnya. Hapus node tetap di Python (kaskade ORM + berkas foto).
+//! pesan galatnya. Hapus OTB/ODC yang masih punya anak tetap di Python (kaskade
+//! ORM berantai).
 
 use crate::{
     admin::{self, saved, Me, Note, Reply},
@@ -51,6 +52,8 @@ pub enum FtthWrite {
     Core(String, i64, i64),
     Budget,
     MapConfig,
+    Delete(Node, i64),
+    DeleteOdpPort(i64),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -85,6 +88,8 @@ pub fn route(method: &Method, path: &str) -> Option<FtthWrite> {
         ("DELETE", ["jc", id, "splice", splice]) => DeleteSplice(number(id)?, number(splice)?),
         ("PUT", ["cores", kind, id, core]) => Core((*kind).to_string(), number(id)?, number(core)?),
         ("PUT", [kind, id]) => Update(node(kind)?, number(id)?),
+        ("DELETE", ["odp-port", id]) => DeleteOdpPort(number(id)?),
+        ("DELETE", [kind, id]) => Delete(node(kind)?, number(id)?),
         _ => return None,
     })
 }
@@ -1531,6 +1536,160 @@ fn map_config(conn: &Connection, cfg: &Config, data: &Data) -> Sql<Option<Reply>
     ))
 }
 
+// ─── Hapus ───
+
+/// (feed_source, kolom id sumber, kolom core, jenis pemilik core)
+type Feed = (&'static str, &'static str, &'static str, &'static str);
+
+const FROM_OTB: Feed = ("otb", "otb_id", "otb_core_number", "otb");
+const FROM_ODC: Feed = ("odc", "odc_id", "odc_core_number", "odc");
+const FROM_JC: Feed = ("jc", "jc_id", "jc_core_number", "jc");
+
+/// Lepas core yang dipakai baris ini di sumbernya. False = baris tidak ada.
+fn release_feed(
+    conn: &Connection,
+    who: &Who,
+    table: &str,
+    id: i64,
+    feeds: &[Feed],
+    reason: &str,
+) -> Sql<bool> {
+    // `table` dan nama kolom selalu konstanta.
+    let found: Option<String> = conn
+        .query_row(
+            &format!("SELECT COALESCE(feed_source, '') FROM {table} WHERE id = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(source) = found else {
+        return Ok(false);
+    };
+    if let Some((_, owner_col, core_col, owner)) = feeds.iter().find(|f| f.0 == source) {
+        let (owner_id, core): (i64, i64) = conn.query_row(
+            &format!(
+                "SELECT COALESCE({owner_col}, 0), COALESCE({core_col}, 0)
+                 FROM {table} WHERE id = ?1"
+            ),
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if owner_id != 0 && core != 0 {
+            who.release(conn, owner, owner_id, core, reason)?;
+        }
+    }
+    Ok(true)
+}
+
+fn detach_jcs(conn: &Connection, parent: &str, id: i64) -> Sql<()> {
+    conn.execute(
+        "UPDATE ftth_jc SET parent_type = NULL, parent_id = NULL
+         WHERE parent_type = ?1 AND parent_id = ?2",
+        params![parent, id],
+    )?;
+    Ok(())
+}
+
+fn delete_cores(conn: &Connection, owner: &str, id: i64) -> Sql<()> {
+    conn.execute(
+        "DELETE FROM ftth_fiber_core WHERE owner_type = ?1 AND owner_id = ?2",
+        params![owner, id],
+    )?;
+    Ok(())
+}
+
+fn any(conn: &Connection, sql: &str, id: i64) -> Sql<bool> {
+    Ok(conn.query_row(sql, [id], |_| Ok(())).optional()?.is_some())
+}
+
+fn delete_odp_port(conn: &Connection, who: &Who, id: i64) -> Sql<Option<Reply>> {
+    if !any(conn, "SELECT 1 FROM ftth_odp_port WHERE id = ?1", id)? {
+        return Ok(None);
+    }
+    detach_jcs(conn, "odp_port", id)?;
+    release_feed(
+        conn,
+        who,
+        "ftth_odp_port",
+        id,
+        &[FROM_JC],
+        "ODP port deleted",
+    )?;
+    conn.execute(
+        "UPDATE ftth_odp SET parent_odp_port_id = NULL WHERE parent_odp_port_id = ?1",
+        [id],
+    )?;
+    conn.execute("DELETE FROM ftth_odp_port WHERE id = ?1", [id])?;
+    Ok(admin::ok(json!({"success": true})))
+}
+
+fn delete_node(conn: &Connection, who: &Who, node: Node, id: i64) -> Sql<Option<Reply>> {
+    let table = format!("ftth_{}", node.name());
+    if !any(conn, &format!("SELECT 1 FROM {table} WHERE id = ?1"), id)? {
+        return Ok(None);
+    }
+    let run = |sql: &str| conn.execute(sql, [id]).map(|_| ());
+    match node {
+        Node::Otb => {
+            if any(conn, "SELECT 1 FROM ftth_odc WHERE otb_id = ?1", id)? {
+                return Ok(None);
+            }
+            detach_jcs(conn, "otb", id)?;
+            release_feed(conn, who, &table, id, &[FROM_JC], "OTB deleted")?;
+            delete_cores(conn, "otb", id)?;
+            run("DELETE FROM ftth_otb_port WHERE otb_id = ?1")?;
+            run("UPDATE ftth_pon_port SET otb_id = NULL WHERE otb_id = ?1")?;
+        }
+        Node::Odc => {
+            if any(conn, "SELECT 1 FROM ftth_odp WHERE odc_id = ?1", id)? {
+                return Ok(None);
+            }
+            detach_jcs(conn, "odc", id)?;
+            release_feed(conn, who, &table, id, &[FROM_OTB, FROM_JC], "ODC deleted")?;
+            delete_cores(conn, "odc", id)?;
+        }
+        Node::Odp => {
+            release_feed(conn, who, &table, id, &[FROM_ODC, FROM_JC], "ODP deleted")?;
+            run(
+                "UPDATE ftth_odp SET parent_odp_port_id = NULL WHERE parent_odp_port_id IN
+                     (SELECT id FROM ftth_odp_port WHERE odp_id = ?1)",
+            )?;
+            run("DELETE FROM ftth_odp_port WHERE odp_id = ?1")?;
+        }
+        Node::Jc => {
+            for other in ["ftth_odc", "ftth_odp", "ftth_otb", "ftth_odp_port"] {
+                run(&format!(
+                    "UPDATE {other} SET jc_id = NULL, jc_core_number = NULL
+                     WHERE feed_source = 'jc' AND jc_id = ?1"
+                ))?;
+                // Sisa rujukan dilepas relasi ORM (core dibiarkan).
+                run(&format!("UPDATE {other} SET jc_id = NULL WHERE jc_id = ?1"))?;
+            }
+            detach_jcs(conn, "jc", id)?;
+            let (kind, parent): (String, i64) = conn.query_row(
+                "SELECT COALESCE(parent_type, ''), COALESCE(parent_id, 0)
+                 FROM ftth_jc WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if ["otb", "odc", "jc"].contains(&kind.as_str()) && parent != 0 {
+                let mut stmt = conn.prepare(
+                    "SELECT core_in FROM ftth_jc_splice
+                     WHERE jc_id = ?1 AND COALESCE(core_in, 0) != 0 ORDER BY id",
+                )?;
+                let cores: Vec<i64> = stmt.query_map([id], |r| r.get(0))?.collect::<Sql<_>>()?;
+                for core in cores {
+                    who.release(conn, &kind, parent, core, "JC deleted")?;
+                }
+            }
+            delete_cores(conn, "jc", id)?;
+            run("DELETE FROM ftth_jc_splice WHERE jc_id = ?1")?;
+        }
+    }
+    run(&format!("DELETE FROM {table} WHERE id = ?1"))?;
+    Ok(admin::ok(json!({"success": true})))
+}
+
 pub fn run(
     conn: &mut Connection,
     cfg: &Config,
@@ -1555,13 +1714,20 @@ pub fn run(
         DeleteSplice(jc, id) => delete_splice(&tx, &who, jc, id)?,
         AddPon => add_pon(&tx, data)?,
         UpdatePon(id) => update_pon(&tx, id, data)?,
-        Core(kind, id, core) => core_status(&tx, &who, &kind, id, core, data)?,
+        Core(ref kind, id, core) => core_status(&tx, &who, kind, id, core, data)?,
         Budget => budget(&tx, data)?,
         MapConfig => map_config(&tx, cfg, data)?,
+        Delete(node, id) => delete_node(&tx, &who, node, id)?,
+        DeleteOdpPort(id) => delete_odp_port(&tx, &who, id)?,
     };
     // Tanpa jawaban = dibatalkan (drop), Python yang mengerjakan.
     if reply.is_some() {
         tx.commit()?;
+        if let Delete(node, id) = write {
+            // ftth_photos.remove_all (galat diabaikan, sama seperti Python)
+            let folder = cfg.instance.join("ftth_photos").join(node.name());
+            let _ = std::fs::remove_dir_all(folder.join(id.to_string()));
+        }
     }
     Ok(reply)
 }

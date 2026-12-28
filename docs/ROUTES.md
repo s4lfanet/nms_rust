@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-189 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+194 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (43/59)
+## routes_ftth (48/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -176,7 +176,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ftth/import` | - |
 | GET | `/api/ftth/jc` | ya |
 | POST | `/api/ftth/jc` | ya |
-| DELETE | `/api/ftth/jc/<int:jc_id>` | - |
+| DELETE | `/api/ftth/jc/<int:jc_id>` | ya |
 | PUT | `/api/ftth/jc/<int:jc_id>` | ya |
 | POST | `/api/ftth/jc/<int:jc_id>/splice` | ya |
 | DELETE | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | ya |
@@ -187,20 +187,20 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/map/onu-pins` | ya |
 | GET | `/api/ftth/odc` | ya |
 | POST | `/api/ftth/odc` | ya |
-| DELETE | `/api/ftth/odc/<int:odc_id>` | - |
+| DELETE | `/api/ftth/odc/<int:odc_id>` | ya |
 | PUT | `/api/ftth/odc/<int:odc_id>` | ya |
 | GET | `/api/ftth/odp` | ya |
 | POST | `/api/ftth/odp` | ya |
-| DELETE | `/api/ftth/odp-port/<int:port_id>` | - |
+| DELETE | `/api/ftth/odp-port/<int:port_id>` | ya |
 | PUT | `/api/ftth/odp-port/<int:port_id>` | ya |
-| DELETE | `/api/ftth/odp/<int:odp_id>` | - |
+| DELETE | `/api/ftth/odp/<int:odp_id>` | ya |
 | PUT | `/api/ftth/odp/<int:odp_id>` | ya |
 | GET | `/api/ftth/odp/<int:odp_id>/ports` | ya |
 | POST | `/api/ftth/odp/<int:odp_id>/seed-onu-coords` | - |
 | GET | `/api/ftth/otb` | ya |
 | POST | `/api/ftth/otb` | ya |
 | PUT | `/api/ftth/otb-port/<int:port_id>` | ya |
-| DELETE | `/api/ftth/otb/<int:otb_id>` | - |
+| DELETE | `/api/ftth/otb/<int:otb_id>` | ya |
 | PUT | `/api/ftth/otb/<int:otb_id>` | ya |
 | GET | `/api/ftth/otb/<int:otb_id>/ports` | ya |
 | POST | `/api/ftth/parse-maps-link` | - |

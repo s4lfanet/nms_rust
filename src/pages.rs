@@ -1,8 +1,8 @@
 //! Halaman baca: dashboard, denyut jaringan, dan daftar teknisi (routes_dashboard.py).
 
 use crate::{
-    acs, alerts, db, dd, field, ftth, insight, misc, monitor, olt, onu_view, onus, reads, session,
-    settings_read, snmp, trace, web, App,
+    acs, alerts, db, dd, field, flow, ftth, insight, misc, monitor, olt, onu_view, onus, reads,
+    session, settings_read, snmp, trace, web, App,
 };
 use axum::{
     body::Body,
@@ -32,6 +32,7 @@ pub enum Page {
     Acs(acs::AcsPage),
     Dd(dd::DdPage),
     Trace(trace::TracePage),
+    Flow(flow::FlowPage),
     Settings(settings_read::SettingsPage),
 }
 
@@ -68,7 +69,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
             .or_else(|| acs::page(path, query).map(Page::Acs))
             .or_else(|| dd::page(path, query).map(Page::Dd))
             .or_else(|| trace::page(path).map(Page::Trace))
-            .or_else(|| settings_read::page(path, query).map(Page::Settings)),
+            .or_else(|| settings_read::page(path, query).map(Page::Settings))
+            .or_else(|| flow::page(path, query).map(Page::Flow)),
     }
 }
 
@@ -486,6 +488,7 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
             Page::Read(page) => return reads::render(&conn, &page, user_id),
             Page::Settings(page) => return settings_read::render(&conn, &cfg, &page, user_id),
             Page::Trace(page) => return trace::render(&conn, &page),
+            Page::Flow(page) => return flow::render(&conn, &page, OffsetDateTime::now_utc()),
             Page::Dd(page) => return dd::render(&conn, &page, user_id, OffsetDateTime::now_utc()),
             Page::Acs(page) => {
                 return acs::render(&conn, &page, user_id, OffsetDateTime::now_utc())

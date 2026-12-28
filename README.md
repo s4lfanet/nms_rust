@@ -18,6 +18,7 @@ uptime, insiden, wilayah teknisi,
 detail ONU dan riwayat redaman,
 perangkat SNMP,
 pengaturan sistem, verifikasi log, MikroTik (baca), backup OLT, data peta,
+riwayat trafik, template, TR069, pengaturan ZTP, ringkasan gangguan,
 riwayat/aturan alert, dan jadwal pemeliharaan
 (semuanya hanya membaca database). Yang menghubungi OLT langsung tetap di Python. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
 

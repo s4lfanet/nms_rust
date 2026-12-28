@@ -61,7 +61,7 @@ fn flag(row: &mut Row, keys: &[&str]) {
 }
 
 /// (super admin, punya izin)
-fn access(conn: &Connection, user: i64, permission: &str) -> Sql<(bool, bool)> {
+pub fn access(conn: &Connection, user: i64, permission: &str) -> Sql<(bool, bool)> {
     conn.query_row(
         "SELECT COALESCE(u.is_super_admin, 0), COALESCE(r.permissions, '')
          FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?1",

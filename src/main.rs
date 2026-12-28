@@ -8,6 +8,7 @@ mod config;
 mod db;
 mod field;
 mod ftth;
+mod insight;
 mod limit;
 mod misc;
 mod monitor;

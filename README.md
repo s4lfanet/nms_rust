@@ -22,7 +22,7 @@ buat/ubah node FTTH, port ODP, splice, port PON, status core, budget redaman, ku
 integrasi ACS bagian database (tugas, fault, tag, pin, riwayat mapping, pengaturan),
 Down Detector dan DNS Monitor (tanpa probe),
 FTTH impact/trace/kualitas data, log aktivitas, konfigurasi bot, pengaturan AI,
-kunci push, nomor ONU berikutnya, simpan ambang server, info IP, konfigurasi bot, REST API v1, token API, branding publik, VLAN/wireless/grafik mini SNMP,
+kunci push, nomor ONU berikutnya, simpan ambang server, info IP, konfigurasi bot, pengaturan AI, label & kredensial CR modem, REST API v1, token API, branding publik, VLAN/wireless/grafik mini SNMP,
 pencarian, riwayat alert, port OTB/PON, status sync, opsi ZTP, budget redaman,
 simpan kustomisasi, pengaturan sistem dan ZTP, jalur fiber, catatan insiden, langganan push,
 simpan/ubah/hapus wilayah teknisi, template, profil TR069, aturan alert dan jadwal pemeliharaan,

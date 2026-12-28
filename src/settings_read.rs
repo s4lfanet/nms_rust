@@ -370,7 +370,7 @@ fn bots(conn: &Connection, cfg: &Config) -> Sql<Value> {
 
 // ─── Pengaturan AI ───
 
-fn ai(conn: &Connection, cfg: &Config) -> Sql<Option<Value>> {
+pub(crate) fn ai(conn: &Connection, cfg: &Config) -> Sql<Option<Value>> {
     let defaults = [
         ("ai_enabled", "0"),
         ("ai_provider", "anthropic"),

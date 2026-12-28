@@ -499,7 +499,18 @@ def settings_write_tests(db):
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
     cookie = headers['set-cookie'].split(';')[0]
-    tables = ('system_config', 'bot_config', 'alert_rules', 'ip_info')
+    tables = ('system_config', 'bot_config', 'alert_rules', 'ip_info', 'acs_devices', 'acs_device_label',
+              'acs_device_cr')
+    untouched = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+    values = {'id': 901, 'device_key': 'AA-BB-1'}
+    for col in db.execute('PRAGMA table_info(acs_devices)').fetchall():
+        if col[3] and col[4] is None and col[1] not in values:
+            kind = col[2].upper()
+            values[col[1]] = '2026-01-01 00:00:00.000000' if 'DATE' in kind else \
+                (0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else '')
+    db.execute(f'INSERT INTO acs_devices ({",".join(values)}) VALUES ({",".join("?" * len(values))})',
+               list(values.values()))
+    db.commit()
 
     def dump():
         return {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
@@ -539,13 +550,26 @@ def settings_write_tests(db):
         (bot + 'whatsapp', {'provider': ' fonnte ', 'sender': ' 62 ', 'bot_token': 'diabaikan', 'api_key': 'kunci'}),
         (bot + 'whatsapp_native', {'enabled': True, 'phone_number': '628'}),
         (bot + 'whatsapp', {'enabled': 'ya'}),
+        ('POST /api/ai/settings', {'ai_provider': 'openai', 'ai_enabled': True, 'ai_max_tokens': 900,
+                                   'api_key': ' ' + '-'.join(('uji', 'ai')) + ' ', 'ai_model': ' m '}),
+        ('POST /api/ai/settings', {'clear_api_key': True, 'ai_channel_telegram': False}),
+        ('POST /api/ai/settings', {'ai_provider': 'lain'}),
+        ('/api/acs/devices/901/label', {'label': '  Rumah Pak RT  '}),
+        ('/api/acs/devices/901/label', {'label': 'x' * 101}),
+        ('/api/acs/devices/999/label', {'label': 'a'}),
+        ('/api/acs/devices/901/cr', {'username': 'cr', 'password': ''}),
+        ('/api/acs/devices/901/cr', {'username': 'cr', 'password': '-'.join(('uji', 'cr'))}),
+        ('/api/acs/devices/901/cr', {'username': 'a"b'}),
+        ('DELETE /api/acs/devices/901/cr', None),
+        ('/api/acs/devices/901/label', {'label': ''}),
     ]
     native = 0
     for path, body in cases:
         before, mark = dump(), last_log(db)
         results = []
         for port in (PY, RS):
-            status, headers, data = request(port, 'PUT', path, cookie=cookie, body=body,
+            method, _, url = path.rpartition(' ')
+            status, headers, data = request(port, method or 'PUT', url, cookie=cookie, body=body,
                                             headers={'X-Requested-With': 'XMLHttpRequest'})
             results.append((status, json.loads(data), comparable(), [tuple(r) for r in log_rows(db, mark)]))
             native += port == RS and headers.get('x-nms-engine') == 'rust'
@@ -556,8 +580,8 @@ def settings_write_tests(db):
         for i, label in enumerate(('status', 'jawaban', 'tabel', 'log')):
             assert a[i] == b[i], (path, body, label, a[i], b[i])
         restore(after)
-    restore(start)
-    assert native == 8, native
+    restore(untouched)
+    assert native == 14, native
     print(f'OK simpan pengaturan ({len(cases)} permintaan, {native} dijawab Rust)')
 
 

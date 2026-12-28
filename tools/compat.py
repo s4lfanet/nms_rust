@@ -786,6 +786,97 @@ def snmp_table_tests(db):
     print(f'OK sama baca SNMP ({len(paths) + 4} permintaan)')
 
 
+def ftth_export_check(db, env, cookie):
+    """Cadangan FTTH (dengan foto dan status core) sama dengan Python."""
+    photos = Path(env['NMS_INSTANCE_DIR']) / 'ftth_photos' / 'odp' / '8301'
+    photos.mkdir(parents=True, exist_ok=True)
+    for i, name in enumerate(('0123456789abcdef.jpg', 'fedcba9876543210.png', 'bukan-foto.txt')):
+        (photos / name).write_bytes(b'x' * (i + 3))
+        os.utime(photos / name, (1_700_000_000 - i * 10, 1_700_000_000 - i * 10))
+    cores = db.execute('SELECT COUNT(*) FROM ftth_fiber_core').fetchone()[0]
+    db.execute("INSERT INTO ftth_fiber_core (id, owner_type, owner_id, core_number, status, updated_at)"
+               " VALUES (8601, 'otb', 8101, 1, 'used', '2026-03-04 05:06:07.000000')")
+    db.commit()
+    a = request(PY, 'GET', '/api/ftth/export.json', cookie)
+    b = request(RS, 'GET', '/api/ftth/export.json', cookie)
+    assert b[1].get('x-nms-engine') == 'rust', (b[0], b[2][:500])
+    assert a[1].get('content-disposition') == b[1].get('content-disposition'), (a[1], b[1])
+    left, right = json.loads(a[2]), json.loads(b[2])
+    assert left.pop('exported_at')[-6:] == right.pop('exported_at')[-6:]
+    assert left.keys() == right.keys()
+    for key in left:
+        assert left[key] == right[key], (key, left[key], right[key])
+    assert len(left['photos']['odp:8301']) == 2 and len(left['fiber_cores']) == cores + 1, left['photos']
+    db.execute('DELETE FROM ftth_fiber_core WHERE id = 8601')
+    db.commit()
+    shutil.rmtree(photos)
+    print(f"OK sama cadangan FTTH ({len(left['odp_ports'])} port ODP)")
+
+
+def ftth_map_tests(db, env):
+    """Peta FTTH dengan semua jenis sambungan: penanda dan garis sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'onus',
+              'onu_link_states')
+    before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    def at(i):
+        return {'latitude': -6.2 - i / 100, 'longitude': 106.8 + i / 100}
+
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    admin = db.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0]
+    add('ftth_jc', id=8001, name='JC A', parent_type='otb', parent_id=8101, total_cores=12, **at(1))
+    add('ftth_jc', id=8002, name='JC B', parent_type='jc', parent_id=8001, **at(2))
+    add('ftth_jc_splice', id=8050, jc_id=8001, core_in=1, core_out=2)
+    add('ftth_otb', id=8101, name='OTB A', type='otb', olt_id=olt, total_cores=12, feed_source='pon', **at(3))
+    add('ftth_otb', id=8102, name='OTB B', feed_source='jc', jc_id=8001, jc_core_number=None, **at(4))
+    add('ftth_odc', id=8201, name='ODC A', feed_source='otb', otb_id=8101, otb_core_number=1, **at(5))
+    add('ftth_odc', id=8202, name='ODC B', feed_source='jc', jc_id=8002, jc_core_number=3, **at(6))
+    add('ftth_odp', id=8301, name='ODP A', feed_source='odc', odc_id=8201, odc_core_number=1, total_ports=4, **at(7))
+    add('ftth_odp', id=8302, name='ODP B', feed_source='jc', jc_id=8001, jc_core_number=2, total_ports=2, **at(8))
+    add('ftth_odp', id=8303, name='ODP C', feed_source='odp', parent_odp_port_id=8401, total_ports=1, **at(9))
+    onus = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 3')]
+    for i, onu in enumerate(onus):
+        db.execute('UPDATE onus SET latitude = ?, longitude = ?, technician_id = ?, map_locked = ? WHERE id = ?',
+                   (-6.3 - i / 100, 106.9, admin if i == 0 else None, i == 1, onu))
+    add('ftth_odp_port', id=8401, odp_id=8301, port_number=1, status='used', onu_id=onus[0],
+        customer_name='Budi', feed_source='direct')
+    add('ftth_odp_port', id=8402, odp_id=8301, port_number=2, status='used', onu_id=onus[1], feed_source='jc',
+        jc_id=8001, jc_core_number=4)
+    add('ftth_odp_port', id=8403, odp_id=8303, port_number=1, status='available')
+    db.execute('DELETE FROM onu_link_states')
+    add('onu_link_states', onu_id=onus[0], link_state='up', pppoe_ip='10.0.0.5', rtt_ms=1.5, loss_pct=0,
+        checked_at='2026-03-04 05:06:07.000000')
+    db.commit()
+    a = request(PY, 'GET', '/api/ftth/map', cookie)
+    b = request(RS, 'GET', '/api/ftth/map', cookie)
+    assert b[1].get('x-nms-engine') == 'rust', (b[0], b[2][:500])
+    left, right = json.loads(a[2]), json.loads(b[2])
+    assert a[0] == b[0] == 200 and left.keys() == right.keys(), (a[0], b[0])
+    for key in ('markers', 'lines'):
+        assert len(left[key]) == len(right[key]), (key, len(left[key]), len(right[key]))
+        for x, y in zip(left[key], right[key]):
+            assert x == y, (key, x, y)
+    ftth_export_check(db, env, cookie)
+    total = len(left['markers']), len(left['lines'])
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama peta FTTH ({total[0]} penanda, {total[1]} garis)')
+
+
 def ftth_trace_tests(db):
     """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
     tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
@@ -2144,6 +2235,7 @@ def main():
         flow_tests(db)
         snmp_write_tests(db)
         snmp_table_tests(db)
+        ftth_map_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

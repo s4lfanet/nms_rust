@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-214 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+216 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (48/59)
+## routes_ftth (50/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -171,7 +171,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/cores/<owner_type>/<int:owner_id>` | ya |
 | PUT | `/api/ftth/cores/<owner_type>/<int:owner_id>/<int:core_number>` | ya |
 | GET | `/api/ftth/export` | - |
-| GET | `/api/ftth/export.json` | - |
+| GET | `/api/ftth/export.json` | ya |
 | GET | `/api/ftth/impact/<node_type>/<int:node_id>` | ya |
 | POST | `/api/ftth/import` | - |
 | GET | `/api/ftth/jc` | ya |
@@ -181,7 +181,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ftth/jc/<int:jc_id>/splice` | ya |
 | DELETE | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | ya |
 | PUT | `/api/ftth/jc/<int:jc_id>/splice/<int:splice_id>` | ya |
-| GET | `/api/ftth/map` | - |
+| GET | `/api/ftth/map` | ya |
 | GET | `/api/ftth/map-config` | ya |
 | PUT | `/api/ftth/map-config` | ya |
 | GET | `/api/ftth/map/onu-pins` | ya |

@@ -6,9 +6,10 @@ use crate::{
 };
 use axum::{
     body::Body,
-    http::{HeaderMap, Response, StatusCode},
+    http::{HeaderMap, HeaderValue, Response, StatusCode},
 };
 use rusqlite::{Connection, OptionalExtension, Result as Sql};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, path::Path, time::UNIX_EPOCH};
 use time::OffsetDateTime;
@@ -451,6 +452,7 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     let path = cfg.sqlite.clone()?;
     let sess = session::verify(&secret, web::session_cookie(headers)?, web::now())?;
     let user_id = sess.user_id;
+    let export = page == Page::Ftth(ftth::FtthPage::Export);
     let result = tokio::task::spawn_blocking(move || -> Sql<Option<(StatusCode, Value)>> {
         let conn = db::open(&path)?;
         let Some(can_manage) = reader(&conn, user_id)? else {
@@ -458,6 +460,13 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
         };
         let body = match page {
             Page::Olt(id, page) => return olt::render(&conn, &cfg, id, &page, can_manage),
+            Page::Ftth(ftth::FtthPage::Export) => {
+                let now = db::timestamps(OffsetDateTime::now_utc()).1;
+                match ftth::export::export(&conn, &cfg.instance, &now)? {
+                    Some(body) => body,
+                    None => return Ok(None),
+                }
+            }
             Page::Ftth(page) => return ftth::render(&conn, &page),
             Page::Alerts(page) => {
                 let now = db::timestamps(OffsetDateTime::now_utc()).0;
@@ -517,7 +526,26 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     };
     let now = web::now();
     let cookie = web::set_session(&app.cfg, &sess.refreshed(&secret, now), sess.permanent, now);
-    Some(web::json(status, &body, headers, Some(cookie)))
+    let mut res = web::json(status, &body, headers, Some(cookie));
+    if export {
+        *res.body_mut() = Body::from(indented(&body)?);
+        res.headers_mut().insert(
+            "content-disposition",
+            HeaderValue::from_static("attachment; filename=ftth_infrastructure.json"),
+        );
+    }
+    Some(res)
+}
+
+/// json.dumps(indent=1).
+fn indented(body: &Value) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let format = serde_json::ser::PrettyFormatter::with_indent(b" ");
+    body.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut out, format,
+    ))
+    .ok()?;
+    Some(out)
 }
 
 #[cfg(test)]

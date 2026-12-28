@@ -28,6 +28,7 @@ mod reads;
 mod session;
 mod snmp;
 mod snmp_read;
+mod trace;
 mod web;
 mod writes;
 

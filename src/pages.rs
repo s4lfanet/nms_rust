@@ -2,7 +2,7 @@
 
 use crate::{
     acs, alerts, db, dd, field, ftth, insight, misc, monitor, olt, onu_view, onus, reads, session,
-    snmp, web, App,
+    snmp, trace, web, App,
 };
 use axum::{
     body::Body,
@@ -31,6 +31,7 @@ pub enum Page {
     Read(reads::ReadPage),
     Acs(acs::AcsPage),
     Dd(dd::DdPage),
+    Trace(trace::TracePage),
 }
 
 /// None = bukan halaman yang dipindah, atau parameter tidak lazim (Python).
@@ -64,7 +65,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
             .or_else(|| insight::page(path, query).map(Page::Insight))
             .or_else(|| reads::page(path, query).map(Page::Read))
             .or_else(|| acs::page(path, query).map(Page::Acs))
-            .or_else(|| dd::page(path, query).map(Page::Dd)),
+            .or_else(|| dd::page(path, query).map(Page::Dd))
+            .or_else(|| trace::page(path).map(Page::Trace)),
     }
 }
 
@@ -480,6 +482,7 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
                 return insight::render(&conn, &cfg, &page, user_id, OffsetDateTime::now_utc())
             }
             Page::Read(page) => return reads::render(&conn, &page, user_id),
+            Page::Trace(page) => return trace::render(&conn, &page),
             Page::Dd(page) => return dd::render(&conn, &page, user_id, OffsetDateTime::now_utc()),
             Page::Acs(page) => {
                 return acs::render(&conn, &page, user_id, OffsetDateTime::now_utc())

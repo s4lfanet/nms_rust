@@ -269,24 +269,20 @@ fn branding(conn: &Connection) -> Sql<Option<(StatusCode, Value)>> {
 fn bearer(conn: &Connection, api: &Api, raw: &str, ip: &str) -> Sql<Option<(StatusCode, Value)>> {
     let hash = web::hex(&Sha256::digest(raw.as_bytes()));
     let now = db::now_stored();
-    let found: Option<(i64, String, bool)> = conn
+    // Semua pemilik token melihat semua OLT; yang membatasi adalah abilities.
+    let found: Option<(i64, String)> = conn
         .query_row(
-            "SELECT t.id, COALESCE(t.abilities, ''), COALESCE(u.is_super_admin, 0)
+            "SELECT t.id, COALESCE(t.abilities, '')
              FROM api_tokens t JOIN users u ON u.id = t.user_id
              WHERE t.token_hash = ?1 AND COALESCE(t.revoked, 0) = 0
                    AND (t.expires_at IS NULL OR t.expires_at > ?2)",
             params![hash, now],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some((token, abilities, admin)) = found else {
+    let Some((token, abilities)) = found else {
         return Ok(None);
     };
-    // Untuk bukan super admin, Python memakai kolom olts.technician_id yang tidak
-    // ada (galat 500). Tidak ditebak di sini: biarkan Python yang menjawab.
-    if !admin {
-        return Ok(None);
-    }
     let ability = match api {
         Api::Onus(_) | Api::Onu(_) | Api::LinkStates(_) => "onus:read",
         Api::Olts | Api::Olt(_) => "olts:read",

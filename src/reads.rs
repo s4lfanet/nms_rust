@@ -112,8 +112,7 @@ fn config(conn: &Connection, key: &str) -> Sql<Option<String>> {
 /// ONU.onu_id_str hanya properti di Python, bukan kolom.
 const ONU_ID: &str = "(frame || '/' || slot || '/' || port || ':' || onu_id)";
 
-/// Hanya untuk super admin (lihat render).
-fn search(conn: &Connection, q: &str) -> Sql<Value> {
+fn search(conn: &Connection, q: &str, super_admin: bool) -> Sql<Value> {
     if q.chars().count() < 2 {
         return Ok(json!({"success": true, "results": {}}));
     }
@@ -174,7 +173,7 @@ fn search(conn: &Connection, q: &str) -> Sql<Value> {
             )?,
         );
     }
-    {
+    if super_admin {
         add(
             "users",
             rows(
@@ -489,11 +488,8 @@ pub fn render(conn: &Connection, page: &ReadPage, user: i64) -> Sql<Option<(Stat
     use ReadPage::*;
     let body = match page {
         Search(q) => {
-            // Untuk yang lain Python memakai kolom olts.technician_id yang tidak ada.
-            if q.chars().count() >= 2 && !misc::access(conn, user, "all_olt")?.0 {
-                return Ok(None);
-            }
-            Some(search(conn, q)?)
+            // Semua user melihat semua OLT; daftar user khusus super admin.
+            Some(search(conn, q, misc::access(conn, user, "all_olt")?.0)?)
         }
         AlertHistory {
             page,

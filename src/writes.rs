@@ -9,7 +9,7 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, ftth_write, olt, settings_write, web, App,
+    db, dd, extras, field, ftth_write, olt, settings_write, snmp, web, App,
 };
 use axum::{
     body::Body,
@@ -44,6 +44,7 @@ pub enum Write {
     Acs(acs::AcsWrite),
     Dd(dd::DdWrite),
     Settings(settings_write::SettingsWrite),
+    Snmp(snmp::write::SnmpWrite),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -74,7 +75,8 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .or_else(|| ftth_write::route(method, path).map(Ftth))
             .or_else(|| acs::route(method, path).map(Acs))
             .or_else(|| dd::route(method, path).map(Dd))
-            .or_else(|| settings_write::route(method, path).map(Settings))?,
+            .or_else(|| settings_write::route(method, path).map(Settings))
+            .or_else(|| snmp::write::route(method, path).map(Snmp))?,
     })
 }
 
@@ -106,6 +108,7 @@ pub async fn handle(
             Write::Acs(write) => acs::run(conn, &cfg, me, write, &data),
             Write::Dd(write) => dd::run(conn, me, write, &data),
             Write::Settings(write) => settings_write::run(conn, &cfg, me, write, &data),
+            Write::Snmp(write) => snmp::write::run(conn, me, write, &data),
             _ => run(conn, &cfg, me, write, &data),
         }
     })
@@ -487,7 +490,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) => return Ok(None),
+        Extra(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -663,6 +666,6 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) => None,
+        Extra(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
     })
 }

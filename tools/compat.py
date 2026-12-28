@@ -455,6 +455,77 @@ def incident_status_tests(db):
     print(f'OK sama status insiden ({len(calls)} permintaan)')
 
 
+def collector_settings_tests(db):
+    """Pengaturan trap/flow/syslog: jawaban, system_config, dan log sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    saved = db.execute('SELECT * FROM system_config ORDER BY id').fetchall()
+
+    def restore():
+        db.execute('DELETE FROM system_config')
+        for row in saved:
+            db.execute(f"INSERT INTO system_config VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    columns = [r[1] for r in db.execute('PRAGMA table_info(system_config)')]
+
+    def comparable():
+        out = {}
+        for row in db.execute("SELECT * FROM system_config WHERE key LIKE 'trap%' OR key LIKE 'flow%' "
+                              "OR key LIKE 'logd%' ORDER BY key"):
+            item = dict(zip(columns, row))
+            value = item['value']
+            # Fernet memakai IV acak: cukup bandingkan "terisi & terenkripsi"
+            if item['key'] == 'trap_community' and value:
+                value = value.startswith('gAAAA')
+            out[item['key']] = value
+        return out
+
+    n, x = True, False
+    trap, flow, syslog = ('PUT', '/api/traps/settings'), ('PUT', '/api/flow/settings'), ('POST', '/api/syslog/settings')
+    calls = [
+        (n, *trap, {'trap_enabled': 1, 'trap_port': 1162, 'trap_keep_days': 30}),
+        (n, *trap, {'trap_allowed_sources': ' 10.0.0.1; 10.1.2.3/24 ,192.168.0.0/16', 'trap_community': 'rahasia-uji'}),
+        (n, *trap, {'trap_community': '', 'trap_allowed_sources': ''}),
+        (x, *trap, {'trap_port': 70000}),
+        (x, *trap, {'trap_allowed_sources': '10.0.0.300'}),
+        (x, *trap, {'trap_rate_limit': '5'}),
+        (n, *flow, {'flow_enabled': 1, 'flow_port': 80, 'flow_local_nets': '10.9.8.7/8; 172.16.5.4'}),
+        (n, *flow, {'flow_port': 1024}),
+        (n, *flow, {}),
+        (n, *flow, {'flow_hour_days': 9999, 'flow_rust_enabled': 1, 'lain': 1}),
+        (x, *flow, {'flow_local_nets': 'fd00::/8'}),
+        (x, *flow, {'flow_bucket_days': '4'}),
+        (n, *syslog, {'logd_enabled': 1, 'logd_port': 5515, 'logd_allow': '10.0.0.5 10.2.0.9/16,\n192.168.1.1'}),
+        (n, *syslog, {'logd_max_mb': 200, 'logd_keep_days': 1}),
+        (n, *syslog, {'logd_allow': ''}),
+        (n, *syslog, {}),
+        (x, *syslog, {'logd_port': 80}),
+        (x, *syslog, {'logd_allow': 'bukan-alamat'}),
+    ]
+
+    def run(port):
+        restore()
+        mark = last_log(db)
+        out = []
+        for native, method, path, body in calls:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (path, body, status, data[:500])
+            out.append((path, str(body), status, json.loads(data), comparable()))
+        return out, log_rows(db, mark)
+
+    python, python_log = run(PY)
+    rust, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('pengaturan kolektor', a, b)
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    restore()
+    print(f'OK sama pengaturan trap/flow/syslog ({len(calls)} permintaan)')
+
+
 def ftth_trace_tests(db):
     """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
     tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
@@ -1797,6 +1868,7 @@ def main():
         write_tests(db, env)
         ftth_write_tests(db, env)
         incident_status_tests(db)
+        collector_settings_tests(db)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

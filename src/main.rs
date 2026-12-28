@@ -17,6 +17,7 @@ mod pages;
 mod password;
 mod proxy;
 mod session;
+mod snmp;
 mod web;
 
 use axum::{

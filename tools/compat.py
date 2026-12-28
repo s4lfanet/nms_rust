@@ -5,6 +5,7 @@ Pakai: tools/compat.py <folder nms-ztec320> <biner salfanet-nms>
 """
 import base64
 import http.client
+import hashlib
 import json
 import os
 import shutil
@@ -333,7 +334,12 @@ ONU_QUERIES = [
 ]
 
 
+ENV_FILE = None
+
+
 def seed_olt_detail(db, env):
+    global ENV_FILE
+    ENV_FILE = Path(env['NMS_DATA_DIR']) / '.env'
     """Data halaman detail OLT, termasuk kredensial terenkripsi seperti buatan Python."""
     import hashlib
     from cryptography.fernet import Fernet
@@ -392,6 +398,8 @@ def olt_tests(db, env):
 
 
 def ftth_tests(db):
+    from cryptography.fernet import Fernet
+
     """Topologi kecil bertingkat (OTB → ODC/JC → ODP → ODP) plus alert dan pemeliharaan."""
     def insert(table, **v):
         columns = {r[1]: r for r in db.execute(f'PRAGMA table_info({table})')}
@@ -483,6 +491,41 @@ def ftth_tests(db):
              '/api/onu/lookup/901/1/99/99', f'/api/olt/{full[1]}/pon-port/7001/onus', '/api/olt/999/pon-port/7001/onus',
              f'/api/olt/{full[1]}/pon-port-by-name/{name}/onus', '/api/olt/901/pon-port-by-name/x/onus',
              '/api/customization/signal-filter', '/api/customization/rx-colors']
+    key = next(line.split('=', 1)[1] for line in ENV_FILE.read_text().splitlines() if line.startswith('SECRET_KEY='))
+    sealed = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.strip().encode()).digest())).encrypt(b'uji').decode()
+    core = insert('snmp_devices', name='Core', host='10.0.0.1', port=161, snmp_version='2c', community=sealed,
+                  enabled=1, status='down', discovered_at=at, group_name='POP')
+    child = insert('snmp_devices', name='Akses', host='10.0.0.2', enabled=1, status='', parent_id=core,
+                   v3_auth_pass=sealed)
+    insert('snmp_devices', name='Mati', host='10.0.0.3', enabled=0, status='up')
+    uplink = insert('snmp_ports', device_id=core, if_index=2, name='sfp1', admin_status='up', oper_status='down',
+                    speed_mbps=1000, in_bps=123456789, out_bps=5, counter_at=at, sfp_info='{"type": "SFP+"}',
+                    watched=1, ignored=0, deleted=0, dom_rx_dbm=-3.5, dom_rx_loss=0, status_changed_at=at)
+    other = insert('snmp_ports', device_id=core, if_index=1, name='ether1', admin_status='up', oper_status='up',
+                   sfp_info='{"type": ""}', ignored=0, deleted=0)
+    insert('snmp_ports', device_id=core, if_index=3, name='hilang', deleted=1, admin_status='up', ignored=0)
+    far = insert('snmp_ports', device_id=child, if_index=9, name='uplink-far', deleted=0, ignored=1)
+    insert('snmp_sensors', device_id=core, kind='temperature', key='1', name='', value=40.5, unit='C', updated_at=at)
+    insert('snmp_sensors', device_id=core, kind='cpu', key='0', name='CPU', value=12, unit='%')
+    insert('snmp_events', device_id=core, kind='port_down', severity='warning', message='turun', port_id=uplink,
+           created_at=at)
+    insert('snmp_neighbors', device_id=core, port_id=uplink, local_if_index=2, protocol='lldp', remote_name='akses',
+           remote_port='', remote_port_descr='deskripsi', remote_port_id=far, remote_device_id=child, last_seen=at)
+    insert('snmp_neighbors', device_id=core, port_id=other, local_if_index=1, protocol='cdp', remote_name='luar',
+           remote_port='', remote_port_descr='deskripsi')
+    for metric in ('cpu:0', 'memory:1'):
+        insert('snmp_samples_hourly', device_id=core, metric=metric, hour=at, total=1, count=1)
+    for enabled in (1, 0):
+        insert('snmp_sensor_rules', device_id=core, metric='cpu:0', name='panas', op='gt', warn=70, crit=90,
+               minutes=10, enabled=enabled, status='ok', status_since=at)
+    for device, start, end in ((core, ago(days=1), '2099-01-01 00:00:00.000000'),
+                               (None, ago(days=9), ago(days=8)), (None, ago(hours=30), ago(hours=2)),
+                               (424242, '2098-01-01 00:00:00.000000', '2099-01-01 00:00:00.000000')):
+        insert('snmp_maintenance', device_id=device, start_time=start, end_time=end, reason='uji', created_by='admin')
+    db.commit()
+    views += [f'/api/snmp/devices{tail}' for tail in ('', f'/{core}', f'/{child}', '/999999', f'/{core}/metrics',
+                                                       f'/{core}/rules', '/999999/rules')]
+    views += ['/api/snmp/maintenance', f'/api/snmp/maintenance?device_id={core}']
     paths = ['otb', 'odc', f'odc?otb_id={otb}', 'odp', f'odp?odc_id={odc}', f'odp/{odp}/ports', 'jc',
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
              'available-onus', 'available-onus?olt_id=901', 'tree',
@@ -509,7 +552,7 @@ def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
         rs, rh, rb = request(RS, 'GET', path, cookie)
         assert (ps, json.loads(pb)) == (rs, json.loads(rb)), (path, ps, rs, pb[:900], rb[:900])
         assert rh.get('x-nms-engine') == 'rust', (path, 'tidak dilayani Rust')
-    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU ({len(paths)} permintaan)')
+    print(f'OK sama FTTH, alert, notifikasi, uptime, insiden, ONU, SNMP ({len(paths)} permintaan)')
 
 
 def page_tests(db, source):
@@ -630,7 +673,7 @@ def main():
         paths = ftth_tests(db)
         same_pages(db, paths)
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
-        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p], 'kelola', ('uji', 'lihat', 'saja'))
+        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p], 'kelola', ('uji', 'lihat', 'saja'))
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

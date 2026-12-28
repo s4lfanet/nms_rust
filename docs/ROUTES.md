@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-194 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+195 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -258,7 +258,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
 
-## routes_incidents (4/7)
+## routes_incidents (5/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -267,7 +267,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/notes` | ya |
 | POST | `/api/incidents/<int:inc_id>/photos` | - |
 | GET | `/api/incidents/<int:inc_id>/photos/<name>` | - |
-| POST | `/api/incidents/<int:inc_id>/status` | - |
+| POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
 ## routes_mikrotik (4/25)

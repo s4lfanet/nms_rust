@@ -54,6 +54,7 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
           ('GET', '/api/ztp-options'), ('GET', '/api/ftth/budget-settings'),
           ('GET', '/api/technician-areas/scope'),
           ('GET', '/api/public/branding'),
+    ('POST', '/api/incidents/<int:inc_id>/status'),
     ('DELETE', '/api/ftth/otb/<int:otb_id>'),
     ('DELETE', '/api/ftth/odc/<int:odc_id>'),
     ('DELETE', '/api/ftth/odp/<int:odp_id>'),

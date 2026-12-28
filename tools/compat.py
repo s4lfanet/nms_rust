@@ -378,6 +378,83 @@ def ftth_write_tests(db, env):
     print(f'OK sama simpan FTTH ({len(calls)} permintaan)')
 
 
+def incident_status_tests(db):
+    """Ubah status insiden: jawaban, tabel, dan log harus sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    columns = [r[1] for r in db.execute('PRAGMA table_info(incidents)')]
+    log_columns = [r[1] for r in db.execute('PRAGMA table_info(incident_logs)')]
+    stamps = ('acknowledged_at', 'en_route_at', 'on_site_at', 'resolved_at', 'created_at')
+    ids = (9001, 9002, 9003)
+
+    def reset():
+        for table, column in (('incident_logs', 'incident_id'), ('incidents', 'id')):
+            db.execute(f'DELETE FROM {table} WHERE {column} IN (?, ?, ?)', ids)
+        for number, state in zip(ids, ('open', 'en_route', 'resolved')):
+            db.execute("INSERT INTO incidents (id, title, status, cause, category, node_type, node_id, node_name, "
+                       "affected_count, peak_affected, affected_onu_ids, assigned_user_ids, acknowledged_by, "
+                       "resolved_by, resolution_note, escalation_level, opened_at) VALUES (?, 'uji', ?, 'x', 'x', "
+                       "'odp', 1, 'ODP', 1, 1, '[]', '', '', '', '', 0, '2026-01-02 03:04:05.000000')",
+                       (number, state))
+        db.commit()
+
+    def scrub(value):
+        if isinstance(value, dict):
+            return {k: (v is not None if k in stamps else scrub(v)) for k, v in value.items()}
+        if isinstance(value, list):
+            return [scrub(v) for v in value]
+        return value
+
+    def comparable():
+        rows = [scrub(dict(zip(columns, r))) for r in
+                db.execute('SELECT * FROM incidents WHERE id >= 9001 ORDER BY id')]
+        logs = [scrub(dict(zip(log_columns, r))) for r in
+                db.execute('SELECT * FROM incident_logs WHERE incident_id >= 9001 ORDER BY id')]
+        for row in logs:
+            row.pop('id')
+        return rows, logs
+
+    n, x = True, False
+    calls = [
+        (x, 9001, {'status': 'open'}),
+        (x, 9001, {'status': 'aneh'}),
+        (n, 9001, {'status': 'acknowledged', 'note': '  diterima  '}),
+        (x, 9001, {'status': 'acknowledged'}),
+        (x, 9001, {'status': 'resolved', 'note': 'ab'}),
+        (n, 9001, {'status': 'on_site'}),
+        (n, 9001, {'status': 'resolved', 'note': 'kabel disambung ' * 30}),
+        (x, 9001, {'status': 'resolved', 'note': 'lagi'}),
+        (n, 9002, {'status': 'resolved', 'note': 'selesai', }),
+        (x, 9002, {'status': 'en_route'}),
+        (x, 9003, {'status': 'resolved', 'note': 'sudah'}),
+        (x, 999999, {'status': 'resolved', 'note': 'tidak ada'}),
+    ]
+
+    def run(port):
+        reset()
+        mark = last_log(db)
+        out = []
+        for native, number, body in calls:
+            status, headers, data = request(port, 'POST', f'/api/incidents/{number}/status', cookie, body,
+                                            {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (number, body, status, data[:500])
+            out.append((number, str(body), status, scrub(json.loads(data)), comparable()))
+        return out, log_rows(db, mark)
+
+    python, python_log = run(PY)
+    rust, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('status insiden', a, b)
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    for table, column in (('incident_logs', 'incident_id'), ('incidents', 'id')):
+        db.execute(f'DELETE FROM {table} WHERE {column} IN (?, ?, ?)', ids)
+    db.commit()
+    print(f'OK sama status insiden ({len(calls)} permintaan)')
+
+
 def ftth_trace_tests(db):
     """Dampak gangguan, jalur ONU + anggaran redaman, kualitas data: jawaban Python = Rust."""
     tables = ('ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_jc', 'ftth_jc_splice', 'ftth_odp_port', 'ftth_pon_port',
@@ -1719,6 +1796,7 @@ def main():
         action_tests(db)
         write_tests(db, env)
         ftth_write_tests(db, env)
+        incident_status_tests(db)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

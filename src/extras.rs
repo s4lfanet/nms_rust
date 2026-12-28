@@ -75,7 +75,7 @@ pub fn route(method: &Method, path: &str) -> Option<Extra> {
 
 /// json.dumps Python (pemisah bawaan, ensure_ascii). None = bentuk yang
 /// tidak bisa ditiru persis.
-fn dumps(value: &Value) -> Option<String> {
+pub(crate) fn dumps(value: &Value) -> Option<String> {
     Some(match value {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
@@ -145,7 +145,7 @@ fn note(action: &'static str, category: &'static str, target: &str, detail: Stri
     }
 }
 
-fn set_config(conn: &Connection, key: &str, value: &str) -> Sql<()> {
+pub(crate) fn set_config(conn: &Connection, key: &str, value: &str) -> Sql<()> {
     let changed = conn.execute(
         "UPDATE system_config SET value = ?1 WHERE key = ?2",
         params![value, key],

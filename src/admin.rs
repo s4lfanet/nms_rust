@@ -99,11 +99,11 @@ fn split_permissions(text: Option<String>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-struct Me {
-    id: i64,
-    username: String,
+pub(crate) struct Me {
+    pub(crate) id: i64,
+    pub(crate) username: String,
     super_admin: bool,
-    must_change: bool,
+    pub(crate) must_change: bool,
     password_hash: String,
     perms: Vec<String>,
 }
@@ -129,7 +129,7 @@ impl Me {
         .optional()
     }
 
-    fn has(&self, perm: &str) -> bool {
+    pub(crate) fn has(&self, perm: &str) -> bool {
         self.super_admin || self.perms.iter().any(|p| p == "all_olt" || p == perm)
     }
 
@@ -138,20 +138,20 @@ impl Me {
     }
 }
 
-struct Note {
-    action: &'static str,
-    category: &'static str,
-    target: String,
-    detail: String,
+pub(crate) struct Note {
+    pub(crate) action: &'static str,
+    pub(crate) category: &'static str,
+    pub(crate) target: String,
+    pub(crate) detail: String,
 }
 
-struct Reply {
+pub(crate) struct Reply {
     status: StatusCode,
     body: Value,
     note: Option<Note>,
 }
 
-fn ok(body: Value) -> Option<Reply> {
+pub(crate) fn ok(body: Value) -> Option<Reply> {
     status(StatusCode::OK, body)
 }
 
@@ -163,7 +163,7 @@ fn status(status: StatusCode, body: Value) -> Option<Reply> {
     })
 }
 
-fn saved(body: Value, note: Note) -> Option<Reply> {
+pub(crate) fn saved(body: Value, note: Note) -> Option<Reply> {
     Some(Reply {
         status: StatusCode::OK,
         body,
@@ -791,6 +791,26 @@ pub async fn handle(
     body: &[u8],
     peer: IpAddr,
 ) -> Option<Response<Body>> {
+    respond(app, method, headers, body, peer, move |conn, me, data| {
+        run(conn, me, route, data)
+    })
+    .await
+}
+
+/// Sesi, header CSRF, body JSON, log aktivitas, dan cookie; `run` berisi rutenya.
+pub(crate) async fn respond<F>(
+    app: &App,
+    method: &Method,
+    headers: &HeaderMap,
+    body: &[u8],
+    peer: IpAddr,
+    run: F,
+) -> Option<Response<Body>>
+where
+    F: FnOnce(&mut Connection, &Me, Option<&Map<String, Value>>) -> Sql<Option<Reply>>
+        + Send
+        + 'static,
+{
     if method != Method::GET && headers.get("x-requested-with").is_none_or(|v| v.is_empty()) {
         return None;
     }
@@ -816,7 +836,7 @@ pub async fn handle(
         let Some(me) = Me::load(&conn, user_id)? else {
             return Ok(None);
         };
-        let reply = run(&mut conn, &me, route, data.as_ref())?;
+        let reply = run(&mut conn, &me, data.as_ref())?;
         if let Some(note) = reply.as_ref().and_then(|r| r.note.as_ref()) {
             let entry = db::Entry {
                 actor: Some((me.id, &me.username)),

@@ -22,6 +22,7 @@ mod proxy;
 mod session;
 mod snmp;
 mod web;
+mod writes;
 
 use axum::{
     body::{to_bytes, Body},
@@ -36,6 +37,12 @@ pub struct App {
     cfg: Arc<config::Config>,
     client: proxy::HttpClient,
     limiter: limit::Limiter,
+}
+
+/// Rute yang membaca body permintaan.
+enum Target {
+    Admin(admin::Route),
+    Write(writes::Write),
 }
 
 async fn handle(
@@ -84,7 +91,10 @@ async fn handle(
             return res;
         }
     }
-    if let Some(route) = admin::route(req.method(), &path) {
+    let target = admin::route(req.method(), &path)
+        .map(Target::Admin)
+        .or_else(|| writes::route(req.method(), &path).map(Target::Write));
+    if let Some(target) = target {
         // Body dibaca dulu; bila Rust tidak menjawab, body yang sama diteruskan.
         let length = req
             .headers()
@@ -100,8 +110,15 @@ async fn handle(
             let Ok(bytes) = to_bytes(body, admin::MAX_BODY as usize).await else {
                 return proxy::bad_request();
             };
-            let native =
-                admin::handle(&app, route, &parts.method, &parts.headers, &bytes, ip).await;
+            let (method, headers) = (&parts.method, &parts.headers);
+            let native = match target {
+                Target::Admin(route) => {
+                    admin::handle(&app, route, method, headers, &bytes, ip).await
+                }
+                Target::Write(write) => {
+                    writes::handle(&app, write, method, headers, &bytes, ip).await
+                }
+            };
             if let Some(res) = native {
                 return res;
             }

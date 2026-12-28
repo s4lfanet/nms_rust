@@ -807,6 +807,20 @@ def ftth_export_check(db, env, cookie):
     for key in left:
         assert left[key] == right[key], (key, left[key], right[key])
     assert len(left['photos']['odp:8301']) == 2 and len(left['fiber_cores']) == cores + 1, left['photos']
+    db.execute('UPDATE ftth_odc SET description = ? WHERE id = 8201', ('koma, "kutip"\nbaris dua',))
+    db.commit()
+    for path in ('/api/ftth/export', '/api/ftth/photos/odp/8301', '/api/ftth/photos/odp/999999',
+                 '/api/ftth/photos/abc/1'):
+        x = request(PY, 'GET', path, cookie)
+        y = request(RS, 'GET', path, cookie)
+        assert y[1].get('x-nms-engine') == 'rust', (path, y[0], y[2][:500])
+        assert x[0] == y[0], (path, x[0], y[0])
+        if path.endswith('export'):
+            for header in ('content-type', 'content-disposition'):
+                assert x[1].get(header) == y[1].get(header), (header, x[1], y[1])
+            assert x[2] == y[2], (x[2], y[2])
+        else:
+            assert json.loads(x[2]) == json.loads(y[2]), (path, x[2], y[2])
     db.execute('DELETE FROM ftth_fiber_core WHERE id = 8601')
     db.commit()
     shutil.rmtree(photos)

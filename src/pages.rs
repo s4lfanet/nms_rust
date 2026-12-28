@@ -452,7 +452,11 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     let path = cfg.sqlite.clone()?;
     let sess = session::verify(&secret, web::session_cookie(headers)?, web::now())?;
     let user_id = sess.user_id;
-    let export = page == Page::Ftth(ftth::FtthPage::Export);
+    let download = match page {
+        Page::Ftth(ftth::FtthPage::Export) => Some(("json", "application/json")),
+        Page::Ftth(ftth::FtthPage::Csv) => Some(("csv", "text/csv; charset=utf-8")),
+        _ => None,
+    };
     let result = tokio::task::spawn_blocking(move || -> Sql<Option<(StatusCode, Value)>> {
         let conn = db::open(&path)?;
         let Some(can_manage) = reader(&conn, user_id)? else {
@@ -466,6 +470,23 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
                     Some(body) => body,
                     None => return Ok(None),
                 }
+            }
+            // Isi teks; diberi header unduhan di bawah.
+            Page::Ftth(ftth::FtthPage::Csv) => match ftth::export::csv(&conn)? {
+                Some(text) => Value::String(text),
+                None => return Ok(None),
+            },
+            Page::Ftth(ftth::FtthPage::Photos(kind, id)) => {
+                return Ok(
+                    ftth::export::photo_list(&cfg.instance, &kind, id).map(|(ok, body)| {
+                        let status = if ok {
+                            StatusCode::OK
+                        } else {
+                            StatusCode::BAD_REQUEST
+                        };
+                        (status, body)
+                    }),
+                )
             }
             Page::Ftth(page) => return ftth::render(&conn, &page),
             Page::Alerts(page) => {
@@ -527,12 +548,17 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
     let now = web::now();
     let cookie = web::set_session(&app.cfg, &sess.refreshed(&secret, now), sess.permanent, now);
     let mut res = web::json(status, &body, headers, Some(cookie));
-    if export {
-        *res.body_mut() = Body::from(indented(&body)?);
-        res.headers_mut().insert(
-            "content-disposition",
-            HeaderValue::from_static("attachment; filename=ftth_infrastructure.json"),
-        );
+    if let Some((ext, kind)) = download {
+        let content = match &body {
+            Value::String(text) => text.clone().into_bytes(),
+            other => indented(other)?,
+        };
+        *res.body_mut() = Body::from(content);
+        let name = format!("attachment; filename=ftth_infrastructure.{ext}");
+        res.headers_mut()
+            .insert("content-disposition", HeaderValue::from_str(&name).ok()?);
+        res.headers_mut()
+            .insert("content-type", HeaderValue::from_static(kind));
     }
     Some(res)
 }

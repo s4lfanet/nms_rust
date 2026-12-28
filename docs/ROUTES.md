@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-177 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+182 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -64,12 +64,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/acs/tags/bulk` | - |
 | GET | `/api/acs/tasks` | ya |
 
-## routes_ai (0/6)
+## routes_ai (1/6)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/ai/ask` | - |
-| GET | `/api/ai/settings` | - |
+| GET | `/api/ai/settings` | ya |
 | POST | `/api/ai/settings` | - |
 | POST | `/api/ai/test` | - |
 | POST | `/api/ai/transcribe` | - |
@@ -300,7 +300,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
 | POST | `/api/vps-routes/test` | - |
 
-## routes_notifications (17/25)
+## routes_notifications (19/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -308,7 +308,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/alert-rules/<int:rule_id>` | ya |
 | POST | `/api/alert-rules/recheck` | - |
 | GET | `/api/alerts/history` | ya |
-| GET | `/api/bot-config` | - |
+| GET | `/api/bot-config` | ya |
 | PUT | `/api/bot-config/<string:bot_type>` | - |
 | POST | `/api/bot-config/telegram/test` | - |
 | POST | `/api/bot-config/whatsapp/test` | - |
@@ -325,7 +325,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/push/subscribe` | ya |
 | POST | `/api/push/test` | - |
 | POST | `/api/push/unsubscribe` | ya |
-| GET | `/api/push/vapid-key` | - |
+| GET | `/api/push/vapid-key` | ya |
 | GET | `/api/unregistered-count` | - |
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
@@ -434,7 +434,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
 
-## routes_onu (3/27)
+## routes_onu (4/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -461,7 +461,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
 | POST | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
 | GET | `/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>` | ya |
-| GET | `/api/onu/next-id` | - |
+| GET | `/api/onu/next-id` | ya |
 | POST | `/api/pre-register` | - |
 | POST | `/api/provision/unified` | - |
 | POST | `/api/scan-unconfigured` | - |
@@ -542,11 +542,11 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | - |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (10/29)
+## routes_system (11/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/action-logs` | - |
+| GET | `/api/action-logs` | ya |
 | POST | `/api/action-logs/archive` | - |
 | GET | `/api/action-logs/verify` | ya |
 | POST | `/api/customization/column` | ya |

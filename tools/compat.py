@@ -423,6 +423,66 @@ def ftth_trace_tests(db):
     db.commit()
 
 
+def settings_tests(db):
+    """Log aktivitas, konfigurasi bot, pengaturan AI, kunci push, nomor ONU berikutnya."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+
+    def same(path, native=True):
+        a = request(PY, 'GET', path, cookie=cookie)
+        b = request(RS, 'GET', path, cookie=cookie)
+        assert (a[0], json.loads(a[2])) == (b[0], json.loads(b[2])), (path, a[0], b[0], a[2][:1500], b[2][:1500])
+        assert (b[1].get('x-nms-engine') == 'rust') == native, (path, b[1].get('x-nms-engine'), b[2][:500])
+
+    olt, frame, slot, port, onu_id = db.execute(
+        'SELECT olt_id, frame, slot, port, onu_id FROM onus ORDER BY id LIMIT 1').fetchone()
+    cli = db.execute('SELECT telnet_enabled, ssh_enabled FROM olts WHERE id = ?', (olt,)).fetchone()
+    db.execute('UPDATE olts SET telnet_enabled = 0, ssh_enabled = 0 WHERE id = ?', (olt,))
+    db.execute("DELETE FROM bot_config")
+    for kind, token, url, key in (('telegram', 'abcdefghij', '', ''), ('whatsapp', 'auto', 'https://api.fonnte.com/send',
+                                  'kunci-rahasia-panjang'), ('whatsapp', '', 'http://10.0.0.1/send/message', 'abc')):
+        values = {'bot_type': kind, 'enabled': 1, 'bot_token': token, 'api_url': url, 'api_key': key}
+        for col in db.execute('PRAGMA table_info(bot_config)').fetchall():
+            if col[3] and col[4] is None and col[1] not in values and not col[5]:
+                values[col[1]] = '2026-01-01 00:00:00.000000' if 'DATE' in col[2].upper() else ''
+        if token == '':
+            values['bot_type'] = 'discord'
+        db.execute(f'INSERT INTO bot_config ({",".join(values)}) VALUES ({",".join("?" * len(values))})',
+                   list(values.values()))
+    for key, value in (('vapid_public_key', 'kunci-publik-uji'), ('vapid_private_key', 'x'),
+                       ('ip_lookup_provider', 'off'), ('ai_provider', 'openai'), ('ai_base_url', 'http://ai.local/v1/'),
+                       ('ai_model', ''), ('ai_api_key_enc', 'polos')):
+        db.execute('DELETE FROM system_config WHERE key = ?', (key,))
+        db.execute("INSERT INTO system_config (key, value) VALUES (?, ?)", (key, value))
+    for ip in ('8.8.8.8', '10.1.2.3', '100.64.1.1', '127.0.0.1', '203.0.113.9', '198.51.100.2', '192.0.2.1', '198.19.0.1', 'bukan-ip', None):
+        db.execute("INSERT INTO action_logs (username, action, category, target, detail, ip_address, created_at) "
+                   "VALUES ('Admin', 'uji_Aksi', 'uji', 't', 'd', ?, '2026-12-01 10:00:00.000000')", (ip,))
+    db.commit()
+
+    paths = ['/api/action-logs', '/api/action-logs?page=2&per_page=3', '/api/action-logs?per_page=999',
+             '/api/action-logs?category=uji', '/api/action-logs?search=UJI_a&username=adm',
+             '/api/action-logs?ip=8.8.8.8', '/api/action-logs?page=99', '/api/bot-config', '/api/ai/settings',
+             '/api/push/vapid-key', f'/api/onu/next-id?olt_id={olt}&frame={frame}&slot={slot}&port={port}',
+             f'/api/onu/next-id?olt_id={olt}&slot=9&port=9']
+    for path in paths:
+        same(path)
+    same('/api/onu/next-id?olt_id=999999', native=False)
+    # Penyedia info IP aktif dan IP publik belum di cache: Python yang memulai pencarian.
+    db.execute("UPDATE system_config SET value = 'ip-api' WHERE key = 'ip_lookup_provider'")
+    db.execute('DELETE FROM ip_info')
+    db.commit()
+    status, headers, data = request(RS, 'GET', '/api/action-logs?ip=10.1.2.3', cookie=cookie)
+    assert status == 200 and headers.get('x-nms-engine') == 'rust', data
+    db.execute("UPDATE system_config SET value = 'off' WHERE key = 'ip_lookup_provider'")
+    db.execute('UPDATE olts SET telnet_enabled = ?, ssh_enabled = ? WHERE id = ?', (*cli, olt))
+    db.execute("DELETE FROM action_logs WHERE action = 'uji_Aksi'")  # tanpa hash: merusak rantai audit
+    db.execute('DELETE FROM bot_config')
+    db.commit()
+    print(f'OK log & pengaturan ({len(paths) + 2} permintaan)')
+
+
 def acs_tests(db):
     """Integrasi ACS (database saja): baca & simpan sama di Python dan Rust."""
     from datetime import datetime, timedelta, timezone
@@ -1535,6 +1595,7 @@ def main():
         write_tests(db, env)
         ftth_write_tests(db, env)
         ftth_trace_tests(db)
+        settings_tests(db)
         acs_tests(db)
         dd_tests(db)
         verify_chain(source, env)

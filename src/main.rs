@@ -26,6 +26,7 @@ mod password;
 mod proxy;
 mod reads;
 mod session;
+mod settings_read;
 mod snmp;
 mod snmp_read;
 mod trace;

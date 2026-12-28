@@ -12,7 +12,7 @@ fn by_id(mut list: Vec<Row>) -> Vec<Row> {
     list
 }
 
-fn photo_name(name: &str) -> bool {
+pub(crate) fn photo_name(name: &str) -> bool {
     name.split_once('.').is_some_and(|(stem, ext)| {
         stem.len() == 16
             && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -22,7 +22,7 @@ fn photo_name(name: &str) -> bool {
 
 /// ftth_photos.list_photos. None = urutannya bergantung pada listdir (atau
 /// folder tak terbaca), serahkan ke Python.
-fn photos(instance: &Path, kind: &str, id: i64) -> Option<Vec<Value>> {
+pub(crate) fn photos(instance: &Path, kind: &str, id: i64) -> Option<Vec<Value>> {
     let dir = instance.join("ftth_photos").join(kind).join(id.to_string());
     if !dir.is_dir() {
         return Some(Vec::new());

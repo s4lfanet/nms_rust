@@ -839,6 +839,100 @@ def snmp_search_tests(db, env):
     print(f'OK sama cari SNMP ({len(queries)} permintaan, {found} hasil)')
 
 
+def misc_write_tests(db, env):
+    """Isi koordinat dari ODP, hapus foto, jadwal backup: jawaban, data, dan log sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('ftth_odp', 'ftth_odp_port', 'onus', 'olts', 'system_config')
+    before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def put(name, rows_):
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    onus = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 3')]
+    add('ftth_odp', id=8701, name='ODP Uji', latitude=-6.2345678, longitude=106.8765432, total_ports=8)
+    for i, onu in enumerate(onus):
+        add('ftth_odp_port', id=8801 + i, odp_id=8701, port_number=i + 1, status='used', onu_id=onu)
+        db.execute('UPDATE onus SET latitude = ?, longitude = ? WHERE id = ?',
+                   (-6.1 if i == 2 else None, 106.1 if i == 2 else None, onu))
+    db.commit()
+    seeded = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    folder = Path(env['NMS_INSTANCE_DIR']) / 'ftth_photos' / 'odp' / '8701'
+    photos = ('0123456789abcdef.jpg', 'fedcba9876543210.png')
+    n, x = True, False
+    calls = [
+        (n, 'POST', '/api/ftth/odp/8701/seed-onu-coords', {}),
+        (x, 'POST', '/api/ftth/odp/99999/seed-onu-coords', {}),
+        (n, 'DELETE', f'/api/ftth/photos/odp/8701/{photos[0]}', None),
+        (x, 'DELETE', f'/api/ftth/photos/odp/8701/{photos[0]}', None),
+        (n, 'PUT', f'/api/olt/{olt}/auto-backup', {'enabled': True, 'interval': 0, 'unit': 'days', 'time': '7:05'}),
+        (n, 'PUT', f'/api/olt/{olt}/auto-backup', {'unit': 'minggu', 'time': '25:00', 'interval': 6}),
+        (n, 'PUT', f'/api/olt/{olt}/auto-backup', {'enabled': False, 'time': 'pagi'}),
+        (x, 'PUT', '/api/olt/99999/auto-backup', {'enabled': True}),
+        (n, 'PUT', '/api/system/backup-auto', {'enabled': False}),
+        (n, 'PUT', '/api/system/backup-auto', {'enabled': True}),
+        (x, 'PUT', '/api/system/backup-auto', {'enabled': 'ya'}),
+    ]
+
+    def comparable():
+        out = {}
+        for name in tables:
+            columns = [r[1] for r in db.execute(f'PRAGMA table_info({name})')]
+            out[name] = [{k: (v is not None if k == 'updated_at' else v) for k, v in zip(columns, row)}
+                         for row in db.execute(f'SELECT * FROM {name} ORDER BY id')]
+        return out
+
+    def scrub(body):
+        for photo in body.get('photos', []):
+            photo.pop('mtime')
+        return body
+
+    def run(port):
+        for name, rows_ in seeded.items():
+            put(name, rows_)
+        db.commit()
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, name in enumerate(photos):
+            (folder / name).write_bytes(b'x' * (i + 3))
+            os.utime(folder / name, (1_700_000_000 + i * 10, 1_700_000_000 + i * 10))
+        mark = last_log(db)
+        out = []
+        for native, method, path, body in calls:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:500])
+            out.append((method, path, str(body), status, scrub(json.loads(data)), comparable(),
+                        sorted(f.name for f in folder.iterdir())))
+        return out, log_rows(db, mark)
+
+    python, python_log = run(PY)
+    rust, rust_log = run(RS)
+    for a, b in zip(python, rust):
+        assert a[:5] == b[:5] and a[6] == b[6], ('jawaban', a[:5], b[:5])
+        for name in tables:
+            assert a[5][name] == b[5][name], ('tabel', a[:3], name, [p for p in zip(a[5][name], b[5][name])
+                                                                    if p[0] != p[1]][:2])
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    assert python[0][4]['updated'] == 2 and python[0][4]['skipped'] == 1, python[0][4]
+    for name, rows_ in before.items():
+        put(name, rows_)
+    db.commit()
+    shutil.rmtree(folder)
+    print(f'OK sama simpan lain-lain ({len(calls)} permintaan)')
+
+
 def onu_export_tests(db, env):
     """CSV semua ONU sama persis dengan Python untuk berbagai saringan dan urutan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -2332,6 +2426,7 @@ def main():
         ftth_map_tests(db, env)
         onu_export_tests(db, env)
         snmp_search_tests(db, env)
+        misc_write_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

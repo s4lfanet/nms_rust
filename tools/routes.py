@@ -24,7 +24,8 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
               'cores/<int:core_id>/history', 'paths', 'available-onus', 'tree')),
           ('GET', '/api/ftth/stats'), ('GET', '/api/ftth/pon'), ('GET', '/api/notifications'),
           ('GET', '/api/uptime/onu/<int:onu_id>'), ('GET', '/api/uptime/olt/<int:olt_id>'),
-          ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
+          ('GET', '/api/technician-areas'), ('GET', '/api/technician-areas/nodes'), ('GET', '/api/incidents'),
+          ('GET', '/api/incidents/<int:inc_id>'), ('GET', '/api/alerts/history'), ('GET', '/api/alert-rules'), ('GET', '/api/maintenance')}
 
 
 def main():

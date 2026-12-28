@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-111 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+119 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -98,14 +98,14 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/auth/me` | ya |
 | GET | `/logout` | - |
 
-## routes_auto_provision (2/4)
+## routes_auto_provision (3/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/ztp-config` | ya |
 | POST | `/api/ztp-config` | ya |
 | GET | `/api/ztp-logs` | - |
-| GET | `/api/ztp-options` | - |
+| GET | `/api/ztp-options` | ya |
 
 ## routes_cloudflare (0/6)
 
@@ -118,7 +118,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/cloudflare/status` | - |
 | POST | `/api/cloudflare/stop` | - |
 
-## routes_dashboard (4/6)
+## routes_dashboard (5/6)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -126,7 +126,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/all-onus/export` | - |
 | GET | `/api/dashboard` | ya |
 | GET | `/api/dashboard/pulse` | ya |
-| GET | `/api/search` | - |
+| GET | `/api/search` | ya |
 | GET | `/api/technicians` | ya |
 
 ## routes_downdetector (1/14)
@@ -159,13 +159,13 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | - |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (20/59)
+## routes_ftth (23/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/ftth/auto-route` | - |
 | GET | `/api/ftth/available-onus` | ya |
-| GET | `/api/ftth/budget-settings` | - |
+| GET | `/api/ftth/budget-settings` | ya |
 | PUT | `/api/ftth/budget-settings` | - |
 | GET | `/api/ftth/cores/<int:core_id>/history` | ya |
 | GET | `/api/ftth/cores/<owner_type>/<int:owner_id>` | ya |
@@ -202,7 +202,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/ftth/otb-port/<int:port_id>` | ya |
 | DELETE | `/api/ftth/otb/<int:otb_id>` | - |
 | PUT | `/api/ftth/otb/<int:otb_id>` | - |
-| GET | `/api/ftth/otb/<int:otb_id>/ports` | - |
+| GET | `/api/ftth/otb/<int:otb_id>/ports` | ya |
 | POST | `/api/ftth/parse-maps-link` | - |
 | GET | `/api/ftth/paths` | ya |
 | POST | `/api/ftth/paths` | ya |
@@ -216,7 +216,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/ftth/pon` | - |
 | DELETE | `/api/ftth/pon/<int:pon_id>` | ya |
 | PUT | `/api/ftth/pon/<int:pon_id>` | - |
-| GET | `/api/ftth/pon/real/<int:olt_id>` | - |
+| GET | `/api/ftth/pon/real/<int:olt_id>` | ya |
 | GET | `/api/ftth/quality` | - |
 | GET | `/api/ftth/stats` | ya |
 | GET | `/api/ftth/trace/onu/<int:onu_id>` | - |
@@ -422,14 +422,14 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
 | GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | ya |
 
-## routes_olt_sync (1/7)
+## routes_olt_sync (2/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/olt/<int:olt_id>/sync` | - |
 | GET | `/api/olt/<int:olt_id>/sync-history` | ya |
 | GET | `/api/olt/<int:olt_id>/sync-logs` | - |
-| GET | `/api/olt/<int:olt_id>/sync-status` | - |
+| GET | `/api/olt/<int:olt_id>/sync-status` | ya |
 | POST | `/api/olt/<int:olt_id>/test-connection` | - |
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | - |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (9/29)
+## routes_system (10/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -550,7 +550,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/action-logs/archive` | - |
 | GET | `/api/action-logs/verify` | ya |
 | POST | `/api/customization/column` | ya |
-| GET | `/api/customization/columns` | - |
+| GET | `/api/customization/columns` | ya |
 | POST | `/api/customization/reset` | ya |
 | GET | `/api/customization/rx-colors` | ya |
 | POST | `/api/customization/rx-colors` | ya |
@@ -576,7 +576,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/traps/status` | - |
 | GET | `/api/ws-token` | - |
 
-## routes_tech_areas (6/7)
+## routes_tech_areas (7/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -585,7 +585,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/technician-areas/<int:area_id>` | ya |
 | POST | `/api/technician-areas/bulk` | ya |
 | GET | `/api/technician-areas/nodes` | ya |
-| GET | `/api/technician-areas/scope` | - |
+| GET | `/api/technician-areas/scope` | ya |
 | PUT | `/api/technician-areas/scope` | ya |
 
 ## routes_templates (8/8)

@@ -20,6 +20,7 @@ mod onus;
 mod pages;
 mod password;
 mod proxy;
+mod reads;
 mod session;
 mod snmp;
 mod web;

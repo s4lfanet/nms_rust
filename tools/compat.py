@@ -796,6 +796,18 @@ def ftth_tests(db):
         insert('incidents', node_type='odp', node_id=5, node_name='ODP-5', title='uji', status=status, cause=cause,
                opened_at=opened, acknowledged_at=acked, resolved_at=resolved, resolved_by=tech, peak_affected=4)
     db.commit()
+    for n in range(1, 25):
+        insert('ftth_otb_port', otb_id=otb, port_number=n, label='' if n % 2 else f'P{n}')
+    for n, port_name in ((1, f'gpon-olt_{full[2]}/{full[3]}/{full[4]}'), (2, ''), (3, 'xgei_1/3/1')):
+        insert('olt_pon_ports', olt_id=full[1], port_number=n, port_name=port_name, onu_count=n, onu_online=1)
+    insert('ftth_pon_port', olt_id=full[1], frame=1, slot=1, port=9, pon_name=f'gpon-olt_{full[2]}/{full[3]}/{full[4]}')
+    for vlan, label in ((200, 'dua'), (100, ''), (200, 'kembar')):
+        insert('onu_vlans', olt_id=full[1], vlan_id=vlan, vlan_name=label)
+    for kind, label in (('tcont', 'b'), ('tcont', 'A'), ('traffic', 't'), ('sla', 's'), ('lain', 'x')):
+        insert('speed_profiles', olt_id=full[1], profile_type=kind, name=label)
+    insert('olt_sync_status', olt_id=full[1], status='completed', progress=100, message='ok', onu_count=3,
+           started_at=at, completed_at=at, duration_seconds=12.5, sync_type='full', triggered_by='admin')
+    db.commit()
     port = 'olt_id=%d&port_name=gpon-olt_1/1/1' % full[1]
     views += ['/api/traffic/meta', '/api/metrics/history', f'/api/metrics/history?hours=72&onu_id={onu}',
               '/api/metrics/history?type=lain', '/api/template', '/api/tr069', '/api/ztp-config',
@@ -805,6 +817,11 @@ def ftth_tests(db):
              f'cores/otb/{otb}', 'cores/salah/1', f'cores/{core}/history', 'cores/99999/history', 'paths',
              'available-onus', 'available-onus?olt_id=901', 'tree',
              'stats', 'pon']
+    views += ['/api/search?q=', '/api/search?q=a']
+    views += [f'/api/ftth/otb/{otb}/ports', f'/api/ftth/pon/real/{full[1]}', '/api/ftth/pon/real/901',
+              f'/api/olt/{full[1]}/sync-status', '/api/olt/999999/sync-status', '/api/customization/columns',
+              '/api/ztp-options', '/api/ftth/budget-settings', '/api/technician-areas/scope',
+              '/api/alerts/history?page=99', '/api/alerts/history?type=%20offline%20&olt_id=0']
     return views + [f'/api/ftth/{p}' for p in paths] + [
         '/api/technician-areas', '/api/technician-areas/nodes', '/api/incidents', '/api/incidents?status=closed',
         '/api/incidents?status=all&limit=2', '/api/incidents?limit=0', f'/api/incidents/{one}',
@@ -815,6 +832,28 @@ def ftth_tests(db):
         '/api/notifications?type=unregister', '/api/notifications?type=general',
         f'/api/uptime/onu/{onu}', f'/api/uptime/onu/{onu}?range=1', '/api/uptime/olt/901',
         '/api/uptime/olt/901?range=2', '/api/uptime/olt/902', '/api/uptime/olt/903', f'/api/uptime/onu/{dead}', f'/api/uptime/onu/{dead}?range=3']
+
+
+def search_tests(db):
+    """Pencarian Python selalu galat (onu_id_str bukan kolom); hasil Rust diperiksa langsung."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    assert request(PY, 'GET', '/api/search?q=odp', cookie)[0] == 500
+
+    def results(query):
+        status, headers, data = request(RS, 'GET', '/api/search?q=' + query, cookie)
+        assert status == 200 and headers.get('x-nms-engine') == 'rust', (query, status, data)
+        return json.loads(data)['results']
+
+    assert [o['name'] for o in results('odp%20c')['odps']] == ['ODP C']
+    frame, slot, port, number = db.execute('SELECT frame, slot, port, onu_id FROM onus ORDER BY id LIMIT 1').fetchone()
+    found = results(f'{frame}/{slot}/{port}:{number}')['onus']
+    assert found and found[0]['type'] == 'onu', found
+    assert results('tidakada') == {}
+    assert results('ADMIN')['users'][0]['username'] == 'admin'
+    print('OK pencarian global (Rust; versi Python galat)')
 
 
 def same_pages(db, paths, user='admin', secret=('uji', 'admin', 'baru')):
@@ -947,8 +986,9 @@ def main():
         olt_tests(db, env)
         paths = ftth_tests(db)
         same_pages(db, paths)
+        search_tests(db)
         # Pengguna tanpa all_olt: notifikasi disaring menurut peran.
-        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p], 'kelola', ('uji', 'lihat', 'saja'))
+        same_pages(db, [p for p in paths if 'notifications' in p or '/detail' in p or '/snmp/devices' in p or '/system-config' in p or 'link-state' in p or 'search' in p or 'scope' in p], 'kelola', ('uji', 'lihat', 'saja'))
         action_tests(db)
         write_tests(db, env)
         verify_chain(source, env)

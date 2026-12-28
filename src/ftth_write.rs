@@ -6,6 +6,7 @@
 //! pesan galatnya. Hapus OTB/ODC yang masih punya anak tetap di Python (kaskade
 //! ORM berantai).
 
+use crate::ftth::export;
 use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
@@ -54,6 +55,8 @@ pub enum FtthWrite {
     MapConfig,
     Delete(Node, i64),
     DeleteOdpPort(i64),
+    SeedCoords(i64),
+    DeletePhoto(Node, i64, String),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -89,6 +92,10 @@ pub fn route(method: &Method, path: &str) -> Option<FtthWrite> {
         ("PUT", ["cores", kind, id, core]) => Core((*kind).to_string(), number(id)?, number(core)?),
         ("PUT", [kind, id]) => Update(node(kind)?, number(id)?),
         ("DELETE", ["odp-port", id]) => DeleteOdpPort(number(id)?),
+        ("POST", ["odp", id, "seed-onu-coords"]) => SeedCoords(number(id)?),
+        ("DELETE", ["photos", kind, id, name]) => {
+            DeletePhoto(node(kind)?, number(id)?, (*name).to_string())
+        }
         ("DELETE", [kind, id]) => Delete(node(kind)?, number(id)?),
         _ => return None,
     })
@@ -1623,6 +1630,96 @@ fn delete_odp_port(conn: &Connection, who: &Who, id: i64) -> Sql<Option<Reply>> 
     Ok(admin::ok(json!({"success": true})))
 }
 
+/// Salin posisi ODP ke ONU pelanggan yang belum punya koordinat.
+fn seed_coords(conn: &Connection, id: i64) -> Sql<Option<Reply>> {
+    let found: Option<(Option<f64>, Option<f64>)> = conn
+        .query_row(
+            "SELECT latitude, longitude FROM ftth_odp WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((Some(lat), Some(lng))) = found else {
+        return Ok(None);
+    };
+    if lat == 0.0 || lng == 0.0 {
+        return Ok(None);
+    }
+    let ports = conn
+        .prepare("SELECT onu_id, port_number FROM ftth_odp_port WHERE odp_id = ?1 ORDER BY id")?
+        .query_map([id], |r| {
+            Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
+        })?
+        .collect::<Sql<Vec<_>>>()?;
+    let round = |v: f64| format!("{v:.7}").parse::<f64>().unwrap_or(v);
+    let (mut updated, mut skipped) = (0, 0);
+    for (onu, port) in ports {
+        let Some(onu) = onu.filter(|o| *o != 0) else {
+            continue;
+        };
+        let at: Option<(Option<f64>, Option<f64>)> = conn
+            .query_row(
+                "SELECT latitude, longitude FROM onus WHERE id = ?1",
+                [onu],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some(at) = at else {
+            continue;
+        };
+        if matches!(at, (Some(a), Some(b)) if a != 0.0 && b != 0.0) {
+            skipped += 1;
+            continue;
+        }
+        let port = port.filter(|p| *p != 0).unwrap_or(1);
+        let angle = (port as f64 * 137.5).to_radians();
+        let radius = (15 + port.rem_euclid(3) * 10) as f64;
+        conn.execute(
+            "UPDATE onus SET latitude = ?1, longitude = ?2 WHERE id = ?3",
+            rusqlite::params![
+                round(lat + radius * angle.cos() / 111320.0),
+                round(lng + radius * angle.sin() / (111320.0 * lat.to_radians().cos())),
+                onu
+            ],
+        )?;
+        updated += 1;
+    }
+    let message = format!("{updated} lokasi pelanggan diisi dari posisi ODP");
+    Ok(admin::ok(
+        json!({"success": true, "updated": updated, "skipped": skipped,
+        "message": message}),
+    ))
+}
+
+/// Hapus satu foto node. Jawaban disusun sebelum berkas dihapus, supaya kasus
+/// yang harus dijawab Python belum mengubah apa pun.
+fn delete_photo(cfg: &Config, node: Node, id: i64, name: &str) -> Option<Reply> {
+    if !export::photo_name(name) {
+        return None;
+    }
+    let file = cfg
+        .instance
+        .join("ftth_photos")
+        .join(node.name())
+        .join(id.to_string())
+        .join(name);
+    if !file.is_file() {
+        return None;
+    }
+    let mut left = export::photos(&cfg.instance, node.name(), id)?;
+    left.retain(|p| p["name"] != name);
+    std::fs::remove_file(file).ok()?;
+    admin::saved(
+        json!({"success": true, "photos": left}),
+        Note {
+            action: "ftth_photo_delete",
+            category: "ftth",
+            target: format!("{}:{id}", node.name()),
+            detail: name.to_string(),
+        },
+    )
+}
+
 fn delete_node(conn: &Connection, who: &Who, node: Node, id: i64) -> Sql<Option<Reply>> {
     let table = format!("ftth_{}", node.name());
     if !any(conn, &format!("SELECT 1 FROM {table} WHERE id = ?1"), id)? {
@@ -1719,6 +1816,8 @@ pub fn run(
         MapConfig => map_config(&tx, cfg, data)?,
         Delete(node, id) => delete_node(&tx, &who, node, id)?,
         DeleteOdpPort(id) => delete_odp_port(&tx, &who, id)?,
+        SeedCoords(id) => seed_coords(&tx, id)?,
+        DeletePhoto(node, id, ref name) => delete_photo(cfg, node, id, name),
     };
     // Tanpa jawaban = dibatalkan (drop), Python yang mengerjakan.
     if reply.is_some() {

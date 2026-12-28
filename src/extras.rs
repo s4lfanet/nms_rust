@@ -38,6 +38,8 @@ pub enum Extra {
     DnsDomain(i64),
     CreateToken,
     RevokeToken(i64),
+    AutoBackup(i64),
+    BackupAuto,
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -67,12 +69,103 @@ pub fn route(method: &Method, path: &str) -> Option<Extra> {
         ("POST", ["incidents", id, "status"]) => IncidentStatus(number(id)?),
         ("POST", ["push", "subscribe"]) => PushSubscribe,
         ("POST", ["push", "unsubscribe"]) => PushUnsubscribe,
+        ("PUT", ["olt", olt, "auto-backup"]) => AutoBackup(number(olt)?),
+        ("PUT", ["system", "backup-auto"]) => BackupAuto,
         ("DELETE", ["olt", olt, "backup", id]) => DeleteBackup(number(olt)?, number(id)?),
         ("PUT", ["dnsmon", "domains", id]) => DnsDomain(number(id)?),
         ("POST", ["v1", "tokens"]) => CreateToken,
         ("POST", ["v1", "tokens", id, "revoke"]) => RevokeToken(number(id)?),
         _ => return None,
     })
+}
+
+/// int(str) Python untuk bentuk yang lazim saja.
+fn hhmm(text: &str) -> Option<String> {
+    let Some((hour, rest)) = text.split_once(':') else {
+        return Some(String::new());
+    };
+    let minute = rest.split(':').next().unwrap_or("");
+    let plain = |p: &str| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit());
+    if !plain(hour) || !plain(minute) {
+        return None;
+    }
+    let (h, m): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
+    Some(if h <= 23 && m <= 59 {
+        format!("{h:02}:{m:02}")
+    } else {
+        String::new()
+    })
+}
+
+fn auto_backup(conn: &mut Connection, id: i64, data: &Data) -> Sql<Option<Reply>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let found: Option<String> = tx
+        .query_row("SELECT name FROM olts WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?;
+    let Some(name) = found else {
+        return Ok(None);
+    };
+    let set = |column: &str, value: rusqlite::types::Value| {
+        // `column` konstanta dari fungsi ini.
+        let sql = format!("UPDATE olts SET {column} = ?1 WHERE id = ?2");
+        tx.execute(&sql, params![value, id]).map(|_| ())
+    };
+    if let Some(v) = data.get("enabled") {
+        let Some(v) = v.as_bool() else {
+            return Ok(None);
+        };
+        set("auto_backup_enabled", i64::from(v).into())?;
+    }
+    if let Some(v) = data.get("interval") {
+        let Some(v) = v.as_i64() else {
+            return Ok(None);
+        };
+        set("auto_backup_interval", v.max(1).into())?;
+    }
+    if let Some(v) = data.get("unit") {
+        let unit = match v.as_str() {
+            Some("days") => "days",
+            _ => "hours",
+        };
+        set("auto_backup_unit", unit.to_string().into())?;
+    }
+    if let Some(v) = data.get("time") {
+        let Some(time) = v.as_str().and_then(|s| hhmm(s.trim())) else {
+            return Ok(None);
+        };
+        set("auto_backup_time", time.into())?;
+    }
+    let (enabled, interval, unit, at): (Option<i64>, Option<i64>, Option<String>, Option<String>) =
+        tx.query_row(
+            "SELECT auto_backup_enabled, auto_backup_interval, auto_backup_unit,
+                    auto_backup_time FROM olts WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+    // Nilai kosong di database membuat Python menjawab lain.
+    let (Some(interval), Some(unit)) = (interval, unit.filter(|u| !u.is_empty())) else {
+        return Ok(None);
+    };
+    tx.commit()?;
+    let word = if enabled.unwrap_or(0) != 0 {
+        "enabled"
+    } else {
+        "disabled"
+    };
+    let mut detail = format!(
+        "Auto-backup {word}, interval={interval}{}",
+        unit.chars().take(1).collect::<String>()
+    );
+    if let Some(at) = at.as_deref().filter(|a| !a.is_empty()) {
+        detail += &format!(", time={at}");
+    }
+    let body = json!({"success": true, "message": format!("Auto-backup {word}"),
+        "auto_backup_enabled": enabled.map(|v| v != 0), "auto_backup_interval": interval,
+        "auto_backup_unit": unit, "auto_backup_time": at});
+    Ok(admin::saved(
+        body,
+        note("toggle_auto_backup", "olt", &name, detail),
+    ))
 }
 
 /// json.dumps Python (pemisah bawaan, ensure_ascii). None = bentuk yang
@@ -696,14 +789,13 @@ pub fn run(
     let permission = match extra {
         ResetColumns | SaveColumns | SignalFilter | RxColors => Some("customization"),
         Ztp | CreatePath | UpdatePath(_) | DeletePath(_) | DeletePon(_) | OtbPort(_)
-        | DeleteBackup(..) | DnsDomain(_) => Some("settings_ip_olts"),
+        | DeleteBackup(..) | DnsDomain(_) | AutoBackup(_) => Some("settings_ip_olts"),
         MapLock(_) => Some("configure_onu"),
         CreateToken | RevokeToken(_) => Some("manage_api_tokens"),
-        SystemConfig | IncidentNote(_) | IncidentStatus(_) | PushSubscribe | PushUnsubscribe => {
-            None
-        }
+        BackupAuto | SystemConfig | IncidentNote(_) | IncidentStatus(_) | PushSubscribe
+        | PushUnsubscribe => None,
     };
-    if permission.is_some_and(|p| !me.has(p)) {
+    if permission.is_some_and(|p| !me.has(p)) || (extra == BackupAuto && !me.super_admin) {
         return Ok(None);
     }
     if matches!(extra, Ztp | MapLock(_) | DeleteBackup(..)) && !data.values().all(clean) {
@@ -711,6 +803,14 @@ pub fn run(
     }
     Ok(match extra {
         SystemConfig => system_config(conn, me, data)?,
+        AutoBackup(id) => auto_backup(conn, id, data)?,
+        BackupAuto => {
+            let Some(enabled) = data.get("enabled").and_then(Value::as_bool) else {
+                return Ok(None);
+            };
+            set_config(conn, "db_backup_auto", if enabled { "1" } else { "0" })?;
+            admin::ok(json!({"success": true, "auto_enabled": enabled}))
+        }
         Ztp => ztp(conn, data)?,
         SignalFilter => signal_filter(conn, data)?,
         RxColors => rx_colors(conn, data)?,

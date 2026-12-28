@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-220 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+224 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (52/59)
+## routes_ftth (54/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -196,7 +196,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/ftth/odp/<int:odp_id>` | ya |
 | PUT | `/api/ftth/odp/<int:odp_id>` | ya |
 | GET | `/api/ftth/odp/<int:odp_id>/ports` | ya |
-| POST | `/api/ftth/odp/<int:odp_id>/seed-onu-coords` | - |
+| POST | `/api/ftth/odp/<int:odp_id>/seed-onu-coords` | ya |
 | GET | `/api/ftth/otb` | ya |
 | POST | `/api/ftth/otb` | ya |
 | PUT | `/api/ftth/otb-port/<int:port_id>` | ya |
@@ -210,7 +210,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/ftth/paths/<int:path_id>` | ya |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>` | ya |
 | POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
-| DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
+| DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | ya |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
 | GET | `/api/ftth/pon` | ya |
 | POST | `/api/ftth/pon` | ya |
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (4/39)
+## routes_olt_settings (5/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -383,7 +383,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/olt/<int:olt_id>` | - |
 | GET | `/api/olt/<int:olt_id>` | ya |
 | PUT | `/api/olt/<int:olt_id>` | - |
-| PUT | `/api/olt/<int:olt_id>/auto-backup` | - |
+| PUT | `/api/olt/<int:olt_id>/auto-backup` | ya |
 | POST | `/api/olt/<int:olt_id>/backup-config` | - |
 | POST | `/api/olt/<int:olt_id>/backup-save` | - |
 | DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | ya |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (14/29)
+## routes_system (15/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -560,7 +560,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/ip-lookup/settings` | ya |
 | GET | `/api/system-config` | ya |
 | PUT | `/api/system-config` | ya |
-| PUT | `/api/system/backup-auto` | - |
+| PUT | `/api/system/backup-auto` | ya |
 | POST | `/api/system/backup-db` | - |
 | DELETE | `/api/system/backups/<filename>` | - |
 | GET | `/api/system/backups/<filename>` | - |

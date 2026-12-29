@@ -17,6 +17,7 @@ const SIDE_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
 pub enum Files {
     DeleteBackup(String),
     Cleanup,
+    ResetLogo,
 }
 
 /// Nama yang butuh decoding URL atau aneh lainnya diteruskan ke Python.
@@ -30,6 +31,9 @@ fn is_backup(name: &str) -> bool {
 }
 
 pub fn route(method: &Method, path: &str) -> Option<Files> {
+    if path == "/api/profile/logo" {
+        return (method == Method::DELETE).then_some(Files::ResetLogo);
+    }
     let name = path.strip_prefix("/api/system/backups/")?;
     match method.as_str() {
         "POST" if name == "cleanup" => Some(Files::Cleanup),
@@ -86,12 +90,47 @@ fn note(action: &'static str, detail: String) -> Note {
     }
 }
 
-pub fn run(cfg: &Config, me: &Me, files: Files, data: &Map<String, Value>) -> Sql<Option<Reply>> {
+/// Hapus berkas logo dan ikon turunannya (gagal hapus diabaikan, sama seperti Python).
+fn clear_logo(uploads: &Path) {
+    if let Ok(entries) = std::fs::read_dir(uploads) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("company-logo.")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(uploads.join("pwa"));
+}
+
+pub fn run(
+    conn: &Connection,
+    cfg: &Config,
+    me: &Me,
+    files: Files,
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
     if !me.super_admin {
         return Ok(None);
     }
     let dir = folder(cfg);
     Ok(match files {
+        Files::ResetLogo => {
+            clear_logo(&cfg.assets.join("uploads"));
+            conn.execute("DELETE FROM system_config WHERE key = 'nms_logo_url'", [])?;
+            admin::saved(
+                json!({"success": true}),
+                Note {
+                    action: "logo_reset",
+                    category: "general",
+                    target: "branding".into(),
+                    detail: "Reset to default logo".into(),
+                },
+            )
+        }
         Files::DeleteBackup(name) => delete(&dir, &name).and_then(|freed| {
             admin::saved(
                 json!({"success": true, "freed_bytes": freed}),

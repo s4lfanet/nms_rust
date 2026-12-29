@@ -106,7 +106,7 @@ pub async fn handle(
         let data = data.cloned().unwrap_or_default();
         match write {
             Write::Extra(extra) => extras::run(conn, me, extra, &data, &agent),
-            Write::Files(write) => files::run(&cfg, me, write, &data),
+            Write::Files(write) => files::run(conn, &cfg, me, write, &data),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
             Write::Acs(write) => acs::run(conn, &cfg, me, write, &data),
             Write::Dd(write) => dd::run(conn, me, write, &data),

@@ -1,5 +1,5 @@
 //! Klien RouterOS (routeros_client.py): API biner (8728/8729) dan REST v7.
-//! Hanya yang dipakai pemantau: login dan ping.
+//! Hanya yang dipakai pemantau: login, ping, dan print (baca-saja).
 
 use super::net::{self, Stream};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -172,11 +172,12 @@ fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn rest_ping(
+fn rest(
     router: &Router,
     timeout: Duration,
-    address: &str,
-    count: u32,
+    method: &str,
+    path: &str,
+    body: &str,
 ) -> io::Result<Vec<Row>> {
     let tcp = net::connect(&router.host, router.port, timeout)?;
     let mut stream: Box<dyn Stream> = if router.ssl {
@@ -184,7 +185,6 @@ fn rest_ping(
     } else {
         Box::new(tcp)
     };
-    let body = json!({"address": address, "count": count.to_string()}).to_string();
     let auth = if router.user.is_empty() {
         String::new()
     } else {
@@ -193,7 +193,7 @@ fn rest_ping(
     };
     write!(
         stream,
-        "POST /rest/ping HTTP/1.1\r\nHost: {}\r\n{auth}Content-Type: application/json\r\n\
+        "{method} /rest/{path} HTTP/1.1\r\nHost: {}\r\n{auth}Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         router.host,
         body.len()
@@ -317,6 +317,14 @@ impl<'a> Client<'a> {
         Ok(Client::Api(stream))
     }
 
+    /// Baca satu menu, mis. "ppp/active".
+    pub fn print(&mut self, path: &str) -> io::Result<Vec<HashMap<String, String>>> {
+        match self {
+            Client::Api(stream) => talk(stream.as_mut(), &[&format!("/{path}/print")]),
+            Client::Rest(router, timeout) => rest(router, *timeout, "GET", path, ""),
+        }
+    }
+
     pub fn ping(&mut self, address: &str, count: u32) -> io::Result<Ping> {
         let rows = match self {
             Client::Api(stream) => talk(
@@ -327,7 +335,10 @@ impl<'a> Client<'a> {
                     &format!("=count={count}"),
                 ],
             )?,
-            Client::Rest(router, timeout) => rest_ping(router, *timeout, address, count)?,
+            Client::Rest(router, timeout) => {
+                let body = json!({"address": address, "count": count.to_string()}).to_string();
+                rest(router, *timeout, "POST", "ping", &body)?
+            }
         };
         Ok(summarize(&rows))
     }

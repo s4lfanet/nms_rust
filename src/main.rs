@@ -178,6 +178,16 @@ async fn main() {
         }
         return;
     }
+    if std::env::args().any(|a| a == "--pppoe-cycle") {
+        match poll::pppoe_once(&cfg) {
+            Ok((ok, all)) => println!("pppoe: {ok} dari {all} MikroTik terbaca"),
+            Err(e) => {
+                eprintln!("pppoe gagal: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let listener = match tokio::net::TcpListener::bind(cfg.listen).await {
         Ok(l) => l,
         Err(e) => {

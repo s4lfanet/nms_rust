@@ -2,6 +2,7 @@
 //! masih menjalankan pemantau yang sama, menyalakannya berarti bekerja dobel.
 //! Nyalakan dengan NMS_RUST_POLLERS=downdetector di backend/.env.
 
+mod anomaly;
 mod dd;
 mod net;
 mod pppoe;
@@ -63,6 +64,20 @@ fn rx_history(cfg: &Config) {
     }
 }
 
+fn rx_anomaly(cfg: &Config) {
+    let Some(path) = cfg.sqlite.clone() else {
+        eprintln!("rxanomaly: hanya untuk SQLite");
+        return;
+    };
+    std::thread::sleep(Duration::from_secs(25));
+    loop {
+        if let Err(e) = anomaly::detect(&path) {
+            eprintln!("rxanomaly: gagal: {e}");
+        }
+        std::thread::sleep(Duration::from_secs(15 * 60));
+    }
+}
+
 fn link_state(cfg: &Config) {
     let Some(path) = cfg.sqlite.clone() else {
         eprintln!("pppoe: hanya untuk SQLite");
@@ -95,6 +110,7 @@ pub fn start(cfg: &Arc<Config>, names: &str) {
             "downdetector" => down_detector,
             "rxhistory" => rx_history,
             "pppoe" => link_state,
+            "rxanomaly" => rx_anomaly,
             _ => {
                 eprintln!("NMS_RUST_POLLERS: '{name}' tidak dikenal");
                 continue;
@@ -110,6 +126,12 @@ pub fn start(cfg: &Arc<Config>, names: &str) {
 pub fn rx_once(cfg: &Config) -> Result<(usize, usize), String> {
     let path = cfg.sqlite.clone().ok_or("hanya untuk SQLite")?;
     rx::maintain(&path).map_err(|e| e.to_string())
+}
+
+/// Satu deteksi anomali lalu keluar (untuk uji).
+pub fn anomaly_once(cfg: &Config) -> Result<(usize, usize), String> {
+    let path = cfg.sqlite.clone().ok_or("hanya untuk SQLite")?;
+    anomaly::detect(&path).map_err(|e| e.to_string())
 }
 
 /// Satu siklus PPPoE lalu keluar (untuk uji).

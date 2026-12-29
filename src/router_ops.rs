@@ -6,9 +6,14 @@
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
-    db, olt,
-    poll::routeros::{Client, Router},
+    db, misc, olt,
+    poll::{
+        pppoe,
+        routeros::{Client, Router},
+    },
 };
+
+mod match_mac;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs, UdpSocket};
@@ -25,23 +30,31 @@ pub enum RouterOp {
     Test(i64),
     Block,
     Unblock,
+    MacApply,
+    Ping(i64),
+    VpsTest,
 }
 
 pub fn route(method: &str, path: &str) -> Option<RouterOp> {
     if method != "POST" {
         return None;
     }
+    let number = |id: &str| {
+        let digits = !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| id.parse::<i64>().ok()).flatten()
+    };
+    if path == "/api/vps-routes/test" {
+        return Some(RouterOp::VpsTest);
+    }
+    if let Some(rest) = path.strip_prefix("/api/onu/") {
+        return number(rest.strip_suffix("/ping")?).map(RouterOp::Ping);
+    }
     let rest = path.strip_prefix("/api/mikrotik/")?;
     match rest {
         "security/block" => Some(RouterOp::Block),
         "security/unblock" => Some(RouterOp::Unblock),
-        _ => {
-            let id = rest.strip_suffix("/test")?;
-            let numeric = !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit());
-            numeric
-                .then(|| id.parse().ok().map(RouterOp::Test))
-                .flatten()
-        }
+        "mac-match" => Some(RouterOp::MacApply),
+        _ => number(rest.strip_suffix("/test")?).map(RouterOp::Test),
     }
 }
 
@@ -115,6 +128,32 @@ pub fn blocked(conn: &Connection, cfg: &Config) -> Sql<Option<Value>> {
     Ok(Some(json!({
         "success": true, "blocked": out, "errors": [], "drop_rule_command": DROP_RULE,
     })))
+}
+
+/// GET /api/mikrotik/mac-match
+pub fn mac_preview(conn: &Connection, cfg: &Config, query: Option<&str>) -> Sql<Option<Value>> {
+    match_mac::preview(conn, cfg, query)
+}
+
+fn ping_onu(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<Reply>> {
+    let Some((source, ip, ping)) = pppoe::ping_client(conn, cfg, onu)? else {
+        return Ok(None);
+    };
+    let found = olt::rows(conn, &format!("{} WHERE onu_id = ?1", misc::LINK), [onu])?;
+    let Some(row) = found.into_iter().next() else {
+        return Ok(None);
+    };
+    let state = misc::link(row).1;
+    Ok(admin::ok(json!({
+        "success": true, "source": source, "ip": ip, "ping": ping, "state": state,
+    })))
+}
+
+fn vps_test(data: &Map<String, Value>) -> Option<Reply> {
+    let ip = data.get("ip")?.as_str()?.trim();
+    ip.parse::<Ipv4Addr>().ok()?;
+    let (ping, reachable) = pppoe::test_from_vps(ip)?;
+    admin::ok(json!({"success": true, "ip": ip, "ping": ping, "reachable": reachable}))
 }
 
 /// IPv4 yang jelas publik; rentang khusus dan bentuk lain diserahkan ke Python.
@@ -330,10 +369,20 @@ pub fn run(
     op: &RouterOp,
     data: &Map<String, Value>,
 ) -> Sql<Option<Reply>> {
-    if !me.has("settings_ip_olts") {
+    let allowed = match op {
+        RouterOp::Ping(_) => me.has("view_onus"),
+        RouterOp::VpsTest => me.super_admin,
+        // Izinnya diperiksa di match_mac::apply.
+        RouterOp::MacApply => true,
+        _ => me.has("settings_ip_olts"),
+    };
+    if !allowed {
         return Ok(None);
     }
     match op {
+        RouterOp::MacApply => match_mac::apply(conn, me, data),
+        RouterOp::Ping(onu) => ping_onu(conn, cfg, *onu),
+        RouterOp::VpsTest => Ok(vps_test(data)),
         RouterOp::Test(id) => test(conn, cfg, *id),
         RouterOp::Block => block(conn, cfg, me, data),
         RouterOp::Unblock => unblock(conn, cfg, data),

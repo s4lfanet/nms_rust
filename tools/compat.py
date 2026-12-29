@@ -1162,7 +1162,7 @@ def router_ops_tests(db, env):
     """Tes koneksi, blokir, dan buka blokir ke router tiruan (REST): sama dengan Python."""
     import threading
 
-    state = {'list': [], 'next': 1, 'calls': []}
+    state = {'list': [], 'next': 1, 'calls': [], 'sessions': [{'name': 'a'}, {'name': 'b'}]}
 
     class Router(http.server.BaseHTTPRequestHandler):
         def reply(self, data, code=200):
@@ -1178,7 +1178,7 @@ def router_ops_tests(db, env):
             if path == 'system/identity':
                 return self.reply({'name': 'R-uji'})
             if path == 'ppp/active':
-                return self.reply([{'name': 'a'}, {'name': 'b'}])
+                return self.reply(state['sessions'])
             if path == 'ip/firewall/address-list':
                 return self.reply(state['list'])
             if path == 'ip/firewall/filter':
@@ -1192,6 +1192,12 @@ def router_ops_tests(db, env):
             state['list'].append(entry)
             state['calls'].append(('add', entry['list'], entry['address'], entry['timeout'], entry['comment']))
             self.reply(entry)
+
+        def do_POST(self):
+            asked = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            state['calls'].append(('ping', asked['address'], str(asked['count'])))
+            self.reply([{'seq': '0', 'time': '200ms', 'sent': '1', 'received': '1', 'packet-loss': '0',
+                         'avg-rtt': '200ms'}])
 
         def do_DELETE(self):
             key = self.path.rsplit('/', 1)[1]
@@ -1251,6 +1257,67 @@ def router_ops_tests(db, env):
     for a, b in zip(python[0], rust[0]):
         assert a == b, ('router', a, b)
     assert python[1:] == rust[1:], ('router', python[1:], rust[1:])
+    onus_before = db.execute('SELECT * FROM onus ORDER BY id').fetchall()
+    olts_before = db.execute('SELECT id, vendor FROM olts').fetchall()
+    links_before = db.execute('SELECT * FROM onu_link_states').fetchall()
+    ids = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 3')]
+    db.execute("UPDATE olts SET vendor = 'hioso'")
+    for i, onu in enumerate(ids):
+        db.execute('UPDATE onus SET serial_number = ? WHERE id = ?', (f'AABBCC0000{50 + i * 16:02d}', onu))
+    state['sessions'] = [
+        {'name': 'satu@uji', 'caller-id': 'AA:BB:CC:00:00:51', 'address': '10.0.0.1', 'uptime': '1h'},
+        {'name': 'dua@uji', 'caller-id': 'AA:BB:CC:00:00:42', 'address': '10.0.0.2'},
+        {'name': 'tiga@uji', 'caller-id': 'bukan mac'}]
+
+    def mac_and_ping(port):
+        db.execute('DELETE FROM onu_link_states')
+        db.execute('INSERT INTO onu_link_states (onu_id, mikrotik_id, pppoe_user, pppoe_ip, session_up,'
+                   " link_state, fail_count) VALUES (?, ?, 'satu@uji', '10.0.0.1', 1, 'ok', 0)", (ids[0], dev))
+        for i, onu in enumerate(ids):
+            db.execute("UPDATE onus SET name = '', pppoe = ? WHERE id = ?", (None if i else 'lama@uji', onu))
+        db.commit()
+        state['calls'] = []
+        mark = last_log(db)
+        out = []
+
+        def call(method, path, body=None, native=True):
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:400])
+            got = json.loads(data)
+            for key in ('checked_at', 'ping_checked_at'):
+                if got.get('state', {}).get(key):
+                    got['state'][key] = 'ada'
+            out.append((method, path, status, got))
+
+        for query in ('', '?strip=1', '?offset=4&unnamed=0', '?strip=3&unnamed=1'):
+            call('GET', '/api/mikrotik/mac-match' + query)
+        call('POST', '/api/mikrotik/mac-match', {'pairs': [
+            {'onu_id': ids[0], 'name': ' satu@uji '}, {'onu_id': ids[1], 'name': 'dua@uji'},
+            {'onu_id': ids[2], 'name': 'spasi salah'}, {'onu_id': 999999, 'name': 'x'}]})
+        call('POST', '/api/mikrotik/mac-match', {'pairs': 'x'}, native=False)
+        call('POST', f'/api/onu/{ids[0]}/ping')
+        call('POST', f'/api/onu/{ids[1]}/ping', native=False)
+        call('POST', '/api/vps-routes/test', {'ip': 'bukan'}, native=False)
+        names = db.execute('SELECT name, pppoe FROM onus ORDER BY id').fetchall()
+        link = db.execute('SELECT link_state, fail_count, rtt_ms, loss_pct FROM onu_link_states').fetchall()
+        return out, state['calls'], names, link, log_rows(db, mark)
+
+    python, rust = mac_and_ping(PY), mac_and_ping(RS)
+    for a, b in zip(python[0], rust[0]):
+        assert a == b, ('mac', a, b)
+    assert python[1:] == rust[1:], ('mac', python[1:], rust[1:])
+    assert rust[0][2][3]['matches'], rust[0][2]
+    db.execute('DELETE FROM onu_link_states')
+    for row in links_before:
+        db.execute(f"INSERT INTO onu_link_states VALUES ({', '.join('?' * len(row))})", tuple(row))
+    for row in onus_before:
+        keys = [c[1] for c in db.execute('PRAGMA table_info(onus)')]
+        db.execute(f"UPDATE onus SET {', '.join(k + ' = ?' for k in keys[1:])} WHERE id = ?",
+                   tuple(row)[1:] + (row[0],))
+    for olt_id, vendor in olts_before:
+        db.execute('UPDATE olts SET vendor = ? WHERE id = ?', (vendor, olt_id))
+    print('OK sama pencocokan MAC dan ping ONU')
     web.shutdown()
     db.execute('DELETE FROM mt_sec_events WHERE device_id = ?', (dev,))
     db.execute('DELETE FROM mikrotik_devices')

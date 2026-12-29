@@ -1458,6 +1458,32 @@ def olt_delete_tests(db, env):
     for body in ({}, {'card': 7, 'pon': 3}, {'onu_id_mode': 'manual', 'onu_id_value': 128},
                  {'card': 2, 'onu_id_mode': 'manual'}):
         both('POST', f'/api/onu/{onu}/move', body)
+    # Ubah OLT: kolom sama, sandi/community tersimpan terenkripsi, *** tidak mengganti.
+    secret = '-'.join(('uji', 'olt', 'baru'))
+    edit = {'name': 'OLT ubah', 'ip_address': '10.9.9.9', 'snmp_port': 1161, 'telnet_enabled': False,
+            'monitoring_enabled': True, 'polling_interval': 600, 'cli_username': 'op', 'asing': 'x',
+            'cli_password': secret, 'snmp_community': '***abc', 'snmp_community_write': ''}
+    columns = ('name, ip_address, snmp_port, telnet_enabled, monitoring_enabled, polling_interval, cli_username,'
+               ' snmp_community, snmp_community_write')
+    seen = []
+    for port in (PY, RS):
+        db.execute("UPDATE olts SET name = 'lama', cli_password = '' WHERE id = ?", (olt,))
+        db.commit()
+        status, headers, data = request(port, 'PUT', f'/api/olt/{olt}', cookie, body=edit,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200, (port, data[:300])
+        assert port == PY or headers.get('x-nms-engine') == 'rust', data[:300]
+        row = tuple(db.execute(f'SELECT {columns} FROM olts WHERE id = ?', (olt,)).fetchone())
+        stored = db.execute('SELECT cli_password FROM olts WHERE id = ?', (olt,)).fetchone()[0]
+        assert stored and secret not in stored, stored[:20]
+        note = tuple(db.execute('SELECT action, category, target, detail FROM action_logs ORDER BY id DESC LIMIT 1').fetchone())
+        db.commit()
+        seen.append((json.loads(data), row, note))
+        total += 1
+    assert seen[0] == seen[1], seen
+    status, headers, _ = request(RS, 'PUT', f'/api/olt/{olt}', cookie, body={'snmp_port': 'abc'},
+                                 headers={'X-Requested-With': 'x'})
+    assert headers.get('x-nms-engine') != 'rust', status
     both('DELETE', f'/api/olt/{olt}')
     restore(before)
     print(f'OK sama pindah ONU dan hapus OLT ({total} permintaan)')

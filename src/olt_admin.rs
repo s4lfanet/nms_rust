@@ -1,12 +1,13 @@
-//! Hapus OLT beserta datanya, dan pindah ONU (hanya database). Data tidak ada,
+//! Ubah atau hapus OLT, dan pindah ONU (hanya database). Data tidak ada,
 //! isian tidak lazim, atau target penuh → `None` (Python, belum ada yang diubah).
 
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
     files::remove_images,
+    olt,
 };
-use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
+use rusqlite::{params, types::Value as Sqlite, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
@@ -14,6 +15,7 @@ use std::collections::HashSet;
 pub enum OltOp {
     Delete(i64),
     Move(i64),
+    Update(i64),
 }
 
 pub fn route(method: &str, path: &str) -> Option<OltOp> {
@@ -22,6 +24,7 @@ pub fn route(method: &str, path: &str) -> Option<OltOp> {
         digits.then(|| id.parse::<i64>().ok()).flatten()
     };
     match method {
+        "PUT" => number(path.strip_prefix("/api/olt/")?).map(OltOp::Update),
         "DELETE" => number(path.strip_prefix("/api/olt/")?).map(OltOp::Delete),
         "POST" => {
             let id = path.strip_prefix("/api/onu/")?.strip_suffix("/move")?;
@@ -179,6 +182,79 @@ fn move_onu(conn: &Connection, onu: i64, data: &Map<String, Value>) -> Sql<Optio
     ))
 }
 
+/// Nilai isian sesuai tipe kolom; tipe lain ditangani Python.
+fn column(cfg: &Config, key: &str, value: &Value) -> Option<Option<Sqlite>> {
+    let kept = match key {
+        "name" | "ip_address" | "model" | "vendor" | "cli_username" => {
+            Sqlite::Text(value.as_str()?.to_string())
+        }
+        "snmp_port" | "telnet_port" | "web_port" | "ssh_port" | "polling_interval" => {
+            Sqlite::Integer(value.as_i64()?)
+        }
+        "telnet_enabled" | "ssh_enabled" | "monitoring_enabled" => {
+            Sqlite::Integer(value.as_bool()?.into())
+        }
+        // Kosong atau masih tersamar (***) berarti tidak diganti.
+        "cli_password" | "snmp_community" | "snmp_community_write" => match value {
+            Value::Null => return Some(None),
+            Value::String(text) if text.is_empty() || text.starts_with("***") => return Some(None),
+            _ => Sqlite::Text(olt::encrypt(cfg, value.as_str()?)?),
+        },
+        _ => return Some(None),
+    };
+    Some(Some(kept))
+}
+
+fn update(
+    conn: &Connection,
+    cfg: &Config,
+    olt: i64,
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
+    let plain = |key: &String| key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let found: Option<Option<String>> = conn
+        .query_row("SELECT name FROM olts WHERE id = ?1", [olt], |r| r.get(0))
+        .optional()?;
+    let Some(Some(mut name)) = found else {
+        return Ok(None);
+    };
+    if !data.keys().all(plain) {
+        return Ok(None);
+    }
+    // Semua isian diperiksa dulu, baru ditulis.
+    let mut changes = Vec::new();
+    for (key, value) in data {
+        let Some(change) = column(cfg, key, value) else {
+            return Ok(None);
+        };
+        if let Some(kept) = change {
+            if let ("name", Sqlite::Text(text)) = (key.as_str(), &kept) {
+                name.clone_from(text);
+            }
+            changes.push((key, kept));
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    for (key, value) in changes {
+        // `key` hanya nama kolom yang dikenali `column`.
+        tx.execute(
+            &format!("UPDATE olts SET {key} = ?1 WHERE id = ?2"),
+            params![value, olt],
+        )?;
+    }
+    tx.commit()?;
+    let fields: Vec<String> = data.keys().map(|k| format!("'{k}'")).collect();
+    Ok(admin::saved(
+        json!({"success": true, "id": olt}),
+        Note {
+            action: "olt_update",
+            category: "olt",
+            detail: format!("Updated OLT {name} — fields: [{}]", fields.join(", ")),
+            target: name,
+        },
+    ))
+}
+
 pub fn run(
     conn: &Connection,
     cfg: &Config,
@@ -189,6 +265,7 @@ pub fn run(
     match op {
         OltOp::Delete(olt) if me.has("settings_ip_olts") => delete(conn, cfg, olt),
         OltOp::Move(onu) if me.has("configure_onu") => move_onu(conn, onu, data),
+        OltOp::Update(olt) if me.has("settings_ip_olts") => update(conn, cfg, olt, data),
         _ => Ok(None),
     }
 }

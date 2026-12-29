@@ -1,14 +1,16 @@
-//! Tambah/hapus community SNMP dan user CLI di OLT (mengubah konfigurasi OLT).
+//! Perintah ke OLT yang mengubah sesuatu: community SNMP, user CLI, simpan
+//! konfigurasi ke startup, dan backup running-config ke database.
 //! Hanya dengan `NMS_RUST_TELNET=1`. Isian tidak lazim atau login gagal → `None`
 //! (Python). Setelah perintah perubahan terkirim, tidak pernah jatuh ke Python.
 
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
+    db,
     onu_cli::olt_cli,
     telnet::Telnet,
 };
-use rusqlite::{Connection, OptionalExtension, Result as Sql};
+use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -17,9 +19,16 @@ pub enum OltCmd {
     DeleteCommunity(i64),
     AddUser(i64),
     DeleteUser(i64),
+    WriteConfig(i64),
+    BackupSave(i64),
 }
 
 impl OltCmd {
+    /// Tombol tanpa isian: body JSON tidak disyaratkan.
+    pub fn bodyless(self) -> bool {
+        matches!(self, Self::WriteConfig(_) | Self::BackupSave(_))
+    }
+
     pub fn is_delete(self) -> bool {
         matches!(self, Self::DeleteCommunity(_) | Self::DeleteUser(_))
     }
@@ -29,7 +38,9 @@ impl OltCmd {
             Self::AddCommunity(id)
             | Self::DeleteCommunity(id)
             | Self::AddUser(id)
-            | Self::DeleteUser(id) => id,
+            | Self::DeleteUser(id)
+            | Self::WriteConfig(id)
+            | Self::BackupSave(id) => id,
         }
     }
 }
@@ -43,6 +54,8 @@ pub fn route(method: &str, path: &str) -> Option<OltCmd> {
         ("DELETE", "snmp-communities") => OltCmd::DeleteCommunity(id),
         ("POST", "cli-users") => OltCmd::AddUser(id),
         ("DELETE", "cli-users") => OltCmd::DeleteUser(id),
+        ("POST", "write-config") => OltCmd::WriteConfig(id),
+        ("POST", "backup-save") => OltCmd::BackupSave(id),
         _ => return None,
     })
 }
@@ -71,6 +84,7 @@ fn plan(op: OltCmd, data: &Map<String, Value>) -> Option<Plan> {
         detail,
     };
     Some(match op {
+        OltCmd::WriteConfig(_) | OltCmd::BackupSave(_) => return None,
         OltCmd::AddCommunity(_) => {
             let name = text(data, "community")?;
             let access = match data.get("access") {
@@ -139,6 +153,63 @@ fn apply(tn: &mut Telnet, plan: &Plan, log: &mut Vec<String>) -> Result<(), &'st
     Ok(())
 }
 
+/// `write`: sekali terkirim, jawabannya selalu dari sini.
+fn write_config(mut tn: Telnet, name: String) -> Option<Reply> {
+    let fail = |message: String| admin::ok(json!({"success": false, "message": message}));
+    let Some(output) = tn.command("write", 30) else {
+        return fail("OLT tidak menjawab perintah write".to_string());
+    };
+    if output.to_lowercase().contains("error") || output.contains('%') {
+        let short: String = output.trim().chars().take(200).collect();
+        return fail(format!("Save failed: {short}"));
+    }
+    admin::saved(
+        json!({"success": true, "message": "Configuration saved to startup-config"}),
+        Note {
+            action: "olt_write_config",
+            category: "olt",
+            detail: "Saved running-config to startup".to_string(),
+            target: name,
+        },
+    )
+}
+
+/// `write memory` lalu running-config. Keduanya aman diulang, jadi keluaran
+/// yang tidak lengkap diserahkan ke Python.
+fn backup(conn: &Connection, mut tn: Telnet, olt: i64, name: String) -> Sql<Option<Reply>> {
+    let saved = tn.command("write memory", 30);
+    let Some(config) = saved.and_then(|_| tn.long_command("show running-config")) else {
+        return Ok(None);
+    };
+    let size = config.chars().count();
+    if size < 50 {
+        return Ok(None);
+    }
+    let now = db::now_stored();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO olt_config_backups
+             (olt_id, config_text, config_size, backup_type, status, error_message, created_at)
+         VALUES (?1, ?2, ?3, 'manual', 'success', '', ?4)",
+        params![olt, config, size as i64, now],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE olts SET last_backup_at = ?1 WHERE id = ?2",
+        params![now, olt],
+    )?;
+    tx.commit()?;
+    Ok(admin::saved(
+        json!({"success": true, "message": format!("Backup saved ({size} bytes)"), "backup_id": id}),
+        Note {
+            action: "backup_olt_config",
+            category: "olt",
+            detail: format!("Manual backup saved ({size} bytes)"),
+            target: name,
+        },
+    ))
+}
+
 pub fn run(
     conn: &Connection,
     cfg: &Config,
@@ -149,7 +220,7 @@ pub fn run(
     if !cfg.telnet || !me.has("settings_ip_olts") {
         return Ok(None);
     }
-    let (Some(plan), Some(cli)) = (plan(op, data), olt_cli(conn, cfg, op.olt())?) else {
+    let Some(cli) = olt_cli(conn, cfg, op.olt())? else {
         return Ok(None);
     };
     let name: Option<String> = conn
@@ -159,6 +230,21 @@ pub fn run(
         .optional()?
         .flatten();
     let Some(name) = name else {
+        return Ok(None);
+    };
+    match op {
+        OltCmd::WriteConfig(_) => {
+            return Ok(cli.login().and_then(|tn| write_config(tn, name)));
+        }
+        OltCmd::BackupSave(olt) => {
+            let Some(tn) = cli.login() else {
+                return Ok(None);
+            };
+            return backup(conn, tn, olt, name);
+        }
+        _ => {}
+    }
+    let Some(plan) = plan(op, data) else {
         return Ok(None);
     };
     // `configure terminal` belum mengubah apa pun: gagal di sini boleh ke Python.

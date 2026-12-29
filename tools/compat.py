@@ -947,6 +947,72 @@ def misc_write_tests(db, env):
     print(f'OK sama simpan lain-lain ({len(calls)} permintaan)')
 
 
+def file_route_tests(db, env, source):
+    """Log ZTP, log sinkron OLT, hapus/bersihkan backup database."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt = db.execute('SELECT id, name, ip_address FROM olts ORDER BY id LIMIT 1').fetchone()
+    sync = Path(env['SYNC_LOG_PATH'])
+    ztp = source / 'instance' / 'ztp.log'
+    folder = Path(env['NMS_DATA_DIR']) / 'instance' / 'backups'
+    reads = ['/api/ztp-logs', f'/api/olt/{olt[0]}/sync-logs', f'/api/olt/{olt[0]}/sync-logs?lines=2',
+             f'/api/olt/{olt[0]}/sync-logs?lines=0', '/api/olt/999999/sync-logs']
+
+    def get():
+        out = []
+        for path in reads:
+            answers = []
+            for port in (PY, RS):
+                status, headers, data = request(port, 'GET', path, cookie)
+                if port == RS:
+                    assert headers.get('x-nms-engine') == 'rust', (path, status, data[:300])
+                answers.append((status, json.loads(data)))
+            assert answers[0] == answers[1], (path, answers)
+            out.append(answers[0])
+        return out
+
+    ztp.unlink(missing_ok=True)
+    sync.unlink(missing_ok=True)
+    get()
+    ztp.write_bytes(''.join(f'baris {i}\r\n' for i in range(230)).encode() + b'tanpa akhir')
+    sync.write_bytes(f'x {olt[1]} mulai\r\nlain\nAuto-sync jalan\nip {olt[2]}\nStarting parallel'.encode())
+    assert get()[1][1]['total_lines'] == 4
+    ztp.unlink()
+    sync.unlink()
+
+    names = [f'nms_db_backup_{i}.db' for i in range(5)]
+
+    def run(port):
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in folder.iterdir():
+            f.unlink()
+        for i, name in enumerate(names + [names[0] + '-wal', names[4] + '-journal', 'lain.txt']):
+            (folder / name).write_bytes(b'x' * (i + 1))
+            os.utime(folder / name, (1_700_000_000 + i * 10,) * 2)
+        mark = last_log(db)
+        out = []
+        for method, path, body in [('DELETE', f'/api/system/backups/{names[4]}', None),
+                                   ('POST', '/api/system/backups/cleanup', {'keep': 2}),
+                                   ('POST', '/api/system/backups/cleanup', {'keep': 100})]:
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert headers.get('x-nms-engine') == 'rust', (path, status, data[:300])
+            out.append((status, json.loads(data), sorted(f.name for f in folder.iterdir())))
+        for path, method, body in [('/api/system/backups/nms_db_backup_tidak-ada.db', 'DELETE', None),
+                                   ('/api/system/backups/cleanup', 'POST', {'keep': 0})]:
+            status, _, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            out.append((status, json.loads(data)))
+        return out, log_rows(db, mark)
+
+    python, rust = run(PY), run(RS)
+    assert python == rust, ('backup', python, rust)
+    assert python[0][1][1]['deleted'] == 2, python[0][1]
+    shutil.rmtree(folder)
+    print('OK sama log berkas dan hapus backup')
+
+
 def report_tests(db, env):
     """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -2892,7 +2958,7 @@ def main():
     (data / 'instance').mkdir()
     env = dict(os.environ, NMS_DATA_DIR=str(data), SESSION_COOKIE_SECURE='0',
                FLASK_ENV='development', NMS_RUST_LISTEN=f'127.0.0.1:{RS}',
-               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', NMS_INSTANCE_DIR=str(source / 'instance'))
+               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_INSTANCE_DIR=str(source / 'instance'))
     env.pop('DATABASE_URL', None)
     env.pop('SECRET_KEY', None)
     procs = []
@@ -2955,6 +3021,7 @@ def main():
         onu_export_tests(db, env)
         snmp_search_tests(db, env)
         misc_write_tests(db, env)
+        file_route_tests(db, env, source)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

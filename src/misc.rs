@@ -23,6 +23,8 @@ pub enum MiscPage {
     Backups(i64),
     MapConfig,
     OnuPins,
+    ZtpLogs,
+    SyncLogs(i64, usize),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -48,6 +50,13 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         }
         ["olt", id, "backups"] => MiscPage::Backups(number(id)?),
         ["ftth", "map-config"] => MiscPage::MapConfig,
+        ["ztp-logs"] => MiscPage::ZtpLogs,
+        ["olt", id, "sync-logs"] => {
+            let found =
+                form_urlencoded::parse(query.unwrap_or("").as_bytes()).find(|(k, _)| k == "lines");
+            let lines = found.map_or(Some(200), |(_, v)| number(&v))?;
+            MiscPage::SyncLogs(number(id)?, usize::try_from(lines.min(2000)).ok()?)
+        }
         ["ftth", "map", "onu-pins"] => MiscPage::OnuPins,
         _ => return None,
     })
@@ -309,7 +318,7 @@ pub fn render(
 ) -> Sql<Option<(StatusCode, Value)>> {
     let permission = match page {
         MiscPage::VerifyLogs => "manage_users",
-        MiscPage::Mikrotik => "settings_ip_olts",
+        MiscPage::Mikrotik | MiscPage::ZtpLogs => "settings_ip_olts",
         _ => "",
     };
     let (admin, allowed) = access(conn, user, permission)?;
@@ -340,6 +349,8 @@ pub fn render(
         MiscPage::Backups(olt) => return backups(conn, *olt).map(Some),
         MiscPage::MapConfig => map_config(conn, cfg)?,
         MiscPage::OnuPins => onu_pins(conn)?,
+        MiscPage::ZtpLogs => return Ok(crate::files::ztp_logs(cfg)),
+        MiscPage::SyncLogs(olt, lines) => return crate::files::sync_logs(conn, cfg, *olt, *lines),
     };
     Ok(Some((StatusCode::OK, body)))
 }

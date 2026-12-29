@@ -4,6 +4,9 @@ use std::{collections::HashMap, net::SocketAddr, path::PathBuf};
 
 pub struct Config {
     /// Pemantau yang diambil alih dari Python (NMS_RUST_POLLERS, env atau .env).
+    /// NMS_DATA_DIR (tempat instance/backups).
+    pub data: PathBuf,
+    pub sync_log: PathBuf,
     pub pollers: String,
     /// Untuk mengirim perubahan ke WebSocket Python (ws_bridge.py).
     pub internal_key: Option<String>,
@@ -52,6 +55,9 @@ impl Config {
         };
         let listen = get("NMS_RUST_LISTEN").unwrap_or_else(|| "127.0.0.1:5080".into());
         Ok(Config {
+            sync_log: get("SYNC_LOG_PATH")
+                .map_or_else(|| "/var/log/salfanet-sync.log".into(), PathBuf::from),
+            data: data_dir.clone(),
             pollers: get("NMS_RUST_POLLERS").unwrap_or_default(),
             internal_key: get("INTERNAL_API_KEY"),
             ws: get("NMS_WS_BACKEND").unwrap_or_else(|| "127.0.0.1:8765".into()),

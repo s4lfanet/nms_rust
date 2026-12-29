@@ -27,6 +27,7 @@ mod monitor;
 mod olt;
 mod olt_admin;
 mod olt_cmd;
+mod olt_list;
 mod olt_port;
 mod olt_prof;
 mod olt_type;

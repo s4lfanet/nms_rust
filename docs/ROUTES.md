@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-322 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+326 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,19 +330,19 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (26/33)
+## routes_olt_ports (29/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/olt/<int:olt_id>/chassis` | ya |
 | POST | `/api/olt/<int:olt_id>/onu-type/<int:type_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/onu-type/add` | ya |
-| GET | `/api/olt/<int:olt_id>/onu-types` | - |
+| GET | `/api/olt/<int:olt_id>/onu-types` | ya |
 | GET | `/api/olt/<int:olt_id>/onu-types-full` | ya |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | ya |
 | GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/optical` | ya |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/toggle` | ya |
-| GET | `/api/olt/<int:olt_id>/pon-ports` | - |
+| GET | `/api/olt/<int:olt_id>/pon-ports` | ya |
 | GET | `/api/olt/<int:olt_id>/pon-stats/<int:slot>` | - |
 | GET | `/api/olt/<int:olt_id>/pon-structure` | ya |
 | GET | `/api/olt/<int:olt_id>/rack` | - |
@@ -363,7 +363,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/rename` | ya |
 | POST | `/api/olt/<int:olt_id>/vlan/create` | ya |
-| GET | `/api/olt/<int:olt_id>/vlans` | - |
+| GET | `/api/olt/<int:olt_id>/vlans` | ya |
 | GET | `/api/olt/<int:olt_id>/vlans/db` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | ya |
@@ -434,11 +434,11 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
 
-## routes_onu (9/27)
+## routes_onu (10/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/onu-types` | - |
+| GET | `/api/onu-types` | ya |
 | POST | `/api/onu/<int:onu_id>/action` | - |
 | POST | `/api/onu/<int:onu_id>/delete` | - |
 | GET | `/api/onu/<int:onu_id>/detail` | ya |

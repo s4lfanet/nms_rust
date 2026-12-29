@@ -1177,9 +1177,21 @@ def telnet_tests(db, env):
         if command == 'show running-config pon-onu-mng gpon-onu_1/2/3:1':
             return mng.replace('abc#def', state['key']) if state['mng'] else '%Error 140303: Invalid input\r\n'
         if command == 'show running-config':
-            return 'hostname ZXAN\r\n!\r\n' + mng.replace('abc#def', state['key']) + 'pon-onu-mng gpon-onu_1/2/3:2\r\n  reboot\r\n!\r\nend\r\n'
+            return ('snmp-server community publik view AllView ro\r\nsnmp-server community tulis view AllView rw\r\n'
+                    'snmp-server community publik view AllView ro\r\n') + 'hostname ZXAN\r\n!\r\n' + mng.replace('abc#def', state['key']) + 'pon-onu-mng gpon-onu_1/2/3:2\r\n  reboot\r\n!\r\nend\r\n'
         if command == 'show running-config interface epon-onu_1/2/3:1':
             return 'interface epon-onu_1/2/3:1\r\n  property description epon$$uji\r\n!\r\n'
+        if command == 'show gpon onu history gpon-onu_1/2/3:1':
+            return ('History\\r\\n------------\\r\\n2026-06-10 20:41:10   Online\\r\\n2026-06-04 14:16:43 DyingGasp\\r\\n'
+                    'LOS  2026-06-01 01:02:03\\r\\n')
+        if command == 'show username':
+            row = '{}           16    {}   Normal     00:00:00    23:59:59    2099-12-31 23:59:59\\r\\nEnable\\r\\n'
+            return ('cli user global configuration\\r\\n---------------------------\\r\\nsuspend mode: none\\r\\n'
+                    'name     sessions  pri\\r\\nstatus\\r\\n---------------------------\\r\\n'
+                    + row.format('zte', 1) + row.format('uji', 15) + row.format('zte', 1))
+        if command.startswith('show log '):
+            return ('Max 100\\r\\nCurrent 3\\r\\n% catatan\\r\\n\\r\\n  satu ' + command.split()[-1]
+                    + '\\r\\ndua\\r\\ntiga\\r\\n')
         return ''
 
     class Olt(socketserver.BaseRequestHandler):
@@ -1245,6 +1257,18 @@ def telnet_tests(db, env):
             got.append(json.loads(data))
         assert got[0] == got[1], (card, has_mng, got)
         assert got[0]['config'] != 'No config available', got
+    setup(base)
+    reads = [f'/api/onu/{onu}/history', f'/api/olt/{olt}/cli-users', f'/api/olt/{olt}/snmp-communities',
+             f'/api/olt/{olt}/olt-logs', f'/api/olt/{olt}/olt-logs?type=cmdlog&lines=2',
+             f'/api/olt/{olt}/olt-logs?type=lain&lines=0']
+    for path in reads:
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', path, cookie)
+            assert status == 200, (port, path, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', path
+            got.append(json.loads(data))
+        assert got[0] == got[1], (path, got)
     # Bug Python: '#' di sandi WiFi dikira prompt sehingga konfigurasi terpotong. Rust utuh.
     setup(base)
     state['mng'], state['key'] = True, 'abc#def'

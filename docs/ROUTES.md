@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-280 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+284 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (12/39)
+## routes_olt_settings (15/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -390,7 +390,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | ya |
 | GET | `/api/olt/<int:olt_id>/backups` | ya |
 | DELETE | `/api/olt/<int:olt_id>/cli-users` | - |
-| GET | `/api/olt/<int:olt_id>/cli-users` | - |
+| GET | `/api/olt/<int:olt_id>/cli-users` | ya |
 | POST | `/api/olt/<int:olt_id>/cli-users` | - |
 | POST | `/api/olt/<int:olt_id>/discover-slots` | - |
 | GET | `/api/olt/<int:olt_id>/fan-config` | - |
@@ -399,11 +399,11 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/image` | ya |
 | POST | `/api/olt/<int:olt_id>/image` | - |
 | POST | `/api/olt/<int:olt_id>/migrate-batch` | - |
-| GET | `/api/olt/<int:olt_id>/olt-logs` | - |
+| GET | `/api/olt/<int:olt_id>/olt-logs` | ya |
 | GET | `/api/olt/<int:olt_id>/onu-status-history` | ya |
 | POST | `/api/olt/<int:olt_id>/refresh-signal` | - |
 | DELETE | `/api/olt/<int:olt_id>/snmp-communities` | - |
-| GET | `/api/olt/<int:olt_id>/snmp-communities` | - |
+| GET | `/api/olt/<int:olt_id>/snmp-communities` | ya |
 | POST | `/api/olt/<int:olt_id>/snmp-communities` | - |
 | POST | `/api/olt/<int:olt_id>/system-config` | - |
 | POST | `/api/olt/<int:olt_id>/traffic/<int:profile_id>/delete` | - |
@@ -434,7 +434,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
 
-## routes_onu (6/27)
+## routes_onu (7/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -443,7 +443,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/delete` | - |
 | GET | `/api/onu/<int:onu_id>/detail` | ya |
 | POST | `/api/onu/<int:onu_id>/get-status` | - |
-| GET | `/api/onu/<int:onu_id>/history` | - |
+| GET | `/api/onu/<int:onu_id>/history` | ya |
 | GET | `/api/onu/<int:onu_id>/live-detail` | - |
 | GET | `/api/onu/<int:onu_id>/live-info` | - |
 | POST | `/api/onu/<int:onu_id>/migrate` | - |

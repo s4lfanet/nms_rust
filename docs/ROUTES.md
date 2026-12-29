@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-302 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+309 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,7 +330,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (9/33)
+## routes_olt_ports (14/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -350,8 +350,8 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/sla/add` | - |
 | GET | `/api/olt/<int:olt_id>/speed-profiles` | ya |
 | GET | `/api/olt/<int:olt_id>/speed-profiles-full` | - |
-| POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | - |
-| POST | `/api/olt/<int:olt_id>/tcont/add` | - |
+| POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | ya |
+| POST | `/api/olt/<int:olt_id>/tcont/add` | ya |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/configure` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/description` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/ip` | - |
@@ -360,15 +360,15 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan/remove` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/refresh` | - |
 | GET | `/api/olt/<int:olt_id>/uplinks` | ya |
-| POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/delete` | - |
-| POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/rename` | - |
-| POST | `/api/olt/<int:olt_id>/vlan/create` | - |
+| POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/delete` | ya |
+| POST | `/api/olt/<int:olt_id>/vlan/<int:vlan_id>/rename` | ya |
+| POST | `/api/olt/<int:olt_id>/vlan/create` | ya |
 | GET | `/api/olt/<int:olt_id>/vlans` | - |
 | GET | `/api/olt/<int:olt_id>/vlans/db` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | ya |
 
-## routes_olt_settings (23/39)
+## routes_olt_settings (25/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -406,8 +406,8 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/snmp-communities` | ya |
 | POST | `/api/olt/<int:olt_id>/snmp-communities` | ya |
 | POST | `/api/olt/<int:olt_id>/system-config` | - |
-| POST | `/api/olt/<int:olt_id>/traffic/<int:profile_id>/delete` | - |
-| POST | `/api/olt/<int:olt_id>/traffic/add` | - |
+| POST | `/api/olt/<int:olt_id>/traffic/<int:profile_id>/delete` | ya |
+| POST | `/api/olt/<int:olt_id>/traffic/add` | ya |
 | POST | `/api/olt/<int:olt_id>/write-config` | ya |
 | POST | `/api/olt/copy-config` | - |
 | POST | `/api/olt/migrate-cross-olt` | - |

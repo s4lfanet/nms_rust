@@ -1192,6 +1192,16 @@ def telnet_tests(db, env):
         if command == 'show gpon onu history gpon-onu_1/2/3:1':
             return ('History\r\n------------\r\n2026-06-10 20:41:10   Online\r\n2026-06-04 14:16:43 DyingGasp\r\n'
                     'LOS  2026-06-01 01:02:03\r\n')
+        if command == 'show onu-type':
+            return ('ONU type name:          F660\r\nPON type:               gpon\r\nMax T-CONT:             8\r\n\r\n'
+                    'ONU type name:          ALL-EPON\r\nPON type:               epon\r\n')
+        if command == 'show vlan summary':
+            return 'All created vlan num: 4\r\nDetails are following:\r\n  1,100,200-201\r\n'
+        if command.endswith(' onu state gpon-olt_1/5/2'):
+            return ('OnuIndex   Admin  OMCC   Phase State\r\n--------\r\n'
+                    '1/5/2:1    enable enable working\r\n1/5/2:2    enable disable offline\r\n')
+        if ' onu state ' in command:
+            return 'No related information to show.\r\n'
         if command == 'show username':
             row = '{}           16    {}   Normal     00:00:00    23:59:59    2099-12-31 23:59:59\r\nEnable\r\n'
             return ('cli user global configuration\r\n---------------------------\r\nsuspend mode: none\r\n'
@@ -1326,6 +1336,14 @@ def telnet_tests(db, env):
     reads = [f'/api/onu/{onu}/history', f'/api/olt/{olt}/cli-users', f'/api/olt/{olt}/snmp-communities',
              f'/api/olt/{olt}/olt-logs', f'/api/olt/{olt}/olt-logs?type=cmdlog&lines=2',
              f'/api/olt/{olt}/olt-logs?type=lain&lines=0']
+    reads += [f'/api/olt/{olt}/onu-types', f'/api/olt/{olt}/vlans', f'/api/onu-types?olt_id={olt}',
+              f'/api/olt/{olt}/pon-ports']
+    card = db.execute("INSERT INTO olt_cards (olt_id, slot, card_type, total_ports) VALUES (?, 5, 'GTGH', 2)",
+                      (olt,)).lastrowid
+    pon_row = db.execute("INSERT INTO olt_pon_ports (olt_id, port_number, port_name, admin_status, name, description,"
+                         " linktrap, onu_count, onu_online, onu_offline)"
+                         " VALUES (?, 1, 'gpon-olt_1/5/1', 'up', 'x', '', 'disable', 3, 2, 1)", (olt,)).lastrowid
+    db.commit()
     for path in reads:
         got = []
         for port in (PY, RS):
@@ -1335,8 +1353,13 @@ def telnet_tests(db, env):
             got.append(json.loads(data))
         assert got[0] == got[1], (path, got)
         body = got[0]
-        filled = body.get('events') or body.get('users') or body.get('communities') or body.get('lines')
+        filled = (body.get('events') or body.get('users') or body.get('communities') or body.get('lines')
+                  or body.get('types') or body.get('vlans') or body.get('ports'))
         assert filled, (path, body)
+    db.execute('DELETE FROM olt_cards WHERE id = ?', (card,))
+    db.execute('DELETE FROM olt_pon_ports WHERE id = ?', (pon_row,))
+    db.commit()
+    state['commands'].clear()
     setup(base)
     old_model = db.execute('SELECT model FROM olts WHERE id = ?', (olt,)).fetchone()[0]
     saved = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in ('olt_pon_ports', 'olt_uplinks')}

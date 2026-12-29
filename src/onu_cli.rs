@@ -1,7 +1,7 @@
 //! Bacaan lewat Telnet: running-config dan riwayat ONU, log, user CLI, dan
 //! community SNMP OLT. Hanya perintah `show`. Aktif bila NMS_RUST_TELNET=1; kegagalan apa pun → Python.
 
-use crate::{config::Config, olt, telnet::Telnet};
+use crate::{config::Config, olt, olt_list, telnet::Telnet};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
@@ -239,10 +239,17 @@ pub(crate) fn olt_cli(conn: &Connection, cfg: &Config, id: i64) -> Sql<Option<Cl
 pub enum OltRead {
     Users,
     Communities,
-    Logs { kind: String, limit: usize },
+    Logs {
+        kind: String,
+        limit: usize,
+    },
     Optical(i64),
     Fan,
     LiveTraffic,
+    /// `true`: hanya nama (`/api/onu-types`).
+    OnuTypes(bool),
+    Vlans,
+    PonPorts,
 }
 
 /// Parameter log yang tidak lazim → None (Python).
@@ -321,10 +328,25 @@ pub fn olt_read(conn: &Connection, cfg: &Config, id: i64, what: &OltRead) -> Sql
     if !cfg.telnet {
         return Ok(None);
     }
+    // 0: OLT pertama, seperti `OLT.query.first()`.
+    let id = if id == 0 {
+        let first = conn
+            .query_row("SELECT id FROM olts LIMIT 1", [], |r| r.get(0))
+            .optional()?;
+        let Some(first) = first else {
+            return Ok(None);
+        };
+        first
+    } else {
+        id
+    };
     let Some(cli) = olt_cli(conn, cfg, id)? else {
         return Ok(None);
     };
     match what {
+        OltRead::OnuTypes(names) => return Ok(olt_list::onu_types(&cli, *names)),
+        OltRead::Vlans => return Ok(olt_list::vlans(&cli)),
+        OltRead::PonPorts => return olt_list::pon_ports(conn, &cli, id),
         OltRead::Optical(port) => return optical(conn, &cli, id, *port),
         OltRead::Fan => return fan(conn, &cli, id),
         OltRead::LiveTraffic => return live_traffic(conn, &cli, id),

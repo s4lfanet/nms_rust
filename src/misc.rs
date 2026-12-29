@@ -71,6 +71,22 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["onu", id, "running-config"] => MiscPage::RunningConfig(number(id)?),
         ["onu", id, "history"] => MiscPage::OnuHistory(number(id)?),
         ["onu", id, "live-info"] => MiscPage::OnuLive(number(id)?),
+        ["olt", id, "onu-types"] => {
+            MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::OnuTypes(false))
+        }
+        ["olt", id, "vlans"] => MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Vlans),
+        ["olt", id, "pon-ports"] => {
+            MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::PonPorts)
+        }
+        ["onu-types"] => {
+            let found =
+                form_urlencoded::parse(query.unwrap_or("").as_bytes()).find(|(k, _)| k == "olt_id");
+            let olt = match found {
+                Some((_, v)) if !v.is_empty() => number(&v).filter(|id| *id > 0)?,
+                _ => 0,
+            };
+            MiscPage::OltCli(olt, crate::onu_cli::OltRead::OnuTypes(true))
+        }
         ["olt", id, "cli-users"] => MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Users),
         ["olt", id, "snmp-communities"] => {
             MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Communities)

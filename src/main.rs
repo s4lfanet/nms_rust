@@ -26,6 +26,7 @@ mod pages;
 mod password;
 mod proxy;
 mod reads;
+mod reports;
 mod session;
 mod settings_read;
 mod settings_write;

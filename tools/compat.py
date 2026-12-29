@@ -933,6 +933,50 @@ def misc_write_tests(db, env):
     print(f'OK sama simpan lain-lain ({len(calls)} permintaan)')
 
 
+def report_tests(db, env):
+    """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in ('onus', 'alert_history')}
+    ids = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 3')]
+    olt = db.execute('SELECT olt_id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    db.execute("UPDATE onus SET status = 'los', last_offline = '2026-01-02 03:04:05.000000', distance = 0,"
+               " name = ? WHERE id = ?", ('nama, "kutip"', ids[0]))
+    db.execute("UPDATE onus SET status = 'online', rx_power = -30.125, tx_power = 2, onu_rx_power = NULL"
+               " WHERE id = ?", (ids[1],))
+    db.execute("UPDATE onus SET status = 'offline', last_offline = NULL WHERE id = ?", (ids[2],))
+    recent = (datetime.now(timezone.utc) - timedelta(days=2)).strftime('%Y-%m-%d %H:%M:%S.000000')
+    for name, key in (('alert_history', 1),):
+        columns = db.execute(f'PRAGMA table_info({name})').fetchall()
+        values = {c[1]: (0 if 'INT' in c[2].upper() else '') for c in columns if c[3] and c[4] is None and not c[5]}
+        values.update(olt_id=olt, alert_type='los', onu_id=ids[0], last_alert_at=recent)
+        db.execute(f"INSERT INTO {name} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+    db.commit()
+    paths = []
+    for name in ('inventory', 'poor-rx', 'long-offline', 'alarms', 'olt-sla'):
+        paths += [f'/api/reports/{name}.csv', f'/api/reports/{name}.csv?olt_id={olt}',
+                  f'/api/reports/{name}.csv?olt_id=99999']
+    paths += ['/api/reports/long-offline.csv?days=0', '/api/reports/alarms.csv?days=1',
+              '/api/reports/poor-rx.csv?threshold=-31']
+    for path in paths:
+        a = request(PY, 'GET', path, cookie)
+        b = request(RS, 'GET', path, cookie)
+        assert b[1].get('x-nms-engine') == 'rust', (path, b[0], b[2][:500])
+        assert a[0] == b[0] == 200 and a[2] == b[2], (path, a[2][:1200], b[2][:1200])
+        for header in ('content-type', 'content-disposition'):
+            assert a[1].get(header) == b[1].get(header), (path, header, a[1], b[1])
+    assert request(RS, 'GET', '/api/reports/inventory.pdf', cookie)[1].get('x-nms-engine') != 'rust'
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama laporan CSV ({len(paths)} permintaan)')
+
+
 def onu_export_tests(db, env):
     """CSV semua ONU sama persis dengan Python untuk berbagai saringan dan urutan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -2427,6 +2471,7 @@ def main():
         onu_export_tests(db, env)
         snmp_search_tests(db, env)
         misc_write_tests(db, env)
+        report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)

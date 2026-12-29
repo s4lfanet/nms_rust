@@ -1180,7 +1180,7 @@ def telnet_tests(db, env):
             return ('snmp-server community publik view AllView ro\r\nsnmp-server community tulis view AllView rw\r\n'
                     'snmp-server community publik view AllView ro\r\n') + 'hostname ZXAN\r\n!\r\n' + mng.replace('abc#def', state['key']) + 'pon-onu-mng gpon-onu_1/2/3:2\r\n  reboot\r\n!\r\nend\r\n'
         if command == 'show running-config interface epon-onu_1/2/3:1':
-            return 'interface epon-onu_1/2/3:1\r\n  property description epon$$uji\r\n!\r\n'
+            return 'interface epon-onu_1/2/3:1\r\n  property description epon$$uji\r\n  service-port 1 vport 1 user-vlan 100 vlan 200\r\n!\r\n'
         if command == 'show gpon onu history gpon-onu_1/2/3:1':
             return ('History\r\n------------\r\n2026-06-10 20:41:10   Online\r\n2026-06-04 14:16:43 DyingGasp\r\n'
                     'LOS  2026-06-01 01:02:03\r\n')
@@ -1204,6 +1204,8 @@ def telnet_tests(db, env):
             return ('  120 seconds input rate :   1200 Bps\r\n  120 seconds output rate:   3 Mbps\r\n'
                     '  Bandwidth utilization: input 1.5%, output 2%\r\n  Input:\r\n    Packets : 1  Bytes : 111\r\n'
                     '  Output:\r\n    Packets : 2  Bytes : 222\r\n')
+        if command.startswith('show gpon remote-onu equip '):
+            return '  Vendor ID:      ZTEG\r\n  Equipment ID:   F670L\r\n  Version:        V9\r\n'
         if command.startswith('show gpon onu detail-info '):
             return ('ONU interface:  gpon-onu_1/2/3:1\r\n  Name:     uji\r\n  State:    ready\r\n  ------------\r\n'
                     '       Authpass Time          Offline Time             Cause\r\n'
@@ -1344,6 +1346,18 @@ def telnet_tests(db, env):
             got.append((json.loads(data), power))
         assert got[0] == got[1], (card, got)
         assert got[0][1] == (-22.204, -14.07, 2.17), got[0]
+    for card in ('gpon', 'epon'):
+        setup(base, card)
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', f'/api/onu/{onu}/live-info', cookie)
+            assert status == 200, (port, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (card, data[:300])
+            got.append(json.loads(data))
+        assert got[0] == got[1], (card, got)
+        live = got[0]['data']
+        assert live['running_config']['service_ports'], (card, live)
+        assert card == 'epon' or (live['detail']['history'] and live['equip'] and live['running_config']['tconts']), live
     # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).
     setup(base)
     state['down'] = False

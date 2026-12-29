@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-299 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+302 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,7 +330,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (6/33)
+## routes_olt_ports (9/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -348,7 +348,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/rack` | - |
 | POST | `/api/olt/<int:olt_id>/sla/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/sla/add` | - |
-| GET | `/api/olt/<int:olt_id>/speed-profiles` | - |
+| GET | `/api/olt/<int:olt_id>/speed-profiles` | ya |
 | GET | `/api/olt/<int:olt_id>/speed-profiles-full` | - |
 | POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/tcont/add` | - |
@@ -365,8 +365,8 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/vlan/create` | - |
 | GET | `/api/olt/<int:olt_id>/vlans` | - |
 | GET | `/api/olt/<int:olt_id>/vlans/db` | ya |
-| POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
-| POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
+| POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | ya |
+| POST | `/api/olt/<int:olt_id>/wan-ip/add` | ya |
 
 ## routes_olt_settings (23/39)
 

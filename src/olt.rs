@@ -3,7 +3,7 @@
 
 use crate::{config::Config, pages};
 use axum::http::StatusCode;
-use rusqlite::{types::ValueRef, Connection, OptionalExtension, Params, Result as Sql};
+use rusqlite::{params, types::ValueRef, Connection, OptionalExtension, Params, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +15,7 @@ pub enum OltPage {
     Uplinks,
     Vlans,
     WanIpProfiles,
+    SpeedProfiles,
     SyncHistory,
     StatusHistory { limit: i64, status: String },
 }
@@ -33,6 +34,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<(i64, OltPage)> {
         "uplinks" => OltPage::Uplinks,
         "vlans/db" => OltPage::Vlans,
         "wan-ip-profiles" => OltPage::WanIpProfiles,
+        "speed-profiles" => OltPage::SpeedProfiles,
         "sync-history" => OltPage::SyncHistory,
         "onu-status-history" => {
             let mut args = BTreeMap::new();
@@ -232,6 +234,48 @@ fn vlans(conn: &Connection, olt: i64) -> Sql<Value> {
         fallback(row, &["vlan_type"], json!("L2"));
     }
     Ok(json!({"success": true, "vlans": list}))
+}
+
+/// Nama profil dari database. `None` bila kosong sementara SNMP aktif:
+/// Python yang mengambilnya dari OLT.
+fn speed_profiles(conn: &Connection, olt: i64) -> Sql<Option<Value>> {
+    let names = |kind: &str| -> Sql<Vec<Value>> {
+        conn.prepare(
+            "SELECT name FROM speed_profiles WHERE olt_id = ?1 AND profile_type = ?2 ORDER BY name",
+        )?
+        .query_map(params![olt, kind], |r| Ok(cell(r.get_ref(0)?)))?
+        .collect()
+    };
+    let (tcont, traffic) = (names("tcont")?, names("traffic")?);
+    if tcont.is_empty() || traffic.is_empty() {
+        let snmp: bool = conn.query_row(
+            "SELECT COUNT(*) FROM olts WHERE id = ?1 AND snmp_enabled = 1",
+            [olt],
+            |r| r.get(0),
+        )?;
+        if snmp {
+            return Ok(None);
+        }
+    }
+    let wan: Vec<Value> = conn
+        .prepare(
+            "SELECT name, COALESCE(ip_address, ''), COALESCE(dns1, '') FROM wan_ip_profiles
+             WHERE olt_id = ?1 ORDER BY name",
+        )?
+        .query_map([olt], |r| {
+            let dns: String = r.get(2)?;
+            let cvlan = if dns.starts_with("cvlan:") {
+                dns.replace("cvlan:", "")
+            } else {
+                String::new()
+            };
+            Ok(json!({"name": cell(r.get_ref(0)?), "ip_address": r.get::<_, String>(1)?, "cvlan": cvlan}))
+        })?
+        .collect::<Sql<_>>()?;
+    Ok(Some(json!({
+        "success": true, "tcont": tcont, "traffic": traffic,
+        "wan_ip_profiles": wan, "source": "database",
+    })))
 }
 
 fn wan_ip_profiles(conn: &Connection, olt: i64) -> Sql<Value> {
@@ -435,6 +479,10 @@ pub fn render(
         OltPage::Uplinks => uplinks(conn, olt)?,
         OltPage::Vlans => vlans(conn, olt)?,
         OltPage::WanIpProfiles => wan_ip_profiles(conn, olt)?,
+        OltPage::SpeedProfiles => match speed_profiles(conn, olt)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
         OltPage::SyncHistory => sync_history(conn, olt)?,
         OltPage::StatusHistory { limit, status } => status_history(conn, olt, *limit, status)?,
     };

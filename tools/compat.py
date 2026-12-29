@@ -1748,6 +1748,58 @@ def dd_poller_tests(db, env, source, binary):
     restore(original)
 
 
+def rx_history_tests(db, env, source, binary):
+    """Perapian riwayat redaman: hasil Rust sama dengan Python."""
+    tables = ('onu_rx_samples', 'onu_rx_hourly')
+    original = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    for n in tables:
+        db.execute(f'DELETE FROM {n}')
+    now = datetime.now(timezone.utc).replace(tzinfo=None, minute=30, second=0, microsecond=0)
+    stamp = lambda t: t.strftime('%Y-%m-%d %H:%M:%S.000000')
+    for onu in (1, 2, 3):
+        for i in range(400):  # tiap 17 menit, sekitar 4,7 hari
+            # Jam di batas simpan dilewati: di situ Python lama (sebelum nms-ztec320 #303) berbeda.
+            if abs(17 * i - 48 * 60) < 120:
+                continue
+            rx = None if i % 11 == 0 or onu == 3 else -18 - onu - (i % 7) * 0.3337
+            db.execute('INSERT INTO onu_rx_samples (onu_id, olt_id, rx_dbm, tx_dbm, onu_rx_dbm, polled_at)'
+                       ' VALUES (?, ?, ?, ?, ?, ?)', (onu, 1, rx, 2.0005 + i % 3, None if i % 2 else -20.125,
+                                                  stamp(now - timedelta(minutes=17 * i))))
+    for days, onu in ((200, 1), (91, 2), (10, 3)):
+        db.execute('INSERT INTO onu_rx_hourly (onu_id, olt_id, hour, samples) VALUES (?, 1, ?, 1)',
+                   (onu, stamp(now.replace(minute=0) - timedelta(days=days))))
+    db.commit()
+    start = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def results():
+        return (db.execute('SELECT onu_id, polled_at FROM onu_rx_samples ORDER BY 1, 2').fetchall(),
+                db.execute('SELECT onu_id, olt_id, hour, rx_min, rx_avg, rx_max, tx_avg, onu_rx_avg,'
+                           ' samples FROM onu_rx_hourly ORDER BY 1, 3').fetchall())
+
+    python_run = [sys.executable, '-c', 'from app import app\nimport rx_history\n'
+                  'with app.app_context():\n rx_history.aggregate_rx_hourly()\n rx_history.prune_rx_history()']
+    outcomes = []
+    for command, cwd in ((python_run, source), ([str(binary), '--rx-maint'], None)):
+        restore(start)
+        done = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, (command[0], done.stdout[-500:], done.stderr[-1500:])
+        outcomes.append(results())
+    python, rust = outcomes
+    assert python == rust, ([r for r in python[1] if r not in rust[1]][:3],
+                            [r for r in rust[1] if r not in python[1]][:3], len(python[0]), len(rust[0]))
+    assert len(python[1]) > 100 and python[0], len(python[1])
+    print('OK perapian riwayat redaman:', len(python[1]), 'baris per jam sama')
+    restore(original)
+
+
 def write_tests(db, env):
     """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
     from cryptography.fernet import Fernet
@@ -2652,6 +2704,7 @@ def main():
         acs_tests(db)
         dd_tests(db)
         dd_poller_tests(db, env, source, binary)
+        rx_history_tests(db, env, source, binary)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')

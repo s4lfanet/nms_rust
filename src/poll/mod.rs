@@ -6,6 +6,7 @@ mod dd;
 mod net;
 mod probe;
 mod routeros;
+mod rx;
 
 use crate::{config::Config, db};
 use std::sync::Arc;
@@ -47,17 +48,41 @@ fn down_detector(cfg: &Config) {
     }
 }
 
+fn rx_history(cfg: &Config) {
+    let Some(path) = cfg.sqlite.clone() else {
+        eprintln!("rxhistory: hanya untuk SQLite");
+        return;
+    };
+    std::thread::sleep(Duration::from_secs(25));
+    loop {
+        if let Err(e) = rx::maintain(&path) {
+            eprintln!("rxhistory: gagal: {e}");
+        }
+        std::thread::sleep(Duration::from_secs(3600));
+    }
+}
+
 /// Jalankan pemantau yang diminta lewat NMS_RUST_POLLERS.
 pub fn start(cfg: &Arc<Config>, names: &str) {
     for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-        if name == "downdetector" {
-            let cfg = cfg.clone();
-            std::thread::spawn(move || down_detector(&cfg));
-            println!("pemantau Rust aktif: downdetector");
-        } else {
-            eprintln!("NMS_RUST_POLLERS: '{name}' tidak dikenal");
-        }
+        let run: fn(&Config) = match name {
+            "downdetector" => down_detector,
+            "rxhistory" => rx_history,
+            _ => {
+                eprintln!("NMS_RUST_POLLERS: '{name}' tidak dikenal");
+                continue;
+            }
+        };
+        let cfg = cfg.clone();
+        std::thread::spawn(move || run(&cfg));
+        println!("pemantau Rust aktif: {name}");
     }
+}
+
+/// Satu perapian riwayat redaman lalu keluar (untuk uji).
+pub fn rx_once(cfg: &Config) -> Result<(usize, usize), String> {
+    let path = cfg.sqlite.clone().ok_or("hanya untuk SQLite")?;
+    rx::maintain(&path).map_err(|e| e.to_string())
 }
 
 /// Satu putaran Down Detector lalu keluar (untuk uji).

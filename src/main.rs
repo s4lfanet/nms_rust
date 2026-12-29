@@ -166,6 +166,18 @@ async fn main() {
         }
         return;
     }
+    if std::env::args().any(|a| a == "--rx-maint") {
+        match poll::rx_once(&cfg) {
+            Ok((hours, pruned)) => {
+                println!("riwayat redaman: {hours} jam dirangkum, {pruned} dihapus")
+            }
+            Err(e) => {
+                eprintln!("riwayat redaman gagal: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let listener = match tokio::net::TcpListener::bind(cfg.listen).await {
         Ok(l) => l,
         Err(e) => {

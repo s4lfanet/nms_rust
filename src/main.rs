@@ -29,6 +29,7 @@ mod poll;
 mod proxy;
 mod reads;
 mod reports;
+mod router_ops;
 mod session;
 mod settings_read;
 mod settings_write;

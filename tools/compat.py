@@ -1158,6 +1158,56 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def image_pin_tests(db, env):
+    """Hapus foto OLT/model dan pin/unpin TR-069: jawaban, berkas, tabel, dan log sama."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    instance = Path(env['NMS_INSTANCE_DIR'])
+    photos = [instance / 'olt_images' / '8801.png', instance / 'olt_images' / '8801.webp',
+              instance / 'olt_model_images' / 'uji--hapus.jpg']
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    saved = db.execute('SELECT * FROM genieacs_device_map').fetchall()
+
+    def scenario(port):
+        for path in photos:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x')
+        db.execute('DELETE FROM genieacs_device_map')
+        db.commit()
+        mark = last_log(db)
+        out = []
+
+        def call(method, path, body=None, native=True):
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, status, data[:300])
+            rows = db.execute('SELECT onu_id, device_id, match_method, pinned, last_inform'
+                              ' FROM genieacs_device_map').fetchall()
+            out.append((method, path, status, json.loads(data), [tuple(r) for r in rows],
+                        [p.exists() for p in photos]))
+
+        call('DELETE', '/api/olt/8801/image')
+        call('DELETE', '/api/olt-models/uji--hapus/image')
+        call('POST', f'/api/onu/{onu}/tr069/unpin')
+        call('POST', f'/api/onu/{onu}/tr069/pin', {'device_id': 'UJI-1'})
+        call('POST', f'/api/onu/{onu}/tr069/pin', {'device_id': 'UJI-2'})
+        call('POST', f'/api/onu/{onu}/tr069/unpin')
+        call('POST', f'/api/onu/{onu}/tr069/pin', {'device_id': ''}, native=False)
+        return out, log_rows(db, mark)
+
+    python, rust = scenario(PY), scenario(RS)
+    for a, b in zip(python[0], rust[0]):
+        assert a == b, ('pin', a, b)
+    assert python[1] == rust[1], (python[1], rust[1])
+    db.execute('DELETE FROM genieacs_device_map')
+    for row in saved:
+        db.execute(f"INSERT INTO genieacs_device_map VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print('OK sama hapus foto dan pin TR-069')
+
+
 def download_tests(db, env):
     """Foto, backup konfigurasi, dan token WebSocket: isi dan header sama dengan Python."""
     import hashlib
@@ -3483,6 +3533,7 @@ def main():
         router_ops_tests(db, env)
         diagnosis_tests(db, env)
         download_tests(db, env)
+        image_pin_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

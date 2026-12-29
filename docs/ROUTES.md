@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-253 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+257 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -223,7 +223,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
-## routes_genieacs (5/30)
+## routes_genieacs (7/30)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -249,12 +249,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/del-object` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/factory-reset` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/params` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/pin` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/pin` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/pppoe` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/reboot` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/refresh` | - |
 | GET | `/api/onu/<int:onu_id>/tr069/tasks` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/unpin` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/unpin` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
 
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (9/39)
+## routes_olt_settings (11/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -377,7 +377,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt-images/engine/install` | - |
 | POST | `/api/olt-images/reprocess` | - |
 | GET | `/api/olt-models` | ya |
-| DELETE | `/api/olt-models/<key>/image` | - |
+| DELETE | `/api/olt-models/<key>/image` | ya |
 | GET | `/api/olt-models/<key>/image` | ya |
 | POST | `/api/olt-models/image` | - |
 | DELETE | `/api/olt/<int:olt_id>` | - |
@@ -395,7 +395,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/discover-slots` | - |
 | GET | `/api/olt/<int:olt_id>/fan-config` | - |
 | PUT | `/api/olt/<int:olt_id>/fan-config` | - |
-| DELETE | `/api/olt/<int:olt_id>/image` | - |
+| DELETE | `/api/olt/<int:olt_id>/image` | ya |
 | GET | `/api/olt/<int:olt_id>/image` | ya |
 | POST | `/api/olt/<int:olt_id>/image` | - |
 | POST | `/api/olt/<int:olt_id>/migrate-batch` | - |

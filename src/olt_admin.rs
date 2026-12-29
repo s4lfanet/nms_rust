@@ -70,6 +70,36 @@ const OLT_ROWS: [&str; 18] = [
     "maintenance_windows",
 ];
 
+/// Hapus satu ONU beserta barisnya, lalu hitung ulang jumlah ONU pada OLT.
+pub(crate) fn delete_onu_row(conn: &Connection, onu: i64, olt: i64) -> Sql<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE ftth_odp_port SET onu_id = NULL, status = 'available' WHERE onu_id = ?1",
+        [onu],
+    )?;
+    for table in ONU_ROWS {
+        tx.execute(&format!("DELETE FROM {table} WHERE onu_id = ?1"), [onu])?;
+    }
+    tx.execute("DELETE FROM onus WHERE id = ?1", [onu])?;
+    let count =
+        |status: &str| format!("(SELECT count(*) FROM onus WHERE olt_id = ?1 AND {status})");
+    let known = ["online", "los", "dyinggasp", "offline"];
+    let mut set = vec![format!("total_onu = {}", count("1"))];
+    for status in known {
+        set.push(format!(
+            "{status}_onu = {}",
+            count(&format!("status = '{status}'"))
+        ));
+    }
+    let other = "COALESCE(status, '') NOT IN ('online', 'los', 'dyinggasp', 'offline')";
+    set.push(format!("other_onu = {}", count(other)));
+    tx.execute(
+        &format!("UPDATE olts SET {} WHERE id = ?1", set.join(", ")),
+        [olt],
+    )?;
+    tx.commit()
+}
+
 fn delete(conn: &Connection, cfg: &Config, olt: i64) -> Sql<Option<Reply>> {
     let found: Option<(Option<String>, Option<String>)> = conn
         .query_row(

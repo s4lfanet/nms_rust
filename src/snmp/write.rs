@@ -28,6 +28,7 @@ pub enum SnmpWrite {
     UpdateRule(i64),
     DeleteRule(i64),
     Port(i64),
+    DeleteDevice(i64),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -49,6 +50,7 @@ pub fn route(method: &Method, path: &str) -> Option<SnmpWrite> {
         ("PUT", ["rules", id]) => UpdateRule(number(id)?),
         ("DELETE", ["rules", id]) => DeleteRule(number(id)?),
         ("PUT", ["ports", id]) => Port(number(id)?),
+        ("DELETE", ["devices", id]) => DeleteDevice(number(id)?),
         _ => return None,
     })
 }
@@ -60,6 +62,64 @@ fn monitoring(action: &'static str, target: String, detail: String) -> Note {
         target,
         detail,
     }
+}
+
+/// Tabel anak perangkat SNMP; dihapus eksplisit seperti di Python.
+const CHILDREN: [&str; 14] = [
+    "snmp_ports",
+    "snmp_sensors",
+    "snmp_events",
+    "snmp_samples",
+    "snmp_samples_hourly",
+    "snmp_neighbors",
+    "snmp_arp",
+    "snmp_fdb",
+    "snmp_vlans",
+    "snmp_wifi_radios",
+    "snmp_wifi_clients",
+    "snmp_maintenance",
+    "snmp_sensor_rules",
+    "snmp_olt_links",
+];
+
+fn delete_device(conn: &Connection, id: i64) -> Sql<Option<Reply>> {
+    let found: Option<(String, String)> = conn
+        .query_row(
+            "SELECT name, host FROM snmp_devices WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((name, host)) = found else {
+        return Ok(None);
+    };
+    for table in CHILDREN {
+        // `table` konstanta di atas.
+        conn.execute(&format!("DELETE FROM {table} WHERE device_id = ?1"), [id])?;
+    }
+    conn.execute(
+        "UPDATE snmp_neighbors SET remote_device_id = NULL, remote_port_id = NULL
+         WHERE remote_device_id = ?1",
+        [id],
+    )?;
+    conn.execute(
+        "UPDATE snmp_devices SET parent_id = NULL WHERE parent_id = ?1",
+        [id],
+    )?;
+    conn.execute(
+        "UPDATE notifications SET resolved = 1, is_read = 1
+         WHERE target_type = 'snmp' AND target_id = ?1 AND resolved = 0",
+        [id],
+    )?;
+    conn.execute("DELETE FROM snmp_devices WHERE id = ?1", [id])?;
+    Ok(admin::saved(
+        json!({"success": true}),
+        monitoring(
+            "snmp_device_delete",
+            format!("{name} ({host})"),
+            String::new(),
+        ),
+    ))
 }
 
 fn exists(conn: &Connection, sql: &str, id: i64) -> Sql<bool> {
@@ -576,6 +636,7 @@ pub fn run(conn: &mut Connection, me: &Me, write: SnmpWrite, data: &Data) -> Sql
         UpdateRule(id) => update_rule(&tx, id, data)?,
         DeleteRule(id) => delete_rule(&tx, id)?,
         Port(id) => update_port(&tx, id, data)?,
+        DeleteDevice(id) => delete_device(&tx, id)?,
     };
     // Tanpa jawaban = dibatalkan (drop), Python yang mengerjakan.
     if reply.is_some() {

@@ -600,7 +600,7 @@ def snmp_write_tests(db):
     assert status == 200, data
     cookie = headers['set-cookie'].split(';')[0]
     tables = ('snmp_devices', 'snmp_ports', 'snmp_sensors', 'snmp_sensor_rules', 'snmp_maintenance',
-              'snmp_olt_links')
+              'snmp_olt_links', 'snmp_arp', 'snmp_neighbors', 'notifications')
     before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
 
     def restore():
@@ -621,6 +621,10 @@ def snmp_write_tests(db):
     add('snmp_ports', id=9200, device_id=9100, if_index=4, name='sfp4', speed_mbps=1000, in_bps=250000000,
         out_bps=1000, ignored=0, watched=0, deleted=0)
     add('snmp_sensors', id=9300, device_id=9100, kind='cpu', key='cpu', name='CPU', value=5)
+    add('snmp_devices', id=9101, name='Anak', host='10.88.0.2', port=161, enabled=1, parent_id=9100)
+    add('snmp_arp', id=9400, device_id=9100, ip='10.88.0.9', mac='aa:bb:cc:dd:ee:ff')
+    add('snmp_neighbors', id=9500, device_id=9101, remote_device_id=9100, remote_port_id=9200)
+    add('notifications', id=9600, target_type='snmp', target_id=9100, resolved=0, is_read=0)
     db.commit()
     seeded = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
     olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
@@ -661,6 +665,8 @@ def snmp_write_tests(db):
         (n, 'PUT', '/api/snmp/ports/9200', {'ignored': True, 'commit_mbps': '', 'customer': None}),
         (x, 'PUT', '/api/snmp/ports/9200', {'commit_mbps': 'banyak'}),
         (x, 'PUT', '/api/snmp/ports/99999', {'ignored': True}),
+        (n, 'DELETE', '/api/snmp/devices/9100', None),
+        (x, 'DELETE', '/api/snmp/devices/9100', None),
     ]
     stamps = ('created_at',)
 

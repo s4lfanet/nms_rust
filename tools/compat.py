@@ -1158,6 +1158,30 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def db_backup_tests(db, env):
+    """Unduh backup database: isi, header, dan log sama."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    folder = Path(env['NMS_DATA_DIR']) / 'instance' / 'backups'
+    folder.mkdir(parents=True, exist_ok=True)
+    name = 'nms_db_backup_20261229_010101.db'
+    target = folder / name
+    target.write_bytes(bytes(range(256)) * 4)
+    got = []
+    for port in (PY, RS):
+        status, headers, data = request(port, 'GET', f'/api/system/backups/{name}', cookie)
+        assert status == 200, (port, data[:200])
+        assert port == PY or headers.get('x-nms-engine') == 'rust'
+        log = db.execute('SELECT action, category, target, detail, username FROM action_logs ORDER BY id DESC LIMIT 1').fetchone()
+        got.append((data, headers['content-type'], headers['content-disposition'], tuple(log)))
+        db.commit()
+    assert got[0] == got[1], [g[1:] for g in got]
+    target.unlink()
+    print('OK sama unduh backup database')
+
+
 def olt_delete_tests(db, env):
     """Pindah ONU dan hapus OLT: jawaban serta isi database sesudahnya sama."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3850,6 +3874,7 @@ def main():
         chassis_tests(db, env)
         whatsapp_tests(db, env)
         olt_delete_tests(db, env)
+        db_backup_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

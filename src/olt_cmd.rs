@@ -7,6 +7,7 @@ use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
     db,
+    olt_prof::{self, ProfOp},
     onu_cli::{olt_cli, Cli},
     telnet::Telnet,
 };
@@ -23,15 +24,17 @@ pub enum OltCmd {
     BackupSave(i64),
     AddWanIp(i64),
     DeleteWanIp(i64, i64),
+    Profile(i64, ProfOp),
 }
 
 impl OltCmd {
     /// Tombol tanpa isian: body JSON tidak disyaratkan.
     pub fn bodyless(self) -> bool {
-        matches!(
-            self,
-            Self::WriteConfig(_) | Self::BackupSave(_) | Self::DeleteWanIp(..)
-        )
+        match self {
+            Self::WriteConfig(_) | Self::BackupSave(_) | Self::DeleteWanIp(..) => true,
+            Self::Profile(_, op) => op.bodyless(),
+            _ => false,
+        }
     }
 
     pub fn is_delete(self) -> bool {
@@ -47,7 +50,8 @@ impl OltCmd {
             | Self::WriteConfig(id)
             | Self::BackupSave(id)
             | Self::AddWanIp(id)
-            | Self::DeleteWanIp(id, _) => id,
+            | Self::DeleteWanIp(id, _)
+            | Self::Profile(id, _) => id,
         }
     }
 }
@@ -64,6 +68,9 @@ pub fn route(method: &str, path: &str) -> Option<OltCmd> {
         ("POST", "write-config") => OltCmd::WriteConfig(id),
         ("POST", "backup-save") => OltCmd::BackupSave(id),
         ("POST", "wan-ip/add") => OltCmd::AddWanIp(id),
+        ("POST", other) if !other.starts_with("wan-ip/") => {
+            OltCmd::Profile(id, olt_prof::route(other)?)
+        }
         ("POST", other) => {
             let profile = other.strip_prefix("wan-ip/")?.strip_suffix("/delete")?;
             let digits = profile.len() <= 9 && profile.bytes().all(|b| b.is_ascii_digit());
@@ -100,7 +107,8 @@ fn plan(op: OltCmd, data: &Map<String, Value>) -> Option<Plan> {
         OltCmd::WriteConfig(_)
         | OltCmd::BackupSave(_)
         | OltCmd::AddWanIp(_)
-        | OltCmd::DeleteWanIp(..) => return None,
+        | OltCmd::DeleteWanIp(..)
+        | OltCmd::Profile(..) => return None,
         OltCmd::AddCommunity(_) => {
             let name = text(data, "community")?;
             let access = match data.get("access") {
@@ -374,6 +382,9 @@ pub fn run(
         OltCmd::AddWanIp(olt) => return add_wan_ip(conn, &cli, olt, data),
         OltCmd::DeleteWanIp(olt, profile) => {
             return delete_wan_ip(conn, &cli, olt, profile, name);
+        }
+        OltCmd::Profile(olt, task) => {
+            return olt_prof::run(conn, &cli, olt, task, data, name);
         }
         _ => {}
     }

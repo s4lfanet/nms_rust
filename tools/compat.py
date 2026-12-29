@@ -1221,6 +1221,10 @@ def telnet_tests(db, env):
             return 'Mac address      Vlan  Type     Port\r\n---------\r\naabb.ccdd.eeff   100   Dynamic  gpon-onu_1/2/3:1  vport1\r\nTotal 1\r\n'
         if command == 'show running-config':
             return 'Building configuration...\r\nhostname OLT-UJI\r\n!\r\ninterface gpon-olt_1/2/3\r\n  name uji#sandi\r\n!\r\nend\r\n'
+        if command.startswith(('profile tcont ', 'no profile tcont ', 'profile traffic ', 'no profile traffic ')):
+            return '.[Successful]\r\n' if 'gagal' not in command else '%Error 2: ditolak\r\n'
+        if command.startswith(('vlan ', 'no vlan ')) and command != 'vlan database':
+            return ''
         if command.startswith(('profile wan-ip ', 'no profile wan-ip ')):
             return '.[Successful]\r\n' if 'gagal' not in command else '%Error 1: profil ditolak\r\n'
         return ''
@@ -1450,6 +1454,56 @@ def telnet_tests(db, env):
     for number in added_rows[:3]:
         db.execute('DELETE FROM speed_profiles WHERE id = ?', (number,))
     db.execute('DELETE FROM wan_ip_profiles WHERE id = ?', (added_rows[3],))
+    db.commit()
+    state['commands'].clear()
+    # Profil TCONT/Traffic dan VLAN: perintah, jawaban, baris database, dan log sama.
+    setup(base)
+    def note():
+        row = tuple(db.execute('SELECT action, category, target, detail FROM action_logs ORDER BY id DESC LIMIT 1').fetchone())
+        db.commit()
+        return row
+
+    def both_engines(path, body=None, lookup=None):
+        got = []
+        for port in (PY, RS):
+            state['commands'].clear()
+            status, headers, data = request(port, 'POST', f'/api/olt/{olt}/{path(port)}', cookie, body=body,
+                                            headers={'X-Requested-With': 'x'})
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path(port), data[:300])
+            rows = [tuple(r) for r in db.execute(lookup[0], lookup[1]).fetchall()] if lookup else []
+            db.commit()
+            skip = ('terminal length 0', 'exit', 'op', password)
+            got.append((json.loads(data), rows, note(), [c for c in state['commands'] if c and c not in skip]))
+            if port == PY and undo:
+                db.execute(*undo[0])
+                db.commit()
+        assert got[0] == got[1], (path(PY), got)
+        assert got[0][0]['success'], got[0]
+        return got[0]
+
+    undo = []
+    for kind, body in (('tcont', {'name': 'uji-t', 'type_val': '3', 'max_bandwidth': 5000, 'assured_bandwidth': '10'}),
+                       ('traffic', {'name': 'uji-f', 'sir': '100', 'pir': 200})):
+        rows = ('SELECT profile_type, name, type_val, fixed_bandwidth, assured_bandwidth, max_bandwidth, sir, pir'
+                ' FROM speed_profiles WHERE olt_id = ? AND name = ?', (olt, body['name']))
+        undo[:] = [('DELETE FROM speed_profiles WHERE olt_id = ? AND name = ?', (olt, body['name']))]
+        both_engines(lambda port: f'{kind}/add', body, rows)
+        number = db.execute('SELECT id FROM speed_profiles WHERE name = ?', (body['name'],)).fetchone()[0]
+        undo[:] = [('INSERT INTO speed_profiles (id, olt_id, profile_type, name) VALUES (?, ?, ?, ?)',
+                    (number, olt, kind, body['name']))]
+        both_engines(lambda port: f'{kind}/{number}/delete', None, rows)
+        db.execute('DELETE FROM speed_profiles WHERE id = ?', (number,))
+        db.commit()
+    vlans = ('SELECT vlan_id, vlan_name, vlan_type FROM onu_vlans WHERE olt_id = ? AND vlan_id = 3999', (olt,))
+    undo[:] = [('DELETE FROM onu_vlans WHERE olt_id = ? AND vlan_id = 3999', (olt,))]
+    both_engines(lambda port: 'vlan/create', {'vlan_id': 3999, 'name': 'uji'}, vlans)
+    db.execute("INSERT INTO onu_vlans (olt_id, vlan_id, vlan_name, vlan_type) VALUES (?, 3999, 'lama', 'L2')", (olt,))
+    db.commit()
+    undo[:] = [("UPDATE onu_vlans SET vlan_name = 'lama' WHERE olt_id = ? AND vlan_id = 3999", (olt,))]
+    both_engines(lambda port: 'vlan/3999/rename', {'name': 'baru'}, vlans)
+    undo[:] = [("INSERT INTO onu_vlans (olt_id, vlan_id, vlan_name, vlan_type) VALUES (?, 3999, 'lama', 'L2')", (olt,))]
+    both_engines(lambda port: 'vlan/3999/delete', None, vlans)
+    db.execute('DELETE FROM onu_vlans WHERE olt_id = ? AND vlan_id = 3999', (olt,))
     db.commit()
     state['commands'].clear()
     # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).

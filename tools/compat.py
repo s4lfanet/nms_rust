@@ -1204,6 +1204,19 @@ def telnet_tests(db, env):
             return ('  120 seconds input rate :   1200 Bps\r\n  120 seconds output rate:   3 Mbps\r\n'
                     '  Bandwidth utilization: input 1.5%, output 2%\r\n  Input:\r\n    Packets : 1  Bytes : 111\r\n'
                     '  Output:\r\n    Packets : 2  Bytes : 222\r\n')
+        if command.startswith('show gpon onu detail-info '):
+            return ('ONU interface:  gpon-onu_1/2/3:1\r\n  Name:     uji\r\n  State:    ready\r\n  ------------\r\n'
+                    '       Authpass Time          Offline Time             Cause\r\n'
+                    '   1   2026-06-04 14:16:43    2026-06-05 01:02:03     DyingGasp\r\n'
+                    '   2   2026-06-05 02:00:00    0000-00-00 00:00:00\r\n')
+        if command.startswith('show pon power attenuation '):
+            down = '  down    Tx :9.604(dbm)        Rx:-14.070(dbm)      23.674(dB)\r\n'
+            return ('           OLT                  ONU              Attenuation\r\n-----------\r\n'
+                    '  up      Rx :-22.204(dbm)      Tx:2.170(dbm)        24.374(dB)\r\n\r\n' + (down if state.get('down', True) else ''))
+        if command.startswith('show gpon remote-onu interface '):
+            return '  Temperature : 41(C)\r\n  Supply Voltage : 3.3(V)\r\n  Bias current: 12\r\n  Rx optical level: -14\r\n'
+        if command.startswith('show mac gpon-onu '):
+            return 'Mac address      Vlan  Type     Port\r\n---------\r\naabb.ccdd.eeff   100   Dynamic  gpon-onu_1/2/3:1  vport1\r\nTotal 1\r\n'
         return ''
 
     class Olt(socketserver.BaseRequestHandler):
@@ -1314,6 +1327,30 @@ def telnet_tests(db, env):
         db.execute(f'DELETE FROM {table}')
         for row in rows:
             db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+    old_power = tuple(db.execute('SELECT rx_power, onu_rx_power, tx_power FROM onus WHERE id = ?', (onu,)).fetchone())
+    for card in ('gpon', 'epon'):
+        setup(base, card)
+        got = []
+        for port in (PY, RS):
+            db.execute('UPDATE onus SET rx_power = -1, onu_rx_power = -2, tx_power = -3 WHERE id = ?', (onu,))
+            db.commit()
+            status, headers, data = request(port, 'POST', f'/api/onu/{onu}/get-status', cookie,
+                                            headers={'X-Requested-With': 'x'})
+            assert status == 200, (port, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (card, data[:300])
+            power = tuple(db.execute('SELECT rx_power, onu_rx_power, tx_power FROM onus WHERE id = ?', (onu,)).fetchone())
+            db.commit()
+            got.append((json.loads(data), power))
+        assert got[0] == got[1], (card, got)
+        assert got[0][1] == (-22.204, -14.07, 2.17), got[0]
+    # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).
+    setup(base)
+    state['down'] = False
+    status, headers, data = request(RS, 'POST', f'/api/onu/{onu}/get-status', cookie, headers={'X-Requested-With': 'x'})
+    assert status == 200 and headers.get('x-nms-engine') != 'rust', (status, data[:200])
+    state['down'] = True
+    db.execute('UPDATE onus SET rx_power = ?, onu_rx_power = ?, tx_power = ? WHERE id = ?', (*old_power, onu))
     db.commit()
     # Bug Python: '#' di sandi WiFi dikira prompt sehingga konfigurasi terpotong. Rust utuh.
     setup(base)

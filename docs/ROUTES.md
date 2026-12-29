@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-288 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+289 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -434,7 +434,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
 
-## routes_onu (7/27)
+## routes_onu (8/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -442,7 +442,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/action` | - |
 | POST | `/api/onu/<int:onu_id>/delete` | - |
 | GET | `/api/onu/<int:onu_id>/detail` | ya |
-| POST | `/api/onu/<int:onu_id>/get-status` | - |
+| POST | `/api/onu/<int:onu_id>/get-status` | ya |
 | GET | `/api/onu/<int:onu_id>/history` | ya |
 | GET | `/api/onu/<int:onu_id>/live-detail` | - |
 | GET | `/api/onu/<int:onu_id>/live-info` | - |

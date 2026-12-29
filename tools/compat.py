@@ -1158,6 +1158,113 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def telnet_tests(db, env):
+    """Running-config ONU lewat OLT Telnet tiruan: hasil Python dan Rust sama."""
+    import socketserver
+    import threading
+    state = {'mng': True, 'commands': [], 'key': 'abcdef'}
+    password = '-'.join(('uji', 'cli'))
+    mng = ('pon-onu-mng gpon-onu_1/2/3:1\r\n  service internet gemport 1 vlan 100\r\n'
+           '  ssid auth wpa wifi_0/1 key abc#def\r\n  pppoe 1 nat enable user pelanggan-dengan-nama-panj\r\n'
+           'ang\r\n!\r\n')
+
+    def answer(command):
+        if command == 'show running-config interface gpon-onu_1/2/3:1':
+            return ('interface gpon-onu_1/2/3:1\r\n  name uji\r\n  tcont 1 profile UP-10M\r\n'
+                    '  service-port 1 vport 1 user-vlan 100 vl\r\nan 100\r\n!\r\n')
+        if command == 'show running-config interface gpon-olt_1/2/3':
+            return 'interface gpon-olt_1/2/3\r\n  onu 1 type ZTE-F660 sn ZTEG00000001\r\n!\r\n'
+        if command == 'show running-config pon-onu-mng gpon-onu_1/2/3:1':
+            return mng.replace('abc#def', state['key']) if state['mng'] else '%Error 140303: Invalid input\r\n'
+        if command == 'show running-config':
+            return 'hostname ZXAN\r\n!\r\n' + mng.replace('abc#def', state['key']) + 'pon-onu-mng gpon-onu_1/2/3:2\r\n  reboot\r\n!\r\nend\r\n'
+        if command == 'show running-config interface epon-onu_1/2/3:1':
+            return 'interface epon-onu_1/2/3:1\r\n  property description epon$$uji\r\n!\r\n'
+        return ''
+
+    class Olt(socketserver.BaseRequestHandler):
+        def line(self):
+            data = b''
+            while not data.endswith(b'\n'):
+                chunk = self.request.recv(1)
+                if not chunk:
+                    raise ConnectionError
+                if chunk == b'\xff':
+                    self.request.recv(2)
+                    continue
+                data += chunk
+            return data.strip().decode()
+
+        def handle(self):
+            try:
+                self.request.sendall(b'\xff\xfd\x18\r\nUsername:')
+                self.line()
+                self.request.sendall(b'Password:')
+                if self.line() != password:
+                    self.request.sendall(b'\r\n%Error: login failed\r\nUsername:')
+                    return
+                self.request.sendall(b'\r\nZXAN#')
+                while True:
+                    command = self.line()
+                    state['commands'].append(command)
+                    if command == 'exit':
+                        return
+                    self.request.sendall((command + '\r\n' + answer(command) + 'ZXAN#').encode())
+            except (ConnectionError, OSError):
+                pass
+
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    olt_server = Server(('127.0.0.1', 0), Olt)
+    threading.Thread(target=olt_server.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    onu, olt = db.execute('SELECT id, olt_id FROM onus ORDER BY id LIMIT 1').fetchone()
+    columns = ('ip_address', 'telnet_port', 'cli_username', 'cli_password', 'telnet_enabled', 'ssh_enabled', 'vendor')
+    old_olt = tuple(db.execute(f'SELECT {", ".join(columns)} FROM olts WHERE id = ?', (olt,)).fetchone())
+    old_onu = tuple(db.execute('SELECT frame, slot, port, onu_id, card FROM onus WHERE id = ?', (onu,)).fetchone())
+
+    def setup(values, card='gpon', secret=password):
+        db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in columns)} WHERE id = ?', (*values, olt))
+        db.execute('UPDATE onus SET frame = 1, slot = 2, port = 3, onu_id = 1, card = ? WHERE id = ?', (card, onu))
+        db.commit()
+
+    base = ('127.0.0.1', olt_server.server_address[1], 'uji', password, 1, 0, 'zte')
+    for card, has_mng in (('gpon', True), ('gpon', False), ('epon', True)):
+        setup(base, card)
+        state['mng'] = has_mng
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', f'/api/onu/{onu}/running-config', cookie)
+            assert status == 200, (port, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (card, has_mng)
+            got.append(json.loads(data))
+        assert got[0] == got[1], (card, has_mng, got)
+        assert got[0]['config'] != 'No config available', got
+    # Bug Python: '#' di sandi WiFi dikira prompt sehingga konfigurasi terpotong. Rust utuh.
+    setup(base)
+    state['mng'], state['key'] = True, 'abc#def'
+    status, headers, data = request(RS, 'GET', f'/api/onu/{onu}/running-config', cookie)
+    assert headers.get('x-nms-engine') == 'rust' and 'key abc#def\n' in json.loads(data)['config'], data
+    assert 'pppoe 1 nat' in json.loads(data)['config'], data
+    # Sandi salah: Rust menyerah dan Python yang menjawab.
+    setup(('127.0.0.1', olt_server.server_address[1], 'uji', 'salah', 1, 0, 'zte'))
+    status, headers, data = request(RS, 'GET', f'/api/onu/{onu}/running-config', cookie)
+    assert json.loads(data) == {'success': True, 'config': 'No config available'}, data
+    assert headers.get('x-nms-engine') != 'rust'
+    assert all(c.startswith(('show ', 'terminal length', 'exit')) for c in state['commands']), state['commands']
+    olt_server.shutdown()
+    olt_server.server_close()
+    db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in columns)} WHERE id = ?', (*old_olt, olt))
+    db.execute('UPDATE onus SET frame = ?, slot = ?, port = ?, onu_id = ?, card = ? WHERE id = ?', (*old_onu, onu))
+    db.commit()
+    print('OK sama running-config lewat Telnet')
+
+
 def db_backup_tests(db, env):
     """Unduh backup database: isi, header, dan log sama."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3798,7 +3905,7 @@ def main():
     data = Path(tempfile.mkdtemp(prefix='nms-compat-'))
     (data / 'instance').mkdir()
     env = dict(os.environ, NMS_DATA_DIR=str(data), SESSION_COOKIE_SECURE='0',
-               INTERNAL_API_KEY='-'.join(('kunci', 'uji')),
+               INTERNAL_API_KEY='-'.join(('kunci', 'uji')), NMS_RUST_TELNET='1',
                FLASK_ENV='development', NMS_RUST_LISTEN=f'127.0.0.1:{RS}',
                NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_STATIC_DIR=str(source / 'static'), NMS_INSTANCE_DIR=str(source / 'instance'))
     env.pop('DATABASE_URL', None)
@@ -3875,6 +3982,7 @@ def main():
         whatsapp_tests(db, env)
         olt_delete_tests(db, env)
         db_backup_tests(db, env)
+        telnet_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

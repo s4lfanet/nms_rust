@@ -31,6 +31,7 @@ mod olt_list;
 mod olt_port;
 mod olt_prof;
 mod olt_type;
+mod onu_action;
 mod onu_cli;
 mod onu_live;
 mod onu_status;

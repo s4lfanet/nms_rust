@@ -1250,6 +1250,10 @@ def telnet_tests(db, env):
             state.setdefault('tagged', set()).difference_update(command.split()[3].split(','))
         if command == 'no onu-type DIPAKAI':
             return '%Error 1: onu type is used\r\n'
+        if command == 'reboot' and state.get('confirm'):
+            return 'Confirm to reboot? [yes/no]:\r\n'
+        if command == 'name DITOLAK':
+            return '%Error 1: invalid name\r\n'
         if command == 'speed 7':
             return '%Error 20200: Invalid speed\r\n'
         if command.startswith(('profile tcont ', 'no profile tcont ', 'profile traffic ', 'no profile traffic ')):
@@ -1618,6 +1622,60 @@ def telnet_tests(db, env):
         assert got[0] == got[1], (path, body, got)
         assert got[0][0]['success'] == (body.get('vlan_ids') != ['999']), (path, got[0])
     state.pop('tagged')
+    # Aksi ONU dan ubah kolom.
+    columns_ = 'status, name, description, serial_number, actual_type, latitude, longitude'
+    serial, card = db.execute('SELECT serial_number, card FROM onus WHERE id = ?', (onu,)).fetchone()
+    before = tuple(db.execute(f'SELECT {columns_} FROM onus WHERE id = ?', (onu,)).fetchone())
+    db.execute("UPDATE onus SET serial_number = 'ZTEGUJI00001', card = 'gpon' WHERE id = ?", (onu,))
+    db.commit()
+    start = tuple(db.execute(f'SELECT {columns_} FROM onus WHERE id = ?', (onu,)).fetchone())
+    restore = f'UPDATE onus SET {", ".join(c + " = ?" for c in columns_.split(", "))} WHERE id = ?'
+
+    def onu_call(port, path, body):
+        state['commands'].clear()
+        status, headers, data = request(port, 'POST', f'/api/onu/{onu}/{path}', cookie, body=body,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path, body, data[:300])
+        skip = ('terminal length 0', 'exit', 'end', 'op', password, 'write')
+        return json.loads(data), [c for c in state['commands'] if c and c not in skip]
+
+    for path, body in (('action', {'action': 'disable'}), ('action', {'action': 'enable'}),
+                       ('action', {'action': 'reboot'}), ('save-config', {}),
+                       ('update-field', {'field': 'name', 'value': ' pelanggan baru '}),
+                       ('update-field', {'field': 'description', 'value': 'rumah biru'}),
+                       ('update-field', {'field': 'actual_type', 'value': 'F670L'}),
+                       ('update-field', {'field': 'latitude', 'value': '-6.5'}),
+                       ('update-field', {'field': 'longitude', 'value': ''}),
+                       ('update-field', {'field': 'location', 'value': '-6.5, 106.8'}),
+                       ('update-field', {'field': 'location', 'value': 'salah'})):
+        got = []
+        for port in (PY, RS):
+            db.execute(restore, (*start, onu))
+            db.commit()
+            body_out, sent = onu_call(port, path, body)
+            row = tuple(db.execute(f'SELECT {columns_} FROM onus WHERE id = ?', (onu,)).fetchone())
+            logged = note() if body_out['success'] and path != 'save-config' else None
+            db.commit()
+            time.sleep(0.6)  # auto-write berjalan di latar belakang
+            got.append((body_out, sent, row, logged))
+        assert got[0] == got[1], (path, body, got)
+        assert got[0][0]['success'] == (body.get('value') != 'salah'), (path, got[0])
+    # Konfirmasi reboot dijawab, dan penolakan OLT tidak disimpan.
+    db.execute(restore, (*start, onu))
+    db.commit()
+    state['confirm'] = True
+    body_out, sent = onu_call(RS, 'action', {'action': 'reboot'})
+    assert body_out['success'] and sent[-1] == 'yes', (body_out, sent)
+    state.pop('confirm')
+    body_out, _ = onu_call(RS, 'update-field', {'field': 'name', 'value': 'DITOLAK'})
+    row = tuple(db.execute(f'SELECT {columns_} FROM onus WHERE id = ?', (onu,)).fetchone())
+    db.commit()
+    assert not body_out['success'] and row == start, (body_out, row)
+    db.execute(restore, (*before, onu))
+    db.execute('UPDATE onus SET serial_number = ?, card = ? WHERE id = ?', (serial, card, onu))
+    db.commit()
+    time.sleep(1)
+    state['commands'].clear()
     # Tipe ONU, SLA, dan kipas.
     def typed(method, path, body):
         got = []

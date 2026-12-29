@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-326 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+329 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -434,12 +434,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | - |
 
-## routes_onu (10/27)
+## routes_onu (13/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/onu-types` | ya |
-| POST | `/api/onu/<int:onu_id>/action` | - |
+| POST | `/api/onu/<int:onu_id>/action` | ya |
 | POST | `/api/onu/<int:onu_id>/delete` | - |
 | GET | `/api/onu/<int:onu_id>/detail` | ya |
 | POST | `/api/onu/<int:onu_id>/get-status` | ya |
@@ -453,11 +453,11 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/resync-config` | - |
 | GET | `/api/onu/<int:onu_id>/running-config` | ya |
 | GET | `/api/onu/<int:onu_id>/rx-history` | ya |
-| POST | `/api/onu/<int:onu_id>/save-config` | - |
+| POST | `/api/onu/<int:onu_id>/save-config` | ya |
 | POST | `/api/onu/<int:onu_id>/section-config` | - |
 | GET | `/api/onu/<int:onu_id>/traffic` | - |
 | POST | `/api/onu/<int:onu_id>/update` | - |
-| POST | `/api/onu/<int:onu_id>/update-field` | - |
+| POST | `/api/onu/<int:onu_id>/update-field` | ya |
 | DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
 | POST | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
 | GET | `/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>` | ya |

@@ -1158,6 +1158,71 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def download_tests(db, env):
+    """Foto, backup konfigurasi, dan token WebSocket: isi dan header sama dengan Python."""
+    import hashlib
+    import hmac
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    instance = Path(env['NMS_INSTANCE_DIR'])
+    png = b'\x89PNG\r\n\x1a\n' + b'uji'
+    name = '0123456789abcdef'
+    files = [instance / 'olt_images' / '901.png', instance / 'olt_model_images' / 'zte--c320.jpg',
+             instance / 'ftth_photos' / 'odp' / '7' / f'{name}.webp', instance / 'incident_photos' / '5' / f'{name}.png']
+    made = []
+    for path in files:
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(png)
+            made.append(path)
+    stamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.000000')
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    backup = db.execute('INSERT INTO olt_config_backups (olt_id, config_text, created_at) VALUES (?, ?, ?)',
+                        (olt, 'interface uji\n!\n', stamp)).lastrowid
+    log = db.execute('INSERT INTO incident_logs (incident_id, action, photo, created_at) VALUES (5, ?, ?, ?)',
+                     ('note', f'{name}.png', stamp)).lastrowid
+    db.commit()
+
+    def compare(path, native=True):
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', path, cookie)
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (path, status, data[:300])
+            if status == 200:
+                kept = [headers.get(h) for h in ('content-type', 'content-disposition', 'x-content-type-options')]
+                kept.append(headers.get('cache-control'))
+                got.append((status, data, kept))
+            else:
+                got.append((status, None, None))
+        assert got[0] == got[1], (path, got[0], got[1])
+
+    compare(f'/api/olt/{olt}/backup/{backup}/download')
+    compare(f'/api/olt/{olt}/backup/999999/download', native=False)
+    compare('/api/olt/901/image?v=1')
+    compare('/api/olt-models/zte--c320/image')
+    compare('/api/olt-models/zte--tidak-ada/image', native=False)
+    compare(f'/api/ftth/photos/odp/7/{name}.webp')
+    compare(f'/api/incidents/5/photos/{name}.png')
+    compare(f'/api/incidents/6/photos/{name}.png', native=False)
+    for port in (PY, RS):
+        status, headers, data = request(port, 'GET', '/api/ws-token', cookie)
+        assert status == 200, data
+        user, expiry, signature = json.loads(data)['token'].split('.')
+        assert user == '1' and abs(int(expiry) - int(datetime.now(timezone.utc).timestamp()) - 300) < 10
+        want = hmac.new(env['INTERNAL_API_KEY'].encode(), f'{user}.{expiry}'.encode(), hashlib.sha256).hexdigest()
+        assert signature == want, port
+        assert port == PY or headers.get('x-nms-engine') == 'rust'
+    for path in made:
+        path.unlink()
+    db.execute('DELETE FROM olt_config_backups WHERE id = ?', (backup,))
+    db.execute('DELETE FROM incident_logs WHERE id = ?', (log,))
+    db.commit()
+    print('OK sama unduhan berkas dan token WebSocket')
+
+
 def diagnosis_tests(db, env):
     """Diagnosis ONU: berbagai gabungan status, redaman, PPPoE, dan riwayat."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3347,6 +3412,7 @@ def main():
     data = Path(tempfile.mkdtemp(prefix='nms-compat-'))
     (data / 'instance').mkdir()
     env = dict(os.environ, NMS_DATA_DIR=str(data), SESSION_COOKIE_SECURE='0',
+               INTERNAL_API_KEY='-'.join(('kunci', 'uji')),
                FLASK_ENV='development', NMS_RUST_LISTEN=f'127.0.0.1:{RS}',
                NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_STATIC_DIR=str(source / 'static'), NMS_INSTANCE_DIR=str(source / 'instance'))
     env.pop('DATABASE_URL', None)
@@ -3416,6 +3482,7 @@ def main():
         security_settings_tests(db, env, source)
         router_ops_tests(db, env)
         diagnosis_tests(db, env)
+        download_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

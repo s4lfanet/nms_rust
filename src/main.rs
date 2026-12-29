@@ -11,6 +11,7 @@ mod config;
 mod db;
 mod dd;
 mod diagnosis;
+mod download;
 mod extras;
 mod field;
 mod files;
@@ -94,6 +95,11 @@ async fn handle(
             return auth::login(&app, req, ip).await;
         }
         _ => {}
+    }
+    if let Some(wanted) = download::route(req.method(), &path) {
+        if let Some(res) = download::handle(&app, wanted, req.headers()).await {
+            return res;
+        }
     }
     if req.method() == Method::GET {
         if let Some(call) = api::route(&path, req.uri().query()) {

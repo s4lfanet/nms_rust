@@ -4,7 +4,7 @@
 use crate::{config::Config, olt, telnet::Telnet};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result as Sql};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const KEYWORDS: [&str; 27] = [
     "vlan port ",
@@ -240,6 +240,9 @@ pub enum OltRead {
     Users,
     Communities,
     Logs { kind: String, limit: usize },
+    Optical(i64),
+    Fan,
+    LiveTraffic,
 }
 
 /// Parameter log yang tidak lazim → None (Python).
@@ -321,6 +324,12 @@ pub fn olt_read(conn: &Connection, cfg: &Config, id: i64, what: &OltRead) -> Sql
     let Some(cli) = olt_cli(conn, cfg, id)? else {
         return Ok(None);
     };
+    match what {
+        OltRead::Optical(port) => return optical(conn, &cli, id, *port),
+        OltRead::Fan => return fan(conn, &cli, id),
+        OltRead::LiveTraffic => return live_traffic(conn, &cli, id),
+        _ => {}
+    }
     let read = || {
         let mut tn = cli.login()?;
         let body = match what {
@@ -359,6 +368,7 @@ pub fn olt_read(conn: &Connection, cfg: &Config, id: i64, what: &OltRead) -> Sql
                     "lines": &lines[skip..],
                 })
             }
+            _ => return None,
         };
         let _ = tn.write("exit");
         Some(body)
@@ -414,4 +424,216 @@ pub fn history(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<Value>> 
         Some(json!({"success": true, "events": found}))
     };
     Ok(read())
+}
+
+/// Nilai modul optik tanpa satuan dalam kurung.
+fn optical_values(output: &str) -> Option<Map<String, Value>> {
+    let pair = Regex::new(r"(\S+(?:-\S+)*)\s*:\s*(.+?)(?:\s{2,}|\s*$)").ok()?;
+    let unit = Regex::new(r"\s*\([^)]*\)\s*").ok()?;
+    let mut found = Map::new();
+    for line in output.split('\n').map(str::trim) {
+        for m in pair.captures_iter(line) {
+            let key = m[1].trim().to_lowercase();
+            let value = unit.replace_all(m[2].trim(), "").trim().to_string();
+            if value.is_empty() || value == "N/A" {
+                continue;
+            }
+            let has = |text: &str| key.contains(text);
+            let live = !has("upper") && !has("lower");
+            let name = if has("vendor-name") {
+                "vendor"
+            } else if has("vendor-pn") {
+                "type"
+            } else if has("vendor-sn") {
+                "serial"
+            } else if has("wavelength") {
+                "wavelength"
+            } else if has("connector") {
+                "connector"
+            } else if has("trans-distance") {
+                "distance"
+            } else if has("rxpower") && live {
+                "rx_power"
+            } else if has("txpower") && live {
+                "tx_power"
+            } else if has("txbias") {
+                "bias_current"
+            } else if has("temperature") && live {
+                "temperature"
+            } else if has("supply-vol") {
+                "voltage"
+            } else {
+                continue;
+            };
+            found.insert(name.into(), json!(value));
+        }
+    }
+    Some(found)
+}
+
+fn optical(conn: &Connection, cli: &Cli, olt: i64, port: i64) -> Sql<Option<Value>> {
+    let name: Option<Option<String>> = conn
+        .query_row(
+            "SELECT port_name FROM olt_pon_ports WHERE id = ?1 AND olt_id = ?2",
+            [port, olt],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(Some(name)) = name else {
+        return Ok(None);
+    };
+    let read = || {
+        let mut tn = cli.login()?;
+        let output = tn.command(&format!("show interface optical-module-info {name}"), 10)?;
+        let _ = tn.write("exit");
+        let sfp = if !output.contains("%Error") && output.contains("Optical module") {
+            optical_values(&output)?
+        } else {
+            Map::new()
+        };
+        Some(json!({"success": true, "optical": sfp}))
+    };
+    Ok(read())
+}
+
+/// fan_config.parse_show_fan; None bila bukan format C300/C320.
+fn show_fan(text: &str) -> Option<Value> {
+    let first = |pattern: &str| {
+        let found = Regex::new(&format!(r"(?m)^\s*{pattern}")).ok()?;
+        Some(found.captures(text)?[1].to_string())
+    };
+    let four = |list: String| {
+        let numbers: Vec<i64> = list
+            .split_whitespace()
+            .map(|n| n.trim_end_matches('%').parse().ok())
+            .collect::<Option<_>>()?;
+        (numbers.len() == 4).then_some(numbers)
+    };
+    let temps = four(first(r"TemperatureThreshold\s*:\s*((?:\d+\s+){3}\d+)")?)?;
+    let percents = four(first(r"FanSpeedLevelPercent\s*:\s*((?:\d+%\s+){3}\d+%)")?)?;
+    let number = |pattern| first(pattern).and_then(|v| v.parse::<i64>().ok());
+    let units = Regex::new(r"(?m)^\s*(\d+)\s+(\d+)\s+(\d+)\s*$").ok()?;
+    let units: Vec<Value> = units
+        .captures_iter(text)
+        .map(|m| {
+            Some(json!({
+                "unit": m[1].parse::<i64>().ok()?,
+                "level": m[2].parse::<i64>().ok()?,
+                "rpm": m[3].parse::<i64>().ok()?,
+            }))
+        })
+        .collect::<Option<_>>()?;
+    Some(json!({
+        "control_type": first(r"FanControlType\s*:\s*(\S+)").unwrap_or_default(),
+        "temps": temps,
+        "percents": percents,
+        "env_temp": number(r"Environment Temperature\s*:\s*(-?\d+)"),
+        "fan_temp": number(r"Fan Temperature\s*:\s*(-?\d+)"),
+        "board_status": first(r"Upper Fanboard Status\s*:\s*(\S+)").unwrap_or_default(),
+        "units": units,
+    }))
+}
+
+fn fan(conn: &Connection, cli: &Cli, olt: i64) -> Sql<Option<Value>> {
+    let model: String = conn.query_row(
+        "SELECT upper(COALESCE(model, '')) FROM olts WHERE id = ?1",
+        [olt],
+        |r| r.get(0),
+    )?;
+    let c320 = model.contains("C320");
+    if !c320 && !model.contains("C300") {
+        return Ok(None);
+    }
+    let limits = if c320 {
+        json!({
+            "min_pct": 10, "max_pct": 100, "min_top_pct": 30, "min_temp": 10, "max_temp": 70,
+            "pct_ranges": [[10, 97], [11, 98], [12, 99], [13, 100]],
+            "temp_ranges": [[10, 55], [15, 60], [20, 65], [25, 70]],
+        })
+    } else {
+        json!({"min_pct": 5, "max_pct": 100, "min_top_pct": 30, "min_temp": 10, "max_temp": 70})
+    };
+    let read = || {
+        let mut tn = cli.login()?;
+        let config = show_fan(&tn.command("show fan", 15)?)?;
+        let _ = tn.write("exit");
+        Some(json!({"success": true, "config": config, "limits": limits}))
+    };
+    Ok(read())
+}
+
+/// Laju dan total byte dari `show interface` uplink.
+fn rates(output: &str, id: i64, name: &str) -> Option<Value> {
+    let rate = Regex::new(r":\s+(\d+)\s+(Bps|Kbps|Mbps|Gbps)").ok()?;
+    let input = Regex::new(r"input\s+([\d.]+)%").ok()?;
+    let out = Regex::new(r"output\s+([\d.]+)%").ok()?;
+    let bytes = Regex::new(r"Bytes\s*:\s*(\d+)").ok()?;
+    let (mut in_rate, mut out_rate) = ("0 Bps".to_string(), "0 Bps".to_string());
+    let (mut in_util, mut out_util) = ("0%".to_string(), "0%".to_string());
+    let mut totals: Vec<u64> = Vec::new();
+    if !output.trim().is_empty() && !output.contains("%Error") {
+        for line in output.split('\n').map(str::trim) {
+            let lower = line.to_lowercase();
+            let speed = || rate.captures(line).map(|m| format!("{} {}", &m[1], &m[2]));
+            if lower.contains("input rate") && lower.contains("seconds") {
+                in_rate = speed().unwrap_or(in_rate);
+            } else if lower.contains("output rate") && lower.contains("seconds") {
+                out_rate = speed().unwrap_or(out_rate);
+            } else if lower.contains("utilization") {
+                if let Some(m) = input.captures(line) {
+                    in_util = format!("{}%", &m[1]);
+                }
+                if let Some(m) = out.captures(line) {
+                    out_util = format!("{}%", &m[1]);
+                }
+            } else if line.contains("Packets") && line.contains("Bytes") {
+                if let Some(m) = bytes.captures(line) {
+                    totals.push(m[1].parse().ok()?);
+                }
+            }
+        }
+    }
+    let total = |i: usize| totals.get(i).copied().unwrap_or(0);
+    Some(json!({
+        "id": id, "port_name": name,
+        "in_rate_str": in_rate, "out_rate_str": out_rate,
+        "in_util": in_util, "out_util": out_util,
+        "total_in": total(0), "total_out": total(1),
+    }))
+}
+
+fn live_traffic(conn: &Connection, cli: &Cli, olt: i64) -> Sql<Option<Value>> {
+    let rows: Vec<(i64, Option<String>)> = conn
+        .prepare("SELECT id, port_name FROM olt_uplinks WHERE olt_id = ?1 ORDER BY port_number")?
+        .query_map([olt], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Sql<_>>()?;
+    let now = crate::web::now();
+    if rows.is_empty() {
+        return Ok(Some(json!({"success": true, "uplinks": [], "ts": now})));
+    }
+    let read = || {
+        let mut tn = cli.login()?;
+        let mut ports = Vec::new();
+        for (id, name) in &rows {
+            let Some(name) = name.as_deref().filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let output = tn.command(&format!("show interface {name}"), 10)?;
+            ports.push(rates(&output, *id, name)?);
+        }
+        let _ = tn.write("exit");
+        Some(json!({"success": true, "uplinks": ports, "ts": crate::web::now()}))
+    };
+    Ok(read())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn show_fan_format_c300() {
+        let text = "FanControlType : temp\nTemperatureThreshold : 25 33 39 45\nFanSpeedLevelPercent : 20% 40% 60% 80%\nEnvironment Temperature : 31\n 1   2   4300\n";
+        let parsed = super::show_fan(text).expect("terbaca");
+        assert_eq!(parsed["temps"], serde_json::json!([25, 33, 39, 45]));
+        assert_eq!(parsed["percents"], serde_json::json!([20, 40, 60, 80]));
+    }
 }

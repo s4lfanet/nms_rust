@@ -74,6 +74,13 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
             MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Communities)
         }
         ["olt", id, "olt-logs"] => MiscPage::OltCli(number(id)?, crate::onu_cli::logs(query)?),
+        ["olt", id, "fan-config"] => MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Fan),
+        ["olt", id, "uplinks", "live-traffic"] => {
+            MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::LiveTraffic)
+        }
+        ["olt", id, "pon-port", port, "optical"] => {
+            MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Optical(number(port)?))
+        }
         ["olt", id, "chassis"] => MiscPage::Chassis(number(id)?),
         ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
         ["onu", id, "link-state"] => MiscPage::LinkState(number(id)?),
@@ -501,9 +508,12 @@ pub fn render(
     now: time::OffsetDateTime,
 ) -> Sql<Option<(StatusCode, Value)>> {
     let permission = match page {
-        MiscPage::OltCli(_, what) if !matches!(what, crate::onu_cli::OltRead::Logs { .. }) => {
-            "settings_ip_olts"
-        }
+        MiscPage::OltCli(
+            _,
+            crate::onu_cli::OltRead::Users
+            | crate::onu_cli::OltRead::Communities
+            | crate::onu_cli::OltRead::Fan,
+        ) => "settings_ip_olts",
         MiscPage::VerifyLogs => "manage_users",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs

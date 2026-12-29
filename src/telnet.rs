@@ -131,9 +131,20 @@ impl Telnet {
         let end = Instant::now() + Duration::from_secs(seconds);
         let mut out = Vec::new();
         loop {
-            let prompted = out.trim_ascii_end().ends_with(b"#");
+            let tail = out.trim_ascii_end();
+            let prompted = tail.ends_with(b"#");
+            // Baris terakhir satu kata ("ZXAN#") hampir pasti prompt: cukup
+            // tunggu sebentar. '#' di tengah baris isi menunggu lebih lama.
+            let word = tail
+                .rsplit(|b| *b == b'\n')
+                .next()
+                .is_some_and(|l| !l.iter().any(u8::is_ascii_whitespace));
             let left = end.checked_duration_since(Instant::now())?;
-            let wait = if prompted { quiet } else { left };
+            let wait = match (prompted, word) {
+                (false, _) => left,
+                (true, true) => quiet.min(Duration::from_millis(60)),
+                (true, false) => quiet,
+            };
             if !self.receive(&mut out, wait.max(Duration::from_millis(1))) {
                 return prompted.then_some(out);
             }

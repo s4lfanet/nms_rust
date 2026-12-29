@@ -36,6 +36,7 @@ pub enum MiscPage {
     OnuLive(i64),
     OltCli(i64, crate::onu_cli::OltRead),
     Syslog(String),
+    Rack(i64),
     WaRead(&'static str),
     GenieFaults,
     GenieTasks(i64),
@@ -101,6 +102,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["olt", id, "pon-port", port, "optical"] => {
             MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Optical(number(port)?))
         }
+        ["olt", id, "rack"] => MiscPage::Rack(number(id)?),
         ["olt", id, "chassis"] => MiscPage::Chassis(number(id)?),
         ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
         ["onu", id, "link-state"] => MiscPage::LinkState(number(id)?),
@@ -540,6 +542,7 @@ pub fn render(
         | MiscPage::MtSecSettings
         | MiscPage::MtBlocked
         | MiscPage::Syslog(_)
+        | MiscPage::Rack(_)
         | MiscPage::MacMatch(_) => "settings_ip_olts",
         _ => "",
     };
@@ -617,6 +620,10 @@ pub fn render(
             None => return Ok(None),
         },
         MiscPage::OltCli(olt, what) => match crate::onu_cli::olt_read(conn, cfg, *olt, what)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::Rack(olt) => match crate::rack::page(conn, cfg, *olt)? {
             Some(body) => body,
             None => return Ok(None),
         },

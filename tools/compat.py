@@ -2672,8 +2672,16 @@ def main():
     finally:
         for p in procs:
             p.terminate()
-        for p in procs:
-            p.wait(timeout=20)
+        for p in reversed(procs):  # Rust dulu: harus berhenti bersih
+            try:
+                p.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                if p is not procs[0]:
+                    raise
+                # Python menunggu utas pemantaunya sendiri selesai.
+                print('catatan: server Python dihentikan paksa')
+                p.kill()
+                p.wait()
         log.close()
         shutil.rmtree(data, ignore_errors=True)
 

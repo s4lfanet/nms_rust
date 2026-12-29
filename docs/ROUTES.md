@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-257 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+268 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -223,7 +223,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
-## routes_genieacs (7/30)
+## routes_genieacs (18/30)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -235,28 +235,28 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/genieacs/bulk/options` | - |
 | POST | `/api/genieacs/bulk/preview` | - |
 | POST | `/api/genieacs/bulk/run` | - |
-| GET | `/api/genieacs/faults` | - |
-| DELETE | `/api/genieacs/faults/<path:fault_id>` | - |
+| GET | `/api/genieacs/faults` | ya |
+| DELETE | `/api/genieacs/faults/<path:fault_id>` | ya |
 | GET | `/api/genieacs/settings` | ya |
 | POST | `/api/genieacs/settings` | ya |
 | GET | `/api/genieacs/stale` | - |
 | GET | `/api/genieacs/status` | ya |
 | POST | `/api/genieacs/sync` | - |
-| POST | `/api/genieacs/test` | - |
+| POST | `/api/genieacs/test` | ya |
 | GET | `/api/onu/<int:onu_id>/tr069` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/add-object` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/add-object` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/add-wan` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/del-object` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/factory-reset` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/params` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/del-object` | ya |
+| POST | `/api/onu/<int:onu_id>/tr069/factory-reset` | ya |
+| POST | `/api/onu/<int:onu_id>/tr069/params` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/pin` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/pppoe` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/reboot` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/refresh` | - |
-| GET | `/api/onu/<int:onu_id>/tr069/tasks` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/reboot` | ya |
+| POST | `/api/onu/<int:onu_id>/tr069/refresh` | ya |
+| GET | `/api/onu/<int:onu_id>/tr069/tasks` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/unpin` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
-| POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/wifi` | ya |
 
 ## routes_incidents (6/7)
 

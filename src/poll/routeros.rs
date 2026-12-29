@@ -158,7 +158,7 @@ fn login(stream: &mut dyn Stream, user: &str, password: &str) -> io::Result<()> 
 }
 
 /// Buang pengodean chunked.
-fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     loop {
         let end = body.windows(2).position(|w| w == b"\r\n")?;

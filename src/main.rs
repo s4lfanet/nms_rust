@@ -18,6 +18,7 @@ mod files;
 mod flow;
 mod ftth;
 mod ftth_write;
+mod genieacs;
 mod insight;
 mod limit;
 mod misc;

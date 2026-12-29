@@ -4,7 +4,7 @@
 
 mod anomaly;
 mod dd;
-mod net;
+pub(crate) mod net;
 pub(crate) mod pppoe;
 mod probe;
 pub(crate) mod routeros;

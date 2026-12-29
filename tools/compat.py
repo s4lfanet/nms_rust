@@ -1158,6 +1158,122 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def genieacs_tests(db, env):
+    """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
+    import threading
+    import urllib.parse
+    state = {'calls': [], 'status': 200}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body):
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def record(self, body=None):
+            url = urllib.parse.urlsplit(self.path)
+            query = sorted((k, json.loads(v) if k == 'query' else v) for k, v in urllib.parse.parse_qsl(url.query, True))
+            state['calls'].append((self.command, url.path, query, self.headers.get('authorization'), body))
+            return url.path
+
+        def do_GET(self):
+            path = self.record()
+            if path == '/faults':
+                return self.reply(state['status'], [
+                    {'_id': 'D-1:default', 'device': 'D-1', 'channel': 'default', 'code': 9002,
+                     'detail': {'faultString': 'x' * 400}, 'retries': 2, 'timestamp': '2026-01-01T00:00:00Z'},
+                    {'_id': 'D-2:a', 'device': 'D-2', 'message': 'gagal'}])
+            if path == '/tasks':
+                return self.reply(state['status'], [{'_id': str(i), 'name': 'reboot', '_timestamp': 't'} for i in range(12)])
+            return self.reply(state['status'], [{'InternetGatewayDevice': {}}])
+
+        def do_POST(self):
+            self.record(json.loads(self.rfile.read(int(self.headers['content-length']))))
+            self.reply(state['status'], {'instance': '3'})
+
+        def do_DELETE(self):
+            self.record()
+            self.reply(state['status'], {})
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    where = "FROM system_config WHERE key LIKE 'genieacs!_%' ESCAPE '!'"
+    before = db.execute(f'SELECT key, value, updated_at {where}').fetchall()
+    saved = db.execute('SELECT * FROM genieacs_device_map').fetchall()
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    db.execute(f'DELETE {where}')
+    db.execute('DELETE FROM genieacs_device_map')
+    db.execute("INSERT INTO system_config (key, value) VALUES ('genieacs_nbi_url', ?)",
+               (f'http://127.0.0.1:{web.server_address[1]}/',))
+    db.execute("INSERT INTO system_config (key, value) VALUES ('genieacs_nbi_user', 'uji')")
+    db.execute("INSERT INTO genieacs_device_map (onu_id, device_id) VALUES (?, 'D-1')", (onu,))
+    db.commit()
+
+    def scenario(port):
+        state['calls'] = []
+        mark = last_log(db)
+        out = []
+
+        def call(method, path, body=None, native=True):
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, status, data[:300])
+            out.append((method, path, status, json.loads(data)))
+
+        base = f'/api/onu/{onu}/tr069'
+        for code in (200, 202, 500):
+            state['status'] = code
+            for action in ('reboot', 'factory-reset'):
+                call('POST', f'{base}/{action}')
+            call('POST', f'{base}/params', {'params': {'a.b': 'x', 'c': 5}})
+            call('POST', f'{base}/del-object', {'object_name': 'InternetGatewayDevice.X.1.'})
+            call('POST', f'{base}/add-object', {'object_name': 'Lain.X.'})
+        state['status'] = 200
+        call('POST', f'{base}/refresh')
+        call('POST', f'{base}/wifi', {'ssid': 'uji', 'password': '-'.join(('sandi', 'uji')), 'band': '5g'})
+        call('POST', f'{base}/wifi', {'ssid': 'uji', 'index': 3})
+        call('POST', f'{base}/add-object', {'object_name': 'InternetGatewayDevice.X.'})
+        call('GET', f'{base}/tasks')
+        call('GET', '/api/genieacs/faults')
+        call('POST', '/api/genieacs/test')
+        call('DELETE', '/api/genieacs/faults/D-1%3Adefault')
+        call('POST', f'{base}/params', {'params': {}}, native=False)
+        call('POST', '/api/onu/999999/tr069/reboot', native=False)
+        return out, state['calls'], log_rows(db, mark)
+
+    python, rust = scenario(PY), scenario(RS)
+    for a, b in zip(python[0], rust[0]):
+        assert a == b, ('genie', a, b)
+    # Python menyimpan jenis data model per proses; Rust menanyakannya lagi. Selain itu harus identik.
+    def sent(calls):
+        return [c for c in calls if not any(k == 'projection' for k, _ in c[2])]
+    python, rust = (python[0], sent(python[1]), python[2]), (rust[0], sent(rust[1]), rust[2])
+    assert len(python[1]) == len(rust[1]), (len(python[1]), len(rust[1]))
+    for a, b in zip(python[1], rust[1]):
+        assert a == b, ('genie kirim', a, b)
+    assert python[2] == rust[2], (python[2], rust[2])
+    web.shutdown()
+    web.server_close()
+    db.execute(f'DELETE {where}')
+    for row in before:
+        db.execute('INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?)', tuple(row))
+    db.execute('DELETE FROM genieacs_device_map')
+    for row in saved:
+        db.execute(f"INSERT INTO genieacs_device_map VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama aksi GenieACS ({len(rust[0])} permintaan)')
+
+
 def image_pin_tests(db, env):
     """Hapus foto OLT/model dan pin/unpin TR-069: jawaban, berkas, tabel, dan log sama."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3534,6 +3650,7 @@ def main():
         diagnosis_tests(db, env)
         download_tests(db, env)
         image_pin_tests(db, env)
+        genieacs_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

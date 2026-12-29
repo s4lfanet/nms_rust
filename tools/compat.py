@@ -1638,8 +1638,10 @@ def dd_poller_tests(db, env, source, binary):
                 else:
                     assert args['password'] == 'sandi-' + 'uji', 'sandi router tidak terbuka'
                     send(['!done'])
-            else:
+            elif words[0] == '/ping':
                 send(*[['!re', *row] for row in reply(args['address'])], ['!done'])
+            else:  # pemantau link Python ikut tersambung ke router tiruan
+                send(['!done'])
         conn.close()
 
     server = socket.create_server(('127.0.0.1', 0))
@@ -1696,8 +1698,9 @@ def dd_poller_tests(db, env, source, binary):
 
     # Sandi router dienkripsi oleh Python supaya Rust harus membukanya.
     encrypted = subprocess.run(
-        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\n"
-         "with app.app_context(): print('HASIL=' + encrypt_field('sandi-' + 'uji'))"],
+        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\nimport downdetector\n"
+         "with app.app_context():\n downdetector.ensure_seed()\n"
+         " print('HASIL=' + encrypt_field('sandi-' + 'uji'))"],
         cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
     db.execute("INSERT OR REPLACE INTO system_config(key, value) VALUES ('dd_enabled', '0')")
     for n in ('dd_checks', 'dd_state', 'dns_checks', 'mikrotik_devices'):

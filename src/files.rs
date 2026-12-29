@@ -1,5 +1,6 @@
 //! Rute yang membaca atau menghapus berkas: log ZTP, log sinkron OLT, dan
-//! backup database lokal (backup_health.py).
+//! backup database lokal (backup_health.py). Juga hapus foto OLT/model dan
+//! pin/unpin tautan TR-069.
 
 use crate::{
     admin::{self, Me, Note, Reply},
@@ -18,6 +19,10 @@ pub enum Files {
     DeleteBackup(String),
     Cleanup,
     ResetLogo,
+    DeleteOltImage(i64),
+    DeleteModelImage(String),
+    Pin(i64),
+    Unpin(i64),
 }
 
 /// Nama yang butuh decoding URL atau aneh lainnya diteruskan ke Python.
@@ -34,12 +39,91 @@ pub fn route(method: &Method, path: &str) -> Option<Files> {
     if path == "/api/profile/logo" {
         return (method == Method::DELETE).then_some(Files::ResetLogo);
     }
+    let id = |text: &str| {
+        let digits =
+            !text.is_empty() && text.len() <= 9 && text.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| text.parse::<i64>().ok()).flatten()
+    };
+    let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
+    match (method.as_str(), parts.as_slice()) {
+        ("DELETE", ["olt", olt, "image"]) => return id(olt).map(Files::DeleteOltImage),
+        // KEY_RE Python lebih longgar untuk huruf; bentuk lain diserahkan ke Python.
+        ("DELETE", ["olt-models", key, "image"])
+            if key.contains("--")
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') =>
+        {
+            return Some(Files::DeleteModelImage((*key).into()))
+        }
+        ("POST", ["onu", onu, "tr069", "pin"]) => return id(onu).map(Files::Pin),
+        ("POST", ["onu", onu, "tr069", "unpin"]) => return id(onu).map(Files::Unpin),
+        _ => {}
+    }
     let name = path.strip_prefix("/api/system/backups/")?;
     match method.as_str() {
         "POST" if name == "cleanup" => Some(Files::Cleanup),
         "DELETE" if is_backup(name) && plain(name) => Some(Files::DeleteBackup(name.into())),
         _ => None,
     }
+}
+
+/// Hapus <nama>.png/jpg/webp. None = ada yang gagal dihapus (Python).
+fn remove_images(dir: &Path, stem: &str) -> Option<()> {
+    for ext in ["png", "jpg", "webp"] {
+        match std::fs::remove_file(dir.join(format!("{stem}.{ext}"))) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    Some(())
+}
+
+fn olt_note(action: &'static str, target: String) -> Note {
+    Note {
+        action,
+        category: "olt",
+        target,
+        detail: String::new(),
+    }
+}
+
+fn pin(conn: &Connection, onu: i64, data: &Map<String, Value>) -> Sql<Option<Reply>> {
+    let Some(device) = data
+        .get("device_id")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+    else {
+        return Ok(None);
+    };
+    let known = conn
+        .query_row("SELECT 1 FROM onus WHERE id = ?1", [onu], |_| Ok(()))
+        .optional()?;
+    if known.is_none() {
+        return Ok(None);
+    }
+    let changed = conn.execute(
+        "UPDATE genieacs_device_map SET device_id = ?2, match_method = 'manual', pinned = 1
+         WHERE onu_id = ?1",
+        rusqlite::params![onu, device],
+    )?;
+    if changed == 0 {
+        conn.execute(
+            "INSERT INTO genieacs_device_map (onu_id, device_id, match_method, pinned)
+             VALUES (?1, ?2, 'manual', 1)",
+            rusqlite::params![onu, device],
+        )?;
+    }
+    Ok(admin::saved(
+        json!({"success": true}),
+        Note {
+            action: "tr069_pin",
+            category: "onu",
+            target: onu.to_string(),
+            detail: format!("device={device}"),
+        },
+    ))
 }
 
 fn folder(cfg: &Config) -> PathBuf {
@@ -113,11 +197,39 @@ pub fn run(
     files: Files,
     data: &Map<String, Value>,
 ) -> Sql<Option<Reply>> {
-    if !me.super_admin {
+    let allowed = match files {
+        Files::DeleteOltImage(_) | Files::DeleteModelImage(_) => me.has("settings_ip_olts"),
+        Files::Pin(_) | Files::Unpin(_) => me.has("genieacs_manage"),
+        _ => me.super_admin,
+    };
+    if !allowed {
         return Ok(None);
     }
     let dir = folder(cfg);
     Ok(match files {
+        Files::Pin(onu) => return pin(conn, onu, data),
+        Files::Unpin(onu) => {
+            conn.execute(
+                "UPDATE genieacs_device_map SET pinned = 0 WHERE onu_id = ?1",
+                [onu],
+            )?;
+            admin::ok(json!({"success": true}))
+        }
+        Files::DeleteOltImage(olt) => {
+            remove_images(&cfg.instance.join("olt_images"), &olt.to_string()).and_then(|()| {
+                admin::saved(
+                    json!({"success": true}),
+                    olt_note("olt_image_delete", olt.to_string()),
+                )
+            })
+        }
+        Files::DeleteModelImage(key) => remove_images(&cfg.instance.join("olt_model_images"), &key)
+            .and_then(|()| {
+                admin::saved(
+                    json!({"success": true}),
+                    olt_note("olt_model_image_delete", key),
+                )
+            }),
         Files::ResetLogo => {
             clear_logo(&cfg.assets.join("uploads"));
             conn.execute("DELETE FROM system_config WHERE key = 'nms_logo_url'", [])?;

@@ -890,6 +890,13 @@ def misc_write_tests(db, env):
         (n, 'PUT', '/api/system/backup-auto', {'enabled': False}),
         (n, 'PUT', '/api/system/backup-auto', {'enabled': True}),
         (x, 'PUT', '/api/system/backup-auto', {'enabled': 'ya'}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': 'https://maps.google.com/?q=-6.2,106.8'}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': 'https://www.google.com/maps/@-6.21,106.81,15z'}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': 'x?ll=1.,2'}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': 'center=95,10 lalu -6.5 , 106.9'}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': '  -7.25,112.75  '}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': 'tidak ada'}),
+        (n, 'POST', '/api/ftth/parse-maps-link', {'text': ''}),
     ]
 
     def comparable():

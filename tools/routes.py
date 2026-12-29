@@ -64,6 +64,7 @@ NATIVE = {('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/a
     ('PUT', '/api/olt/<int:olt_id>/auto-backup'),
     ('PUT', '/api/system/backup-auto'),
     ('DELETE', '/api/snmp/devices/<int:device_id>'),
+    ('POST', '/api/ftth/parse-maps-link'),
     ('GET', '/api/ftth/photos/<kind>/<int:node_id>'),
     ('GET', '/api/snmp/summary'),
     ('GET', '/api/snmp/olt-links'),

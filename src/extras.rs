@@ -8,6 +8,7 @@ use crate::{
     db, field, olt, web,
 };
 use axum::http::Method;
+use axum::http::StatusCode;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql, TransactionBehavior};
 use serde_json::{json, Map, Value};
@@ -40,6 +41,7 @@ pub enum Extra {
     RevokeToken(i64),
     AutoBackup(i64),
     BackupAuto,
+    MapsLink,
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -71,12 +73,48 @@ pub fn route(method: &Method, path: &str) -> Option<Extra> {
         ("POST", ["push", "unsubscribe"]) => PushUnsubscribe,
         ("PUT", ["olt", olt, "auto-backup"]) => AutoBackup(number(olt)?),
         ("PUT", ["system", "backup-auto"]) => BackupAuto,
+        ("POST", ["ftth", "parse-maps-link"]) => MapsLink,
         ("DELETE", ["olt", olt, "backup", id]) => DeleteBackup(number(olt)?, number(id)?),
         ("PUT", ["dnsmon", "domains", id]) => DnsDomain(number(id)?),
         ("POST", ["v1", "tokens"]) => CreateToken,
         ("POST", ["v1", "tokens", id, "revoke"]) => RevokeToken(number(id)?),
         _ => return None,
     })
+}
+
+/// Ambil koordinat dari tautan Google Maps atau teks "lat,lng".
+fn maps_link(data: &Data) -> Option<Reply> {
+    const PATTERNS: [&str; 5] = [
+        r"@(-?[0-9]+\.?[0-9]*),(-?[0-9]+\.?[0-9]*)",
+        r"q=(-?[0-9]+\.?[0-9]*),(-?[0-9]+\.?[0-9]*)",
+        r"ll=(-?[0-9]+\.?[0-9]*),(-?[0-9]+\.?[0-9]*)",
+        r"center=(-?[0-9]+\.?[0-9]*),(-?[0-9]+\.?[0-9]*)",
+        r"(-?[0-9]{1,3}\.[0-9]+)\s*,\s*(-?[0-9]{1,3}\.[0-9]+)",
+    ];
+    let text = string(data, "text", "")?;
+    let text = text.trim();
+    // \d Python juga mencakup angka non-ASCII.
+    if text.chars().any(|c| !c.is_ascii() && c.is_numeric()) {
+        return None;
+    }
+    if text.is_empty() {
+        return admin::status(
+            StatusCode::BAD_REQUEST,
+            json!({"success": false, "message": "No text provided"}),
+        );
+    }
+    for pattern in PATTERNS {
+        let Some(found) = regex::Regex::new(pattern).ok()?.captures(text) else {
+            continue;
+        };
+        let lat: f64 = found[1].parse().ok()?;
+        let lng: f64 = found[2].parse().ok()?;
+        if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) {
+            return admin::ok(json!({"success": true, "lat": lat, "lng": lng}));
+        }
+    }
+    admin::ok(json!({"success": false,
+        "message": "Tidak dapat menemukan koordinat. Format: lat,lng atau URL Google Maps."}))
 }
 
 /// int(str) Python untuk bentuk yang lazim saja.
@@ -792,8 +830,8 @@ pub fn run(
         | DeleteBackup(..) | DnsDomain(_) | AutoBackup(_) => Some("settings_ip_olts"),
         MapLock(_) => Some("configure_onu"),
         CreateToken | RevokeToken(_) => Some("manage_api_tokens"),
-        BackupAuto | SystemConfig | IncidentNote(_) | IncidentStatus(_) | PushSubscribe
-        | PushUnsubscribe => None,
+        MapsLink | BackupAuto | SystemConfig | IncidentNote(_) | IncidentStatus(_)
+        | PushSubscribe | PushUnsubscribe => None,
     };
     if permission.is_some_and(|p| !me.has(p)) || (extra == BackupAuto && !me.super_admin) {
         return Ok(None);
@@ -804,6 +842,7 @@ pub fn run(
     Ok(match extra {
         SystemConfig => system_config(conn, me, data)?,
         AutoBackup(id) => auto_backup(conn, id, data)?,
+        MapsLink => maps_link(data),
         BackupAuto => {
             let Some(enabled) = data.get("enabled").and_then(Value::as_bool) else {
                 return Ok(None);

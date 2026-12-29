@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-225 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+226 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (54/59)
+## routes_ftth (55/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -203,7 +203,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/ftth/otb/<int:otb_id>` | ya |
 | PUT | `/api/ftth/otb/<int:otb_id>` | ya |
 | GET | `/api/ftth/otb/<int:otb_id>/ports` | ya |
-| POST | `/api/ftth/parse-maps-link` | - |
+| POST | `/api/ftth/parse-maps-link` | ya |
 | GET | `/api/ftth/paths` | ya |
 | POST | `/api/ftth/paths` | ya |
 | DELETE | `/api/ftth/paths/<int:path_id>` | ya |

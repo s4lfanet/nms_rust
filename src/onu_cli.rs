@@ -196,7 +196,7 @@ pub fn running_config(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<V
     }))
 }
 
-struct Cli {
+pub(crate) struct Cli {
     host: String,
     port: u16,
     user: String,
@@ -204,13 +204,13 @@ struct Cli {
 }
 
 impl Cli {
-    fn login(&self) -> Option<Telnet> {
+    pub(crate) fn login(&self) -> Option<Telnet> {
         Telnet::login(&self.host, self.port, &self.user, &self.password)
     }
 }
 
 /// OLT ZTE dengan Telnet (bukan SSH) dan username terisi.
-fn olt_cli(conn: &Connection, cfg: &Config, id: i64) -> Sql<Option<Cli>> {
+pub(crate) fn olt_cli(conn: &Connection, cfg: &Config, id: i64) -> Sql<Option<Cli>> {
     conn.query_row(
         "SELECT ip_address, telnet_port, cli_username, cli_password FROM olts
          WHERE id = ?1 AND telnet_enabled = 1 AND COALESCE(ssh_enabled, 0) = 0

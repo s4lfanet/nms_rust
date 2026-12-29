@@ -1358,6 +1358,29 @@ def telnet_tests(db, env):
         live = got[0]['data']
         assert live['running_config']['service_ports'], (card, live)
         assert card == 'epon' or (live['detail']['history'] and live['equip'] and live['running_config']['tconts']), live
+    # Ubah community/user: urutan perintah ke OLT, jawaban, dan catatan sama.
+    setup(base)
+    secret = '-'.join(('uji', 'user', 'olt'))
+    for method, what, body in (('POST', 'snmp-communities', {'community': ' rahasia1 ', 'access': 'rw'}),
+                               ('POST', 'snmp-communities', {'community': 'publikuji'}),
+                               ('DELETE', 'snmp-communities', {'community': 'rahasia1'}),
+                               ('POST', 'cli-users', {'username': 'teknisi', 'password': secret, 'level': 1}),
+                               ('DELETE', 'cli-users', {'username': 'teknisi'})):
+        got = []
+        for port in (PY, RS):
+            state['commands'].clear()
+            status, headers, data = request(port, method, f'/api/olt/{olt}/{what}', cookie, body=body,
+                                            headers={'X-Requested-With': 'x'})
+            assert status == 200, (port, what, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (method, what, data[:300])
+            note = tuple(db.execute('SELECT action, category, target, detail FROM action_logs ORDER BY id DESC LIMIT 1').fetchone())
+            db.commit()
+            sent = [c for c in state['commands'] if c and c not in ('terminal length 0', 'exit') and c != password and c != 'op']
+            got.append((json.loads(data), note, sent[-4:]))
+        assert got[0] == got[1], (method, what, got)
+        assert got[0][0]['success'] and len(got[0][2]) == 4 and got[0][2][-1] == 'write', got[0]
+        assert secret not in got[1][0]['log'] and secret not in got[1][1][3], got[1]
+    state['commands'].clear()  # pemeriksaan di akhir hanya menerima perintah `show`
     # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).
     setup(base)
     state['down'] = False

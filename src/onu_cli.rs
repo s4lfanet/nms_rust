@@ -120,17 +120,17 @@ fn gpon(tn: &mut Telnet, place: &str, id: i64) -> Option<String> {
     })
 }
 
-struct Target {
-    host: String,
-    port: u16,
-    user: String,
-    password: String,
-    place: String,
-    id: i64,
-    epon: bool,
+pub(crate) struct Target {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) user: String,
+    pub(crate) password: String,
+    pub(crate) place: String,
+    pub(crate) id: i64,
+    pub(crate) epon: bool,
 }
 
-fn target(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<Target>> {
+pub(crate) fn target(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<Target>> {
     conn.query_row(
         "SELECT o.ip_address, o.telnet_port, o.cli_username, o.cli_password,
                 u.frame, u.slot, u.port, u.onu_id, u.card

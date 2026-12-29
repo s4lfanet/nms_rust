@@ -10,7 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 NATIVE = {('GET', '/api/ip-lookup/settings'), ('GET', '/api/olt-models'), ('GET', '/api/mikrotik/security/settings'), ('PUT', '/api/mikrotik/security/settings'), ('POST', '/api/mikrotik'), ('PUT', '/api/mikrotik/<int:dev_id>'), ('DELETE', '/api/mikrotik/<int:dev_id>'), ('DELETE', '/api/profile/logo'), ('GET', '/api/ztp-logs'), ('GET', '/api/olt/<int:olt_id>/sync-logs'),
-          ('DELETE', '/api/system/backups/<path:filename>'), ('POST', '/api/system/backups/cleanup'),
+          ('DELETE', '/api/system/backups/<filename>'), ('POST', '/api/system/backups/cleanup'),
           ('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/auth/logout'),
           ('GET', '/api/users'), ('GET', '/api/permissions'), ('POST', '/api/user'),
           ('GET', '/api/user/<int:uid>'), ('PUT', '/api/user/<int:uid>'),

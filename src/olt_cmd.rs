@@ -7,6 +7,7 @@ use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
     db,
+    olt_port::{self, PortOp},
     olt_prof::{self, ProfOp},
     onu_cli::{olt_cli, Cli},
     telnet::Telnet,
@@ -25,6 +26,7 @@ pub enum OltCmd {
     AddWanIp(i64),
     DeleteWanIp(i64, i64),
     Profile(i64, ProfOp),
+    Port(i64, PortOp),
 }
 
 impl OltCmd {
@@ -51,7 +53,8 @@ impl OltCmd {
             | Self::BackupSave(id)
             | Self::AddWanIp(id)
             | Self::DeleteWanIp(id, _)
-            | Self::Profile(id, _) => id,
+            | Self::Profile(id, _)
+            | Self::Port(id, _) => id,
         }
     }
 }
@@ -68,9 +71,10 @@ pub fn route(method: &str, path: &str) -> Option<OltCmd> {
         ("POST", "write-config") => OltCmd::WriteConfig(id),
         ("POST", "backup-save") => OltCmd::BackupSave(id),
         ("POST", "wan-ip/add") => OltCmd::AddWanIp(id),
-        ("POST", other) if !other.starts_with("wan-ip/") => {
-            OltCmd::Profile(id, olt_prof::route(other)?)
-        }
+        ("POST", other) if !other.starts_with("wan-ip/") => match olt_port::route(other) {
+            Some(op) => OltCmd::Port(id, op),
+            None => OltCmd::Profile(id, olt_prof::route(other)?),
+        },
         ("POST", other) => {
             let profile = other.strip_prefix("wan-ip/")?.strip_suffix("/delete")?;
             let digits = profile.len() <= 9 && profile.bytes().all(|b| b.is_ascii_digit());
@@ -108,7 +112,8 @@ fn plan(op: OltCmd, data: &Map<String, Value>) -> Option<Plan> {
         | OltCmd::BackupSave(_)
         | OltCmd::AddWanIp(_)
         | OltCmd::DeleteWanIp(..)
-        | OltCmd::Profile(..) => return None,
+        | OltCmd::Profile(..)
+        | OltCmd::Port(..) => return None,
         OltCmd::AddCommunity(_) => {
             let name = text(data, "community")?;
             let access = match data.get("access") {
@@ -354,7 +359,11 @@ pub fn run(
     op: OltCmd,
     data: &Map<String, Value>,
 ) -> Sql<Option<Reply>> {
-    if !cfg.telnet || !me.has("settings_ip_olts") {
+    let permission = match op {
+        OltCmd::Port(_, task) => task.permission(),
+        _ => "settings_ip_olts",
+    };
+    if !cfg.telnet || !me.has(permission) {
         return Ok(None);
     }
     let Some(cli) = olt_cli(conn, cfg, op.olt())? else {
@@ -382,6 +391,9 @@ pub fn run(
         OltCmd::AddWanIp(olt) => return add_wan_ip(conn, &cli, olt, data),
         OltCmd::DeleteWanIp(olt, profile) => {
             return delete_wan_ip(conn, &cli, olt, profile, name);
+        }
+        OltCmd::Port(olt, task) => {
+            return olt_port::run(conn, &cli, olt, task, data, name);
         }
         OltCmd::Profile(olt, task) => {
             return olt_prof::run(conn, &cli, olt, task, data, name);

@@ -1221,6 +1221,8 @@ def telnet_tests(db, env):
             return 'Mac address      Vlan  Type     Port\r\n---------\r\naabb.ccdd.eeff   100   Dynamic  gpon-onu_1/2/3:1  vport1\r\nTotal 1\r\n'
         if command == 'show running-config':
             return 'Building configuration...\r\nhostname OLT-UJI\r\n!\r\ninterface gpon-olt_1/2/3\r\n  name uji#sandi\r\n!\r\nend\r\n'
+        if command == 'speed 7':
+            return '%Error 20200: Invalid speed\r\n'
         if command.startswith(('profile tcont ', 'no profile tcont ', 'profile traffic ', 'no profile traffic ')):
             return '.[Successful]\r\n' if 'gagal' not in command else '%Error 2: ditolak\r\n'
         if command.startswith(('vlan ', 'no vlan ')) and command != 'vlan database':
@@ -1504,6 +1506,56 @@ def telnet_tests(db, env):
     undo[:] = [("INSERT INTO onu_vlans (olt_id, vlan_id, vlan_name, vlan_type) VALUES (?, 3999, 'lama', 'L2')", (olt,))]
     both_engines(lambda port: 'vlan/3999/delete', None, vlans)
     db.execute('DELETE FROM onu_vlans WHERE olt_id = ? AND vlan_id = 3999', (olt,))
+    db.commit()
+    state['commands'].clear()
+    # Port PON dan uplink: perintah, jawaban, baris database, dan log sama.
+    pon = db.execute("INSERT INTO olt_pon_ports (olt_id, port_number, port_name, admin_status, name, description, onu_count)"
+                     " VALUES (?, 3, 'gpon-olt_1/2/3', 'up', 'lama', '', 4)", (olt,)).lastrowid
+    uplink = db.execute("INSERT INTO olt_uplinks (olt_id, port_number, port_name, admin_status, description)"
+                        " VALUES (?, 1, 'gei_1/3/1', 'up', '')", (olt,)).lastrowid
+    db.commit()
+
+    def port_call(port, path, body):
+        state['commands'].clear()
+        status, headers, data = request(port, 'POST', f'/api/olt/{olt}/{path}', cookie, body=body,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path, data[:300])
+        skip = ('terminal length 0', 'exit', 'op', password)
+        return json.loads(data), [c for c in state['commands'] if c and c not in skip]
+
+    reset = ["UPDATE olt_pon_ports SET admin_status = 'up', name = 'lama', description = '' WHERE id = %d" % pon,
+             "UPDATE olt_uplinks SET admin_status = 'up', description = '', speed = '', duplex = '', negotiation = '', flowcontrol = '' WHERE id = %d" % uplink]
+    for path, body in ((f'pon-port/{pon}/edit', {'name': 'baru', 'description': ''}),
+                       (f'pon-port/{pon}/toggle', {'preview': True}),
+                       (f'pon-port/{pon}/toggle', {'action': 'disable'}),
+                       (f'uplink/{uplink}/toggle', {'action': 'disable'}),
+                       (f'uplink/{uplink}/description', {'description': 'ke core'}),
+                       (f'uplink/{uplink}/configure', {'speed': '1000', 'duplex': 'full', 'negotiation': 'off',
+                                                       'flowcontrol': 'enable', 'description': 'x'})):
+        got = []
+        for port in (PY, RS):
+            for statement in reset:
+                db.execute(statement)
+            db.commit()
+            body_out, sent = port_call(port, path, body)
+            rows = (tuple(db.execute('SELECT admin_status, name, description FROM olt_pon_ports WHERE id = ?', (pon,)).fetchone()),
+                    tuple(db.execute('SELECT admin_status, description, speed, duplex, negotiation, flowcontrol'
+                                     ' FROM olt_uplinks WHERE id = ?', (uplink,)).fetchone()))
+            logged = note() if 'toggle' in path and not body.get('preview') else None
+            db.commit()
+            got.append((body_out, sent, rows, logged))
+        assert got[0] == got[1], (path, got)
+        assert got[0][0]['success'], (path, got[0])
+    # OLT menolak: Rust melaporkan gagal dan database tidak berubah (Python melaporkan sukses).
+    for statement in reset:
+        db.execute(statement)
+    db.commit()
+    body_out, _ = port_call(RS, f'uplink/{uplink}/configure', {'speed': '7'})
+    speed = db.execute('SELECT speed FROM olt_uplinks WHERE id = ?', (uplink,)).fetchone()[0]
+    db.commit()
+    assert not body_out['success'] and speed == '', (body_out, speed)
+    db.execute('DELETE FROM olt_pon_ports WHERE id = ?', (pon,))
+    db.execute('DELETE FROM olt_uplinks WHERE id = ?', (uplink,))
     db.commit()
     state['commands'].clear()
     # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).

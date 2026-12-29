@@ -155,7 +155,7 @@ pub(crate) fn ok(body: Value) -> Option<Reply> {
     status(StatusCode::OK, body)
 }
 
-fn status(status: StatusCode, body: Value) -> Option<Reply> {
+pub(crate) fn status(status: StatusCode, body: Value) -> Option<Reply> {
     Some(Reply {
         status,
         body,

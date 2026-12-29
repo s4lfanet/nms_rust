@@ -12,7 +12,7 @@ Keduanya memakai database dan cookie sesi yang sama.
 
 Status per rute: [docs/ROUTES.md](docs/ROUTES.md). Sudah dipindah: login, logout,
 `/api/auth/me`, user, role, hak akses, dan profil (unggah logo masih di Python),
-dashboard, denyut jaringan, daftar teknisi, dan daftar Semua ONU (ekspor masih di Python),
+dashboard, denyut jaringan, daftar teknisi, dan daftar Semua ONU beserta unduhan CSV-nya,
 detail OLT, daftar dan pohon FTTH, statistik FTTH, lonceng notifikasi,
 uptime, insiden, wilayah teknisi,
 detail ONU dan riwayat redaman,
@@ -29,7 +29,9 @@ simpan/ubah/hapus wilayah teknisi, template, profil TR069, aturan alert dan jadw
 aksi notifikasi (baca, tangani, hapus), hapus jadwal pemeliharaan,
 riwayat trafik, template, TR069, pengaturan ZTP, ringkasan gangguan,
 riwayat/aturan alert, dan jadwal pemeliharaan
-(semuanya hanya membaca database). Yang menghubungi OLT langsung tetap di Python. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
+(semuanya hanya membaca database).
+Terbaru: peta, cadangan JSON/CSV, foto (daftar dan hapus) FTTH, koordinat ONU dari ODP, tautan Google Maps,
+pencarian MAC/IP dan hapus perangkat SNMP, laporan CSV (PDF masih di Python), jadwal backup OLT dan database. Yang menghubungi OLT langsung tetap di Python. Hanya untuk SQLite (dengan PostgreSQL semua rute diteruskan).
 
 Catatan login: hitungan percobaan gagal dipegang Rust di memori, jadi ikut kosong bila
 server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.

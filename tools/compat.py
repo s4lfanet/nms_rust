@@ -8,6 +8,8 @@ import http.client
 import http.server
 import hashlib
 import json
+import threading
+import socket
 import os
 import shutil
 import sqlite3
@@ -1694,7 +1696,9 @@ def telnet_tests(db, env):
         body_out, sent = onu_call(port, 'action', {'action': 'delete'})
         left = (db.execute('SELECT count(*) FROM onus WHERE id = ?', (onu,)).fetchone()[0],
                 db.execute('SELECT count(*) FROM onu_link_states WHERE onu_id = ?', (onu,)).fetchone()[0])
-        logged = note()
+        # Log simpan-otomatis latar belakang bisa menyusul, jadi ambil log hapusnya.
+        logged = tuple(db.execute("SELECT action, category, target, detail FROM action_logs"
+                                  " WHERE action = 'onu_delete' ORDER BY id DESC LIMIT 1").fetchone())
         db.commit()
         time.sleep(4.5)  # sinkronisasi dan auto-write latar belakang
         sent = [c for c in sent if not c.startswith('show ') and c != 'enable']
@@ -2077,6 +2081,49 @@ def chassis_tests(db, env):
         assert port == PY or headers.get('x-nms-engine') == 'rust'
         got.append(json.loads(data))
     assert got[0] == got[1], next(((a, b) for a, b in zip(got[0]['chassis'], got[1]['chassis']) if a != b), got)
+    # Diagram rak: uptime dibaca lewat SNMP dari agen tiruan.
+    agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    agent.bind(('127.0.0.1', 0))
+
+    def serve():
+        def item(data):
+            size, start = data[1], 2
+            if size & 0x80:
+                start = 2 + (size & 0x7f)
+                size = int.from_bytes(data[2:start], 'big')
+            return data[:start + size], data[start:start + size], data[start + size:]
+
+        def tlv(tag, body):
+            return bytes([tag, len(body)]) + body
+
+        while True:
+            try:
+                packet, peer = agent.recvfrom(1500)
+            except OSError:
+                return
+            message = item(packet)[1]
+            version, _, rest = item(message)
+            community, _, rest = item(rest)
+            request_id = item(item(rest)[1])[0]
+            bind = tlv(0x30, tlv(0x06, bytes([0x2b, 6, 1, 2, 1, 1, 3, 0])) + tlv(0x43, (12345678).to_bytes(4, 'big')))
+            pdu = tlv(0xa2, request_id + tlv(2, b'\0') + tlv(2, b'\0') + tlv(0x30, bind))
+            agent.sendto(tlv(0x30, version + community + pdu), peer)
+
+    threading.Thread(target=serve, daemon=True).start()
+    old = tuple(db.execute('SELECT ip_address, snmp_port FROM olts WHERE id = ?', (olt,)).fetchone())
+    db.execute("UPDATE olts SET ip_address = '127.0.0.1', snmp_port = ? WHERE id = ?", (agent.getsockname()[1], olt))
+    db.execute("UPDATE olt_pon_ports SET sfp_tx_power = '-3.5', sfp_voltage = '3.3', sfp_wavelength = 'N/A', sfp_vendor = 'X'")
+    db.execute("UPDATE olt_uplinks SET sfp_temperature = '41', description = '' WHERE port_name = 'xgei_1/3/2'")
+    db.commit()
+    racks = []
+    for port in (PY, RS):
+        status, headers, data = request(port, 'GET', f'/api/olt/{olt}/rack', cookie)
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, status, data[:300])
+        racks.append(json.loads(data))
+    assert racks[0] == racks[1], next(((a, b) for a, b in zip(racks[0]['slots'], racks[1]['slots']) if a != b), racks)
+    assert racks[0]['uptime'] == '1 days 10 hours 17 minutes' and racks[0]['slots'], racks[0]
+    agent.close()
+    db.execute('UPDATE olts SET ip_address = ?, snmp_port = ? WHERE id = ?', (*old, olt))
     for table in tables:
         db.execute(f'DELETE FROM {table}')
         for row in saved[table]:

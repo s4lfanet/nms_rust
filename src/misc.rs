@@ -28,6 +28,7 @@ pub enum MiscPage {
     OltModels,
     MtSecSettings,
     MtBlocked,
+    MacMatch(Option<String>),
     SyncLogs(i64, usize),
 }
 
@@ -56,6 +57,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
+        ["mikrotik", "mac-match"] => MiscPage::MacMatch(query.map(String::from)),
         ["ip-lookup", "settings"] => MiscPage::IpLookup,
         ["olt-models"] => MiscPage::OltModels,
         ["mikrotik", "security", "settings"] => MiscPage::MtSecSettings,
@@ -375,10 +377,11 @@ fn olt_models(conn: &Connection, cfg: &Config) -> Sql<Option<Value>> {
     Ok(Some(json!({"success": true, "models": list})))
 }
 
-const LINK: &str = "SELECT onu_id, link_state, pppoe_user, pppoe_ip, session_up, session_uptime,
+pub(crate) const LINK: &str =
+    "SELECT onu_id, link_state, pppoe_user, pppoe_ip, session_up, session_uptime,
     rtt_ms, loss_pct, checked_at, ping_checked_at FROM onu_link_states";
 
-fn link(mut row: Row) -> (String, Row) {
+pub(crate) fn link(mut row: Row) -> (String, Row) {
     let onu = row.remove("onu_id").unwrap_or_default().to_string();
     flag(&mut row, &["session_up"]);
     utc(&mut row, "checked_at", "Z");
@@ -469,9 +472,11 @@ pub fn render(
 ) -> Sql<Option<(StatusCode, Value)>> {
     let permission = match page {
         MiscPage::VerifyLogs => "manage_users",
-        MiscPage::Mikrotik | MiscPage::ZtpLogs | MiscPage::MtSecSettings | MiscPage::MtBlocked => {
-            "settings_ip_olts"
-        }
+        MiscPage::Mikrotik
+        | MiscPage::ZtpLogs
+        | MiscPage::MtSecSettings
+        | MiscPage::MtBlocked
+        | MiscPage::MacMatch(_) => "settings_ip_olts",
         _ => "",
     };
     let (admin, allowed) = access(conn, user, permission)?;
@@ -512,6 +517,12 @@ pub fn render(
             Some(body) => body,
             None => return Ok(None),
         },
+        MiscPage::MacMatch(query) => {
+            match crate::router_ops::mac_preview(conn, cfg, query.as_deref())? {
+                Some(body) => body,
+                None => return Ok(None),
+            }
+        }
         MiscPage::MtBlocked => match crate::router_ops::blocked(conn, cfg)? {
             Some(body) => body,
             None => return Ok(None),

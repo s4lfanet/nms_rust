@@ -97,7 +97,9 @@ pub async fn handle(
     // Reset kolom tidak membaca body; jangan syaratkan JSON seperti POST lain.
     let method = match write {
         Write::Extra(extras::Extra::ResetColumns)
-        | Write::Router(router_ops::RouterOp::Test(_)) => &Method::DELETE,
+        | Write::Router(router_ops::RouterOp::Test(_) | router_ops::RouterOp::Ping(_)) => {
+            &Method::DELETE
+        }
         _ => method,
     };
     admin::respond(app, method, headers, body, peer, move |conn, me, data| {

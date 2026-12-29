@@ -5,7 +5,7 @@
 use super::{dd::setting, net, routeros};
 use crate::{config::Config, db, olt};
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql, TransactionBehavior};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
@@ -26,6 +26,10 @@ pub struct State {
 
 #[derive(Clone, Copy)]
 struct Echo {
+    sent: i64,
+    received: i64,
+    /// Keluaran ping memuat ringkasan paket (perintahnya benar-benar jalan).
+    complete: bool,
     loss: f64,
     rtt: Option<f64>,
 }
@@ -53,7 +57,7 @@ fn short(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-fn name_is_usable(name: &str) -> bool {
+pub(crate) fn name_is_usable(name: &str) -> bool {
     const BAD: [&str; 7] = ["", "na", "n/a", "none", "-", "onu", "unknown"];
     !name.is_empty() && !BAD.contains(&name.trim().to_lowercase().as_str())
 }
@@ -68,7 +72,7 @@ fn identity(onu: &Onu) -> Option<&str> {
 }
 
 /// 12 heksa huruf besar, kosong bila bukan MAC.
-fn mac(value: &str) -> String {
+pub(crate) fn mac(value: &str) -> String {
     let hex: String = value
         .chars()
         .filter(char::is_ascii_hexdigit)
@@ -118,10 +122,11 @@ fn uptime_seconds(value: &str) -> Option<u64> {
 
 /// Keluaran /usr/bin/ping.
 fn parse_ping(output: &str, count: i64) -> Echo {
-    let (mut sent, mut received, mut rtt) = (count, 0, None);
+    let (mut sent, mut received, mut rtt, mut complete) = (count, 0, None, false);
     let totals =
         regex::Regex::new(r"([0-9]+) packets transmitted, ([0-9]+)(?:\+[0-9]+ errors)? received");
     if let Some(c) = totals.ok().and_then(|r| r.captures(output)) {
+        complete = true;
         sent = c[1].parse().unwrap_or(sent);
         received = c[2].parse().unwrap_or(0);
     }
@@ -134,7 +139,13 @@ fn parse_ping(output: &str, count: i64) -> Echo {
     } else {
         100.0
     };
-    Echo { loss, rtt }
+    Echo {
+        sent,
+        received,
+        complete,
+        loss,
+        rtt,
+    }
 }
 
 /// Ping dari server NMS. Alamat datang dari router, jadi hanya IP yang diterima.
@@ -432,6 +443,96 @@ fn broadcast(cfg: &Config, changed: &[Link]) {
     }
 }
 
+fn echo_json(ping: Echo) -> Value {
+    json!({"sent": ping.sent, "received": ping.received,
+           "loss_pct": ping.loss, "avg_rtt_ms": ping.rtt})
+}
+
+/// Uji ping dari server. None = ping tidak bisa dijalankan (Python).
+pub(crate) fn test_from_vps(address: &str) -> Option<(Value, bool)> {
+    let ping = ping_from_vps(address, 3, 1).filter(|p| p.complete)?;
+    Some((echo_json(ping), ping.received > 0))
+}
+
+/// Ping atas permintaan untuk satu ONU. None = serahkan ke Python.
+/// Balasan: (sumber, ip, hasil ping).
+pub(crate) fn ping_client(
+    conn: &Connection,
+    cfg: &Config,
+    onu: i64,
+) -> Sql<Option<(&'static str, String, Value)>> {
+    let Some(mut link) = find_link(conn, onu)? else {
+        return Ok(None);
+    };
+    if link.ip.parse::<std::net::IpAddr>().is_err() {
+        return Ok(None);
+    }
+    let router = devices(conn, cfg)?
+        .into_iter()
+        .find(|d| Some(d.id) == link.device);
+    let (source, ping) = match router {
+        Some(d) => {
+            let ping = routeros::Client::connect(&d.router, Duration::from_secs(15))
+                .and_then(|mut client| client.ping(&link.ip, 4));
+            let Ok(p) = ping else {
+                return Ok(None);
+            };
+            let echo = Echo {
+                sent: p.sent,
+                received: p.received,
+                complete: true,
+                loss: p.loss_pct,
+                rtt: p.avg_rtt_ms,
+            };
+            ("mikrotik", echo)
+        }
+        None => match ping_from_vps(&link.ip, 3, 2).filter(|p| p.complete) {
+            Some(echo) => ("vps", echo),
+            None => return Ok(None),
+        },
+    };
+    let setting = |key: &str, default: i64| -> Sql<i64> {
+        let found: Option<Option<String>> = conn
+            .query_row(
+                "SELECT value FROM system_config WHERE key = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found
+            .flatten()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(default))
+    };
+    let slow = setting("link_slow_rtt_ms", 150)?;
+    let threshold = setting("link_fail_threshold", 2)?.clamp(1, 10);
+    let (state, fails) = classify(link.fails, ping, slow, threshold);
+    let changed = state != link.state;
+    link.state = state.into();
+    link.fails = fails;
+    link.rtt = ping.rtt;
+    link.loss = Some(ping.loss);
+    link.pinged = Some(now());
+    // Hanya kolom hasil ping yang ditulis, seperti Python.
+    conn.execute(
+        "UPDATE onu_link_states SET link_state = ?2, fail_count = ?3, rtt_ms = ?4,
+         loss_pct = ?5, ping_checked_at = ?6 WHERE onu_id = ?1",
+        params![
+            link.onu,
+            link.state,
+            link.fails,
+            link.rtt,
+            link.loss,
+            link.pinged
+        ],
+    )?;
+    let ip = link.ip.clone();
+    if changed {
+        broadcast(cfg, std::slice::from_ref(&link));
+    }
+    Ok(Some((source, ip, echo_json(ping))))
+}
+
 struct Plan<'a> {
     onu: i64,
     user: &'a str,
@@ -565,6 +666,9 @@ fn poll_device(
             }
             let echo = match client.ping(ip, 3) {
                 Ok(p) => Some(Echo {
+                    sent: p.sent,
+                    received: p.received,
+                    complete: true,
                     loss: p.loss_pct,
                     rtt: p.avg_rtt_ms,
                 }),

@@ -22,6 +22,7 @@ pub struct Router {
 
 #[derive(Debug, PartialEq)]
 pub struct Ping {
+    pub sent: i64,
     pub received: i64,
     pub loss_pct: f64,
     pub avg_rtt_ms: Option<f64>,
@@ -300,6 +301,7 @@ fn summarize(rows: &[Row]) -> Ping {
         100.0
     };
     Ping {
+        sent,
         received,
         loss_pct: loss.unwrap_or(computed),
         avg_rtt_ms: avg,

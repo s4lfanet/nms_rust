@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-242 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+246 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -270,7 +270,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
-## routes_mikrotik (13/25)
+## routes_mikrotik (17/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -280,8 +280,8 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/mikrotik/<int:dev_id>` | ya |
 | POST | `/api/mikrotik/<int:dev_id>/test` | ya |
 | GET | `/api/mikrotik/link-state` | ya |
-| GET | `/api/mikrotik/mac-match` | - |
-| POST | `/api/mikrotik/mac-match` | - |
+| GET | `/api/mikrotik/mac-match` | ya |
+| POST | `/api/mikrotik/mac-match` | ya |
 | POST | `/api/mikrotik/poll-now` | - |
 | GET | `/api/mikrotik/security` | - |
 | POST | `/api/mikrotik/security/audit/<int:dev_id>` | - |
@@ -292,13 +292,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/mikrotik/security/unblock` | ya |
 | GET | `/api/onu/<int:onu_id>/diagnosis` | - |
 | GET | `/api/onu/<int:onu_id>/link-state` | ya |
-| POST | `/api/onu/<int:onu_id>/ping` | - |
+| POST | `/api/onu/<int:onu_id>/ping` | ya |
 | GET | `/api/onu/<int:onu_id>/pppoe-events` | ya |
 | GET | `/api/vps-routes` | - |
 | POST | `/api/vps-routes` | - |
 | DELETE | `/api/vps-routes/<int:rid>` | - |
 | POST | `/api/vps-routes/<int:rid>/apply` | - |
-| POST | `/api/vps-routes/test` | - |
+| POST | `/api/vps-routes/test` | ya |
 
 ## routes_notifications (20/25)
 

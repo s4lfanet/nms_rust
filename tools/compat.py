@@ -1676,6 +1676,84 @@ def telnet_tests(db, env):
     db.commit()
     time.sleep(1)
     state['commands'].clear()
+    # Sinkronisasi penuh Python setelah hapus mengubah tabel; kembalikan sesudahnya.
+    kept = {name: [tuple(r) for r in db.execute(f'SELECT * FROM {name}')]
+            for name in [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'olt%'")] + ['onus']}
+    # Hapus ONU: perintah, baris tertaut, dan log sama.
+    saved_row = dict(db.execute('SELECT * FROM onus WHERE id = ?', (onu,)).fetchone()) if hasattr(
+        db.execute('SELECT * FROM onus WHERE id = ?', (onu,)).fetchone(), 'keys') else None
+    names_ = [r[1] for r in db.execute('PRAGMA table_info(onus)')]
+    whole = tuple(db.execute('SELECT * FROM onus WHERE id = ?', (onu,)).fetchone())
+    counters = 'total_onu, online_onu, los_onu, dyinggasp_onu, offline_onu, other_onu'
+    old_counts = tuple(db.execute(f'SELECT {counters} FROM olts WHERE id = ?', (olt,)).fetchone())
+    db.commit()
+    got = []
+    for port in (PY, RS):
+        db.execute('INSERT OR IGNORE INTO onu_link_states (onu_id) VALUES (?)', (onu,))
+        db.commit()
+        body_out, sent = onu_call(port, 'action', {'action': 'delete'})
+        left = (db.execute('SELECT count(*) FROM onus WHERE id = ?', (onu,)).fetchone()[0],
+                db.execute('SELECT count(*) FROM onu_link_states WHERE onu_id = ?', (onu,)).fetchone()[0])
+        logged = note()
+        db.commit()
+        time.sleep(4.5)  # sinkronisasi dan auto-write latar belakang
+        sent = [c for c in sent if not c.startswith('show ') and c != 'enable']
+        got.append((body_out, sent, left, logged))
+        db.execute(f"INSERT OR REPLACE INTO onus ({', '.join(names_)}) VALUES ({', '.join('?' * len(names_))})", whole)
+        db.commit()
+    db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in counters.split(", "))} WHERE id = ?', (*old_counts, olt))
+    db.commit()
+    assert got[0][0] == got[1][0] and got[0][2:] == got[1][2:] and got[0][2] == (0, 0), got
+    # Python juga menyinkronkan setelah hapus; bandingkan perintah hapusnya saja.
+    wanted = [c for c in got[1][1] if c.startswith(('interface ', 'no onu ', 'configure'))]
+    assert wanted == got[1][1] and all(c in got[0][1] for c in wanted), got
+    state['commands'].clear()
+    time.sleep(3)
+    for name, rows in kept.items():
+        db.execute(f'DELETE FROM {name}')
+        if rows:
+            db.executemany(f'INSERT INTO {name} VALUES ({", ".join("?" * len(rows[0]))})', rows)
+    db.commit()
+    state['commands'].clear()
+    # Pencarian dan pembersihan log harian.
+    folder = Path(env['NMS_DATA_DIR']) / 'syslog'
+    folder.mkdir(exist_ok=True)
+
+    def day_file(day, rows):
+        log = sqlite3.connect(folder / f'logs-{day}.db')
+        log.execute('CREATE TABLE log (id INTEGER PRIMARY KEY, ts INTEGER, src TEXT, host TEXT,'
+                    ' severity INTEGER, topics TEXT, msg TEXT)')
+        log.execute("CREATE VIRTUAL TABLE log_fts USING fts5(msg, content='log', content_rowid='id')")
+        for number, (ts, src, severity, msg) in enumerate(rows, 1):
+            log.execute('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?)',
+                        (number, ts, src, 'router-x', severity, 'ppp,info', msg))
+            log.execute('INSERT INTO log_fts (rowid, msg) VALUES (?, ?)', (number, msg))
+        log.commit()
+        log.close()
+
+    day_file('2026-03-01', [(1772323200, '10.0.0.1', 6, 'pppoe budi masuk'), (1772326800, '10.0.0.2', 3, 'link ether1 putus')])
+    day_file('2026-03-02', [(1772409600, '10.0.0.1', 6, 'pppoe budi keluar'), (1772413200, '10.0.0.1', 4, 'login gagal admin')])
+    for query in ('', '?limit=3', '?limit=3&cursor=2026-03-01:2', '?q=budi', '?q=pppoe+kel', '?src=10.0.0.2',
+                  '?severity=4', '?severity=9&limit=0', '?from=1772326800&to=1772409600', '?q=%22budi', '?to=1772323300'):
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', f'/api/syslog/search{query}', cookie)
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, query, data[:300])
+            got.append(json.loads(data))
+        assert got[0] == got[1], (query, got)
+        assert got[0]['rows'], (query, got[0])
+    got = []
+    for port in (PY, RS):
+        if port == RS:
+            day_file('2026-03-01', [(1772323200, '10.0.0.1', 6, 'x')])
+            day_file('2026-03-02', [(1772409600, '10.0.0.1', 6, 'y')])
+        status, headers, data = request(port, 'POST', '/api/syslog/clear', cookie, body={'keep_days': 0},
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+        got.append((json.loads(data), list(folder.glob('logs-*')), note()))
+    assert got[0] == got[1] and got[0][0]['removed'] == 2, got
+    folder.rmdir()
+    state['commands'].clear()
     # Tipe ONU, SLA, dan kipas.
     def typed(method, path, body):
         got = []

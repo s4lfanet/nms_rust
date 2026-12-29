@@ -5,6 +5,7 @@
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
+    olt_admin,
     onu_cli::{olt_cli, Cli},
     telnet::Telnet,
 };
@@ -118,6 +119,25 @@ fn send(tn: &mut Telnet, command: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `no onu N` di interface OLT; bila ditolak, coba `delete gpon onu`.
+fn deregister(tn: &mut Telnet, onu: &Onu, iface: &str) -> Result<(), String> {
+    let (port, number) = onu
+        .place
+        .as_deref()
+        .and_then(|p| p.split_once(':'))
+        .ok_or("Posisi ONU tidak lengkap")?;
+    let kind = if onu.epon { "epon" } else { "gpon" };
+    enter(tn, &format!("interface {kind}-olt_{port}"))?;
+    let Err(why) = send(tn, &format!("no onu {number}")) else {
+        return Ok(());
+    };
+    if why == SILENT {
+        return Err(why);
+    }
+    let _ = tn.command("exit", 5);
+    send(tn, &format!("delete gpon onu {iface}")).map_err(|_| why)
+}
+
 /// ONU ZTE: reboot OMCI; merek lain: shutdown lalu no shutdown.
 fn reboot(tn: &mut Telnet, iface: &str, zte: bool) -> Result<(), String> {
     if zte {
@@ -154,6 +174,10 @@ fn action(
         "reset" => ("reboot_onu", "onu_reset"),
         "disable" => ("disable_onu", "onu_disable"),
         "enable" => ("disable_onu", "onu_enable"),
+        // Hapus lewat SNMP tetap di Python.
+        "delete" if data.get("register_mode").is_none_or(|m| m == "cli") => {
+            ("delete_onu", "onu_delete")
+        }
         _ => return Ok(None),
     };
     let Some(iface) = onu.interface() else {
@@ -172,11 +196,25 @@ fn action(
         }
         "enable" => enter(&mut tn, &format!("interface {iface}"))
             .and_then(|()| send(&mut tn, "no shutdown")),
+        "delete" => deregister(&mut tn, onu, &iface),
         _ => reboot(&mut tn, &iface, zte),
     };
     leave(&mut tn);
     if let Err(why) = outcome {
         return Ok(answer(false, why));
+    }
+    if action == "delete" {
+        let message = format!("ONU {iface} deregistered successfully");
+        olt_admin::delete_onu_row(conn, id, onu.olt)?;
+        return Ok(admin::saved(
+            json!({"success": true, "message": message}),
+            Note {
+                action: log,
+                category: "onu",
+                detail: format!("delete on {} ({}) — {message}", onu.name, onu.serial),
+                target: onu.label(),
+            },
+        ));
     }
     let message = match action {
         "disable" => format!("ONU {} disabled", onu.label()),
@@ -380,7 +418,18 @@ pub fn run(
         return Ok(None);
     };
     match cmd {
-        OnuCmd::Action => action(conn, &cli, me, id, &onu, data),
+        OnuCmd::Action => {
+            let reply = action(conn, &cli, me, id, &onu, data)?;
+            // Penghapusan disimpan ke startup di latar belakang.
+            let gone: i64 =
+                conn.query_row("SELECT count(*) FROM onus WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })?;
+            if gone == 0 {
+                write_later(conn, cfg, onu.olt)?;
+            }
+            Ok(reply)
+        }
         OnuCmd::SaveConfig if me.has("configure_onu") => Ok(save_config(&cli)),
         _ => Ok(None),
     }

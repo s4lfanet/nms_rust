@@ -49,6 +49,7 @@ mod settings_read;
 mod settings_write;
 mod snmp;
 mod snmp_read;
+mod syslog;
 mod telnet;
 mod trace;
 mod wa;

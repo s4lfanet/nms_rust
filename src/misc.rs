@@ -35,6 +35,7 @@ pub enum MiscPage {
     OnuHistory(i64),
     OnuLive(i64),
     OltCli(i64, crate::onu_cli::OltRead),
+    Syslog(String),
     WaRead(&'static str),
     GenieFaults,
     GenieTasks(i64),
@@ -71,6 +72,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["onu", id, "running-config"] => MiscPage::RunningConfig(number(id)?),
         ["onu", id, "history"] => MiscPage::OnuHistory(number(id)?),
         ["onu", id, "live-info"] => MiscPage::OnuLive(number(id)?),
+        ["syslog", "search"] => MiscPage::Syslog(query.unwrap_or("").to_string()),
         ["olt", id, "onu-types"] => {
             MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::OnuTypes(false))
         }
@@ -537,6 +539,7 @@ pub fn render(
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
         | MiscPage::MtBlocked
+        | MiscPage::Syslog(_)
         | MiscPage::MacMatch(_) => "settings_ip_olts",
         _ => "",
     };
@@ -606,6 +609,10 @@ pub fn render(
             None => return Ok(None),
         },
         MiscPage::OnuHistory(onu) => match crate::onu_cli::history(conn, cfg, *onu)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::Syslog(query) => match crate::syslog::search(conn, cfg, Some(query))? {
             Some(body) => body,
             None => return Ok(None),
         },

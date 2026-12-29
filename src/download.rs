@@ -1,7 +1,7 @@
 //! Unduhan yang hanya membaca: foto OLT/model/FTTH/insiden, backup konfigurasi
 //! OLT, dan token WebSocket. Apa pun yang tidak pasti → `None` (Python).
 
-use crate::{db, session, web, App};
+use crate::{db, files, session, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, Method, Response, StatusCode},
@@ -10,7 +10,13 @@ use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OptionalExtension, Result as Sql};
 use serde_json::json;
 use sha2::Sha256;
-use std::path::{Path, PathBuf};
+use std::{
+    net::IpAddr,
+    path::{Path, PathBuf},
+};
+
+/// Backup lebih besar dari ini diserahkan ke Python (dikirim bertahap di sana).
+const MAX_BACKUP: u64 = 128 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Download {
@@ -20,6 +26,7 @@ pub enum Download {
     ModelImage(String),
     FtthPhoto(String, i64, String),
     IncidentPhoto(i64, String),
+    DbBackup(String),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -43,6 +50,11 @@ pub fn route(method: &Method, path: &str) -> Option<Download> {
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
     Some(match parts.as_slice() {
         ["ws-token"] => Download::WsToken,
+        ["system", "backups", name]
+            if files::is_backup(name) && files::plain(name) && name.ends_with(".db") =>
+        {
+            Download::DbBackup((*name).into())
+        }
         ["olt", olt, "backup", id, "download"] => Download::Backup(number(olt)?, number(id)?),
         ["olt", olt, "image"] => Download::OltImage(number(olt)?),
         ["olt-models", key, "image"]
@@ -124,6 +136,19 @@ fn backup(conn: &Connection, olt: i64, id: i64) -> Sql<Option<File>> {
     }))
 }
 
+fn db_backup(dir: &Path, name: &str) -> Option<File> {
+    let path = dir.join(name);
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_BACKUP {
+        return None;
+    }
+    Some(File {
+        kind: "application/octet-stream",
+        disposition: format!("attachment; filename={name}"),
+        body: std::fs::read(path).ok()?,
+    })
+}
+
 fn token(key: &str, user: i64, now: u64) -> Option<String> {
     let payload = format!("{user}.{}", now + 300);
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;
@@ -142,7 +167,12 @@ enum Found {
     File(File),
 }
 
-pub async fn handle(app: &App, wanted: Download, headers: &HeaderMap) -> Option<Response<Body>> {
+pub async fn handle(
+    app: &App,
+    wanted: Download,
+    headers: &HeaderMap,
+    peer: IpAddr,
+) -> Option<Response<Body>> {
     // Unduhan bersyarat atau sebagian diserahkan ke Python.
     if ["range", "if-none-match", "if-modified-since"]
         .iter()
@@ -155,8 +185,9 @@ pub async fn handle(app: &App, wanted: Download, headers: &HeaderMap) -> Option<
     let path = cfg.sqlite.clone()?;
     let sess = session::verify(&secret, web::session_cookie(headers)?, web::now())?;
     let user = sess.user_id;
+    let client = web::client(headers, peer);
     let result = tokio::task::spawn_blocking(move || -> Sql<Option<Found>> {
-        let conn = db::open(&path)?;
+        let mut conn = db::open(&path)?;
         let account: Option<(Option<bool>, Option<bool>, Option<String>)> = conn
             .query_row(
                 "SELECT u.must_change_password, u.is_super_admin, r.permissions
@@ -185,6 +216,31 @@ pub async fn handle(app: &App, wanted: Download, headers: &HeaderMap) -> Option<
             }
             Download::Backup(olt, id) if may_configure => backup(&conn, olt, id)?,
             Download::Backup(..) => None,
+            Download::DbBackup(name) => {
+                if !super_admin.unwrap_or(false) {
+                    return Ok(None);
+                }
+                let Some(file) = db_backup(&files::folder(&cfg), &name) else {
+                    return Ok(None);
+                };
+                let username: String = conn.query_row(
+                    "SELECT COALESCE(username, '') FROM users WHERE id = ?1",
+                    [user],
+                    |r| r.get(0),
+                )?;
+                let entry = db::Entry {
+                    actor: Some((user, &username)),
+                    username: None,
+                    action: "download_db_backup",
+                    category: "system",
+                    target: "",
+                    detail: &name,
+                };
+                if let Err(e) = db::log_action(&mut conn, &client, &entry) {
+                    eprintln!("log aktivitas: {e}");
+                }
+                Some(file)
+            }
             Download::OltImage(olt) => {
                 first_image(cfg.instance.join("olt_images"), &olt.to_string())
             }

@@ -101,7 +101,7 @@ async fn handle(
         _ => {}
     }
     if let Some(wanted) = download::route(req.method(), &path) {
-        if let Some(res) = download::handle(&app, wanted, req.headers()).await {
+        if let Some(res) = download::handle(&app, wanted, req.headers(), ip).await {
             return res;
         }
     }

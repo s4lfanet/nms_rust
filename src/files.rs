@@ -26,12 +26,12 @@ pub enum Files {
 }
 
 /// Nama yang butuh decoding URL atau aneh lainnya diteruskan ke Python.
-fn plain(name: &str) -> bool {
+pub(crate) fn plain(name: &str) -> bool {
     name.bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-fn is_backup(name: &str) -> bool {
+pub(crate) fn is_backup(name: &str) -> bool {
     name.starts_with("nms_db_backup_") && !SIDE_SUFFIXES.iter().any(|s| name.ends_with(s))
 }
 
@@ -126,7 +126,7 @@ fn pin(conn: &Connection, onu: i64, data: &Map<String, Value>) -> Sql<Option<Rep
     ))
 }
 
-fn folder(cfg: &Config) -> PathBuf {
+pub(crate) fn folder(cfg: &Config) -> PathBuf {
     cfg.data.join("instance").join("backups")
 }
 

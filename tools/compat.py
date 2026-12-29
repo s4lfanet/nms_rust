@@ -3238,8 +3238,10 @@ def dd_poller_tests(db, env, source, binary):
         states = db.execute('SELECT target_id, source, status, fails, since IS NULL, detail,'
                             ' since = updated_at FROM dd_state').fetchall()
         fixed = lambda text: 'router tidak terjangkau' if (text or '').startswith('router tidak') else text
-        return (sorted((*r[:4], fixed(r[4])) for r in checks),
-                sorted((*r[:5], fixed(r[5]), r[6]) for r in states))
+        # Hanya target uji: pemantau milik server Python bisa masih menyelesaikan
+        # satu putaran atas target bawaan dan menulisnya di tengah uji.
+        return (sorted((*r[:4], fixed(r[4])) for r in checks if r[0] >= 8900),
+                sorted((*r[:5], fixed(r[5]), r[6]) for r in states if r[0] >= 8900))
 
     python_cycle = [sys.executable, '-c', 'from app import app\nimport downdetector\n'
                     'with app.app_context(): downdetector.run_cycle(app)']

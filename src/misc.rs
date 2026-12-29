@@ -33,6 +33,7 @@ pub enum MiscPage {
     Chassis(i64),
     RunningConfig(i64),
     OnuHistory(i64),
+    OnuLive(i64),
     OltCli(i64, crate::onu_cli::OltRead),
     WaRead(&'static str),
     GenieFaults,
@@ -69,6 +70,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["bot-config", "whatsapp-native", "qr"] => MiscPage::WaRead("/qr"),
         ["onu", id, "running-config"] => MiscPage::RunningConfig(number(id)?),
         ["onu", id, "history"] => MiscPage::OnuHistory(number(id)?),
+        ["onu", id, "live-info"] => MiscPage::OnuLive(number(id)?),
         ["olt", id, "cli-users"] => MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Users),
         ["olt", id, "snmp-communities"] => {
             MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Communities)
@@ -581,6 +583,10 @@ pub fn render(
         },
         MiscPage::RunningConfig(onu) => match crate::onu_cli::running_config(conn, cfg, *onu)? {
             Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::OnuLive(onu) => match crate::onu_live::live_info(conn, cfg, *onu)? {
+            Some(value) => value,
             None => return Ok(None),
         },
         MiscPage::OnuHistory(onu) => match crate::onu_cli::history(conn, cfg, *onu)? {

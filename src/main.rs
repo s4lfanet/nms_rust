@@ -27,6 +27,7 @@ mod monitor;
 mod olt;
 mod olt_admin;
 mod onu_cli;
+mod onu_live;
 mod onu_status;
 mod onu_view;
 mod onus;

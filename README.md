@@ -47,7 +47,7 @@ server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
 | `NMS_INSTANCE_DIR` | `NMS_DATA_DIR/instance` | folder `instance` Flask (foto OLT) |
 | `NMS_RUST_LISTEN` | `127.0.0.1:5080` | alamat server Rust |
 | `NMS_PYTHON_BACKEND` | `127.0.0.1:5000` | alamat NMS Python |
-| `NMS_RUST_POLLERS` | kosong (mati) | pemantau latar belakang versi Rust: `downdetector` |
+| `NMS_RUST_POLLERS` | kosong (mati) | pemantau latar belakang versi Rust: `downdetector`, `rxhistory` |
 
 ## Pemantau latar belakang
 
@@ -56,6 +56,9 @@ isi `NMS_RUST_POLLERS=downdetector` di `backend/.env`, lalu
 `systemctl restart salfanet-nms salfanet-nms-rust`. Perlu NMS Python yang sudah punya sakelarnya
 ([nms-ztec320 #302](https://github.com/s4lfanet/nms-ztec320/pull/302)); tanpa itu pengecekan dan
 riwayatnya dobel. Jangan diisi bila layanan Rust tidak berjalan, karena pemantauan berhenti.
+
+Perapian riwayat redaman (`rxhistory`) dipindah dengan cara yang sama (pisahkan dengan koma);
+perlu NMS Python yang sudah punya sakelarnya. Sekali jalan: `salfanet-nms --rx-maint`.
 
 Untuk mencoba satu putaran saja (menulis hasil ke database):
 

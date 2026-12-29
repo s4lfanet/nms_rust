@@ -173,6 +173,17 @@ impl Telnet {
         self.run(command, seconds, Duration::from_millis(400))
     }
 
+    /// Perintah yang mungkin meminta konfirmasi `yes/no` alih-alih memberi prompt.
+    pub fn confirmable(&mut self, command: &str, seconds: u64) -> Option<String> {
+        self.pending.clear();
+        self.write(command)?;
+        let raw = self.read_until(seconds, |out| {
+            out.trim_ascii_end().ends_with(b"#")
+                || out.windows(6).any(|w| w.eq_ignore_ascii_case(b"yes/no"))
+        })?;
+        Some(String::from_utf8_lossy(&raw).into_owned())
+    }
+
     /// Untuk keluaran panjang (running-config penuh).
     pub fn long_command(&mut self, command: &str) -> Option<String> {
         self.run(command, 60, Duration::from_secs(2))

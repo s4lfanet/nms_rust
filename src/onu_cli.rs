@@ -1,7 +1,8 @@
-//! Baca konfigurasi ONU lewat Telnet (GET /api/onu/<id>/running-config). Hanya
-//! perintah `show`. Aktif bila NMS_RUST_TELNET=1; kegagalan apa pun → Python.
+//! Bacaan lewat Telnet: running-config dan riwayat ONU, log, user CLI, dan
+//! community SNMP OLT. Hanya perintah `show`. Aktif bila NMS_RUST_TELNET=1; kegagalan apa pun → Python.
 
 use crate::{config::Config, olt, telnet::Telnet};
+use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Value};
 
@@ -193,4 +194,224 @@ pub fn running_config(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<V
         };
         json!({"success": true, "config": config})
     }))
+}
+
+struct Cli {
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+}
+
+impl Cli {
+    fn login(&self) -> Option<Telnet> {
+        Telnet::login(&self.host, self.port, &self.user, &self.password)
+    }
+}
+
+/// OLT ZTE dengan Telnet (bukan SSH) dan username terisi.
+fn olt_cli(conn: &Connection, cfg: &Config, id: i64) -> Sql<Option<Cli>> {
+    conn.query_row(
+        "SELECT ip_address, telnet_port, cli_username, cli_password FROM olts
+         WHERE id = ?1 AND telnet_enabled = 1 AND COALESCE(ssh_enabled, 0) = 0
+           AND lower(COALESCE(NULLIF(vendor, ''), 'zte')) = 'zte'
+           AND COALESCE(cli_username, '') != ''",
+        [id],
+        |r| {
+            let text =
+                |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.unwrap_or_default());
+            let port = r
+                .get::<_, Option<i64>>(1)?
+                .filter(|p| *p != 0)
+                .unwrap_or(23);
+            Ok(Cli {
+                host: text(0)?,
+                port: u16::try_from(port).unwrap_or(23),
+                user: text(2)?,
+                password: olt::decrypt(cfg, &text(3)?),
+            })
+        },
+    )
+    .optional()
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum OltRead {
+    Users,
+    Communities,
+    Logs { kind: String, limit: usize },
+}
+
+/// Parameter log yang tidak lazim → None (Python).
+pub fn logs(query: Option<&str>) -> Option<OltRead> {
+    let (mut kind, mut limit) = (None, None);
+    for (key, value) in form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+        // Flask memakai nilai pertama.
+        match key.as_ref() {
+            "type" if kind.is_none() => kind = Some(value.into_owned()),
+            "lines" if limit.is_none() => {
+                let digits = value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit());
+                limit = Some(digits.then(|| value.parse::<usize>().ok()).flatten()?);
+            }
+            _ => {}
+        }
+    }
+    Some(OltRead::Logs {
+        kind: kind.unwrap_or_else(|| "alarmlog".into()),
+        limit: limit.unwrap_or(200).min(2000),
+    })
+}
+
+fn users(output: &str) -> Vec<Value> {
+    let (mut data, mut seen, mut found) = (false, Vec::new(), Vec::new());
+    for line in output.split('\n').map(str::trim) {
+        if line.starts_with("---") && line.len() > 10 {
+            data = true;
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if !data
+            || matches!(line, "" | "Enable" | "status")
+            || ["suspend", "cli user", "name "]
+                .iter()
+                .any(|p| lower.starts_with(p))
+        {
+            continue;
+        }
+        let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 4 && number(parts[1]) && !seen.contains(&parts[0]) {
+            seen.push(parts[0]);
+            let level = if number(parts[2]) { parts[2] } else { "" };
+            found.push(json!({"username": parts[0], "level": level}));
+        }
+    }
+    found
+}
+
+fn communities(output: &str) -> Vec<Value> {
+    let mut found: Vec<Value> = Vec::new();
+    for line in output.split('\n') {
+        if !line.to_lowercase().contains("snmp-server community") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let Some(at) = parts
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case("community"))
+        else {
+            continue;
+        };
+        let Some(name) = parts.get(at + 1) else {
+            continue;
+        };
+        let rw = parts.last().is_some_and(|p| p.eq_ignore_ascii_case("rw"));
+        let entry = json!({"community": name, "access": if rw { "rw" } else { "ro" }});
+        if !found.contains(&entry) {
+            found.push(entry);
+        }
+    }
+    found
+}
+
+pub fn olt_read(conn: &Connection, cfg: &Config, id: i64, what: &OltRead) -> Sql<Option<Value>> {
+    if !cfg.telnet {
+        return Ok(None);
+    }
+    let Some(cli) = olt_cli(conn, cfg, id)? else {
+        return Ok(None);
+    };
+    let read = || {
+        let mut tn = cli.login()?;
+        let body = match what {
+            OltRead::Users => {
+                let raw = tn.command("show username", 10)?;
+                json!({"success": true, "users": users(&raw), "raw": raw})
+            }
+            OltRead::Communities => {
+                let raw = tn.long_command("show running-config")?;
+                json!({"success": true, "communities": communities(&raw), "raw": raw})
+            }
+            OltRead::Logs { kind, limit } => {
+                let command = match kind.as_str() {
+                    "cmdlog" => "show log cmdlog",
+                    "snmplog" => "show log snmplog",
+                    _ => "show log alarmlog",
+                };
+                let output = tn.command(command, 30)?;
+                let lines: Vec<&str> = output
+                    .split('\n')
+                    .filter(|l| {
+                        !l.trim().is_empty()
+                            && !l.starts_with("Max ")
+                            && !l.starts_with("Current ")
+                            && !l.trim().starts_with('%')
+                    })
+                    .collect();
+                // lines=0 berarti semua (perilaku potongan Python).
+                let skip = if *limit == 0 {
+                    0
+                } else {
+                    lines.len().saturating_sub(*limit)
+                };
+                json!({
+                    "success": true, "type": kind, "total_lines": lines.len(),
+                    "lines": &lines[skip..],
+                })
+            }
+        };
+        let _ = tn.write("exit");
+        Some(body)
+    };
+    Ok(read())
+}
+
+fn events(output: &str, either: bool) -> Vec<Value> {
+    let stamp = r"(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})";
+    let (Ok(first), Ok(second)) = (
+        Regex::new(&format!(r"^{stamp}\s+(.*)")),
+        Regex::new(&format!(r"^(\S+)\s+{stamp}")),
+    ) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for line in output.split('\n').map(str::trim) {
+        if either && (line.is_empty() || line.contains("---") || line.contains("History")) {
+            continue;
+        }
+        if let Some(m) = first.captures(line) {
+            found.push(json!({"timestamp": m[1].trim(), "status": m[2].trim()}));
+        } else if let Some(m) = second.captures(line).filter(|_| either) {
+            found.push(json!({"timestamp": m[2].trim(), "status": m[1].trim()}));
+        }
+    }
+    found
+}
+
+pub fn history(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<Value>> {
+    if !cfg.telnet {
+        return Ok(None);
+    }
+    let Some(t) = target(conn, cfg, onu)? else {
+        return Ok(None);
+    };
+    if t.epon {
+        return Ok(None);
+    }
+    let read = || {
+        let mut tn = Telnet::login(&t.host, t.port, &t.user, &t.password)?;
+        let iface = format!("gpon-onu_{}:{}", t.place, t.id);
+        let mut found = events(
+            &tn.command(&format!("show gpon onu history {iface}"), 10)?,
+            true,
+        );
+        if found.is_empty() {
+            let log = tn.command(&format!("show gpon onu event-log {iface}"), 10)?;
+            found = events(&log, false);
+        }
+        found.truncate(10);
+        let _ = tn.write("exit");
+        Some(json!({"success": true, "events": found}))
+    };
+    Ok(read())
 }

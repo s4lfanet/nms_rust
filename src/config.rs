@@ -10,6 +10,8 @@ pub struct Config {
     /// Folder `static` Flask (logo). Di server NMS sama dengan data_dir/static.
     pub assets: PathBuf,
     pub pollers: String,
+    /// Rute Telnet OLT dilayani Rust (NMS_RUST_TELNET=1). Bawaan: Python.
+    pub telnet: bool,
     /// Untuk mengirim perubahan ke WebSocket Python (ws_bridge.py).
     pub internal_key: Option<String>,
     pub ws: String,
@@ -62,6 +64,7 @@ impl Config {
                 .map_or_else(|| "/var/log/salfanet-sync.log".into(), PathBuf::from),
             data: data_dir.clone(),
             pollers: get("NMS_RUST_POLLERS").unwrap_or_default(),
+            telnet: get("NMS_RUST_TELNET").is_some_and(|v| v == "1"),
             internal_key: get("INTERNAL_API_KEY"),
             ws: get("NMS_WS_BACKEND").unwrap_or_else(|| "127.0.0.1:8765".into()),
             listen: listen

@@ -1158,6 +1158,59 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def olt_delete_tests(db, env):
+    """Pindah ONU dan hapus OLT: jawaban serta isi database sesudahnya sama."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+              if r[0] != 'action_logs' and not r[0].startswith('sqlite_')]
+
+    def snapshot():
+        return {t: sorted(map(repr, map(tuple, db.execute(f'SELECT * FROM "{t}"')))) for t in tables}
+
+    def restore(saved):
+        for t, rows in saved.items():
+            db.execute(f'DELETE FROM "{t}"')
+            for row in rows:
+                db.execute(f'INSERT INTO "{t}" VALUES ({", ".join("?" * len(row))})', row)
+        db.commit()
+
+    def dump():
+        return {t: [tuple(r) for r in db.execute(f'SELECT * FROM "{t}"')] for t in tables}
+
+    olt, onu = db.execute('SELECT olt_id, id FROM onus ORDER BY id LIMIT 1').fetchone()
+    db.execute('UPDATE ftth_odp_port SET onu_id = ?, status = ? WHERE id = (SELECT MIN(id) FROM ftth_odp_port)',
+               (onu, 'used'))
+    db.commit()
+    before = dump()
+    total = 0
+
+    def both(method, path, body=None):
+        nonlocal total
+        got = []
+        for port in (PY, RS):
+            restore(before)
+            status, headers, data = request(port, method, path, cookie, body=body,
+                                            headers={'X-Requested-With': 'x'})
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (path, status, data)
+            log = db.execute('SELECT action, category, target, detail FROM action_logs ORDER BY id DESC LIMIT 1').fetchone()
+            got.append((status, json.loads(data), tuple(log), snapshot()))
+            db.commit()
+        assert got[0][:3] == got[1][:3], (path, body, got[0][:3], got[1][:3])
+        for t in tables:
+            assert got[0][3][t] == got[1][3][t], (path, t, set(got[0][3][t]) ^ set(got[1][3][t]))
+        total += 1
+
+    for body in ({}, {'card': 7, 'pon': 3}, {'onu_id_mode': 'manual', 'onu_id_value': 128},
+                 {'card': 2, 'onu_id_mode': 'manual'}):
+        both('POST', f'/api/onu/{onu}/move', body)
+    both('DELETE', f'/api/olt/{olt}')
+    restore(before)
+    print(f'OK sama pindah ONU dan hapus OLT ({total} permintaan)')
+
+
 def whatsapp_tests(db, env):
     """WhatsApp Native ke gateway tiruan di port 3000: permintaan dan jawaban sama."""
     import threading
@@ -3796,6 +3849,7 @@ def main():
         genieacs_tests(db, env)
         chassis_tests(db, env)
         whatsapp_tests(db, env)
+        olt_delete_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

@@ -25,6 +25,7 @@ mod limit;
 mod misc;
 mod monitor;
 mod olt;
+mod olt_admin;
 mod onu_view;
 mod onus;
 mod pages;

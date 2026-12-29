@@ -9,8 +9,8 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, files, ftth_write, genieacs, olt, router_ops, settings_write, snmp, wa,
-    web, App,
+    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, router_ops, settings_write,
+    snmp, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -43,6 +43,7 @@ pub enum Write {
     Files(files::Files),
     Genie(genieacs::GenieOp),
     Wa(wa::WaOp),
+    Olt(olt_admin::OltOp),
     Router(router_ops::RouterOp),
     Extra(extras::Extra),
     Ftth(ftth_write::FtthWrite),
@@ -80,6 +81,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .or_else(|| files::route(method, path).map(Files))
             .or_else(|| genieacs::route(method.as_str(), path).map(Genie))
             .or_else(|| wa::route(method.as_str(), path).map(Wa))
+            .or_else(|| olt_admin::route(method.as_str(), path).map(Olt))
             .or_else(|| router_ops::route(method.as_str(), path).map(Router))
             .or_else(|| ftth_write::route(method, path).map(Ftth))
             .or_else(|| acs::route(method, path).map(Acs))
@@ -122,6 +124,7 @@ pub async fn handle(
             Write::Files(write) => files::run(conn, &cfg, me, write, &data),
             Write::Genie(op) => genieacs::run(conn, &cfg, me, &op, &data),
             Write::Wa(op) => wa::run(conn, me, op),
+            Write::Olt(op) => olt_admin::run(conn, &cfg, me, op, &data),
             Write::Router(op) => router_ops::run(conn, &cfg, me, &op, &data),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
             Write::Acs(write) => acs::run(conn, &cfg, me, write, &data),
@@ -509,7 +512,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
         | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
@@ -686,7 +689,7 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
         | Settings(_) | Snmp(_) => None,
     })
 }

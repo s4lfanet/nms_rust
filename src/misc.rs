@@ -32,6 +32,7 @@ pub enum MiscPage {
     Diagnosis(i64),
     GenieFaults,
     GenieTasks(i64),
+    GenieStale(Option<i64>),
     SyncLogs(i64, usize),
 }
 
@@ -49,6 +50,14 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["action-logs", "verify"] => MiscPage::VerifyLogs,
         ["mikrotik"] => MiscPage::Mikrotik,
         ["mikrotik", "link-state"] => MiscPage::LinkStates,
+        ["genieacs", "stale"] => {
+            let found =
+                form_urlencoded::parse(query.unwrap_or("").as_bytes()).find(|(k, _)| k == "hours");
+            MiscPage::GenieStale(match found {
+                Some((_, v)) => Some(number(&v)?.min(1_000_000)),
+                None => None,
+            })
+        }
         ["genieacs", "faults"] => MiscPage::GenieFaults,
         ["onu", id, "tr069", "tasks"] => MiscPage::GenieTasks(number(id)?),
         ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
@@ -529,6 +538,7 @@ pub fn render(
                 None => return Ok(None),
             }
         }
+        MiscPage::GenieStale(hours) => crate::genieacs::stale(conn, *hours, now)?,
         MiscPage::GenieFaults => match crate::genieacs::faults(conn, cfg)? {
             Some(body) => body,
             None => return Ok(None),

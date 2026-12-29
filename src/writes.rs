@@ -9,7 +9,7 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, ftth_write, olt, settings_write, snmp, web, App,
+    db, dd, extras, field, files, ftth_write, olt, settings_write, snmp, web, App,
 };
 use axum::{
     body::Body,
@@ -39,6 +39,7 @@ pub enum Write {
     DeleteTr069(i64),
     AlertRule(i64),
     AddWindow,
+    Files(files::Files),
     Extra(extras::Extra),
     Ftth(ftth_write::FtthWrite),
     Acs(acs::AcsWrite),
@@ -72,6 +73,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("POST", ["maintenance"]) => AddWindow,
         _ => extras::route(method, path)
             .map(Extra)
+            .or_else(|| files::route(method, path).map(Files))
             .or_else(|| ftth_write::route(method, path).map(Ftth))
             .or_else(|| acs::route(method, path).map(Acs))
             .or_else(|| dd::route(method, path).map(Dd))
@@ -104,6 +106,7 @@ pub async fn handle(
         let data = data.cloned().unwrap_or_default();
         match write {
             Write::Extra(extra) => extras::run(conn, me, extra, &data, &agent),
+            Write::Files(write) => files::run(&cfg, me, write, &data),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
             Write::Acs(write) => acs::run(conn, &cfg, me, write, &data),
             Write::Dd(write) => dd::run(conn, me, write, &data),
@@ -490,7 +493,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => return Ok(None),
+        Extra(_) | Files(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -666,6 +669,6 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
+        Extra(_) | Files(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
     })
 }

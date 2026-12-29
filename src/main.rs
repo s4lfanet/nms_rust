@@ -12,6 +12,7 @@ mod db;
 mod dd;
 mod extras;
 mod field;
+mod files;
 mod flow;
 mod ftth;
 mod ftth_write;

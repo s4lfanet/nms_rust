@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-226 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+229 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -98,13 +98,13 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/auth/me` | ya |
 | GET | `/logout` | - |
 
-## routes_auto_provision (3/4)
+## routes_auto_provision (4/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/ztp-config` | ya |
 | POST | `/api/ztp-config` | ya |
-| GET | `/api/ztp-logs` | - |
+| GET | `/api/ztp-logs` | ya |
 | GET | `/api/ztp-options` | ya |
 
 ## routes_cloudflare (0/6)
@@ -422,13 +422,13 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
 | GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | ya |
 
-## routes_olt_sync (2/7)
+## routes_olt_sync (3/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/olt/<int:olt_id>/sync` | - |
 | GET | `/api/olt/<int:olt_id>/sync-history` | ya |
-| GET | `/api/olt/<int:olt_id>/sync-logs` | - |
+| GET | `/api/olt/<int:olt_id>/sync-logs` | ya |
 | GET | `/api/olt/<int:olt_id>/sync-status` | ya |
 | POST | `/api/olt/<int:olt_id>/test-connection` | - |
 | POST | `/api/olt/sync-all` | - |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (15/29)
+## routes_system (16/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -564,7 +564,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/system/backup-db` | - |
 | DELETE | `/api/system/backups/<filename>` | - |
 | GET | `/api/system/backups/<filename>` | - |
-| POST | `/api/system/backups/cleanup` | - |
+| POST | `/api/system/backups/cleanup` | ya |
 | GET | `/api/system/health` | - |
 | POST | `/api/system/restore-db` | - |
 | POST | `/api/system/restore-from-backup` | - |

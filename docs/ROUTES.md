@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-291 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+295 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (17/39)
+## routes_olt_settings (21/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -389,9 +389,9 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | ya |
 | GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | ya |
 | GET | `/api/olt/<int:olt_id>/backups` | ya |
-| DELETE | `/api/olt/<int:olt_id>/cli-users` | - |
+| DELETE | `/api/olt/<int:olt_id>/cli-users` | ya |
 | GET | `/api/olt/<int:olt_id>/cli-users` | ya |
-| POST | `/api/olt/<int:olt_id>/cli-users` | - |
+| POST | `/api/olt/<int:olt_id>/cli-users` | ya |
 | POST | `/api/olt/<int:olt_id>/discover-slots` | - |
 | GET | `/api/olt/<int:olt_id>/fan-config` | ya |
 | PUT | `/api/olt/<int:olt_id>/fan-config` | - |
@@ -402,9 +402,9 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/olt-logs` | ya |
 | GET | `/api/olt/<int:olt_id>/onu-status-history` | ya |
 | POST | `/api/olt/<int:olt_id>/refresh-signal` | - |
-| DELETE | `/api/olt/<int:olt_id>/snmp-communities` | - |
+| DELETE | `/api/olt/<int:olt_id>/snmp-communities` | ya |
 | GET | `/api/olt/<int:olt_id>/snmp-communities` | ya |
-| POST | `/api/olt/<int:olt_id>/snmp-communities` | - |
+| POST | `/api/olt/<int:olt_id>/snmp-communities` | ya |
 | POST | `/api/olt/<int:olt_id>/system-config` | - |
 | POST | `/api/olt/<int:olt_id>/traffic/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/traffic/add` | - |

@@ -30,6 +30,7 @@ pub enum MiscPage {
     MtBlocked,
     MacMatch(Option<String>),
     Diagnosis(i64),
+    Chassis(i64),
     GenieFaults,
     GenieTasks(i64),
     GenieStale(Option<i64>),
@@ -60,6 +61,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         }
         ["genieacs", "faults"] => MiscPage::GenieFaults,
         ["onu", id, "tr069", "tasks"] => MiscPage::GenieTasks(number(id)?),
+        ["olt", id, "chassis"] => MiscPage::Chassis(number(id)?),
         ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
         ["onu", id, "link-state"] => MiscPage::LinkState(number(id)?),
         ["onu", id, "pppoe-events"] => {
@@ -544,6 +546,10 @@ pub fn render(
             None => return Ok(None),
         },
         MiscPage::GenieTasks(onu) => match crate::genieacs::tasks(conn, cfg, *onu)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::Chassis(olt) => match crate::chassis::page(conn, *olt)? {
             Some(body) => body,
             None => return Ok(None),
         },

@@ -1158,6 +1158,51 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def chassis_tests(db, env):
+    """Rak OLT: kartu, port PON, uplink, dan kipas dari database."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    tables = ('olt_cards', 'olt_pon_ports', 'olt_uplinks', 'fans')
+    saved = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in tables}
+    onus = db.execute('SELECT id, slot, port, status, rx_power FROM onus WHERE olt_id = ?', (olt,)).fetchall()
+    for table in tables:
+        db.execute(f'DELETE FROM {table}')
+    for slot, card, total in ((1, 'GTGH', 8), (2, 'etgo', None), (3, 'SMXA', 0), (5, 'PRWH', 0), (6, 'XYZ', 2)):
+        db.execute('INSERT INTO olt_cards (olt_id, slot, card_type, status, total_ports, cpu_usage)'
+                   " VALUES (?, ?, ?, 'INSERVICE', ?, ?)", (olt, slot, card, total, 5 if slot == 1 else None))
+    for number, name in ((2, 'gpon-olt_1/1/2'), (12, 'gpon-olt_1/1/12'), (3, 'aneh')):
+        db.execute('INSERT INTO olt_pon_ports (olt_id, port_number, port_name, onu_count, onu_online, name)'
+                   " VALUES (?, ?, ?, 4, 3, 'uji')", (olt, number, name))
+    for name, admin in (('xgei_1/3/2', 'up'), ('gei_1/3/1', 'down'), ('gei_1/x/1', 'up')):
+        db.execute('INSERT INTO olt_uplinks (olt_id, port_number, port_name, admin_status, oper_status,'
+                   " input_bytes, sfp_vendor) VALUES (?, 1, ?, ?, 'UP', 0, '')", (olt, name, admin))
+    for i, state in enumerate(('Online', 'fault')):
+        db.execute('INSERT INTO fans (olt_id, fan_number, status, rpm) VALUES (?, ?, ?, 3000)', (olt, i + 1, state))
+    for i, row in enumerate(onus[:6]):
+        db.execute('UPDATE onus SET slot = 1, port = ?, status = ?, rx_power = ? WHERE id = ?',
+                   (1 + i // 3, ('online', 'los', 'dyinggasp')[i % 3], -20.15 - i, row[0]))
+    db.commit()
+    got = []
+    for port in (PY, RS):
+        status, headers, data = request(port, 'GET', f'/api/olt/{olt}/chassis', cookie)
+        assert status == 200, (port, status, data[:300])
+        assert port == PY or headers.get('x-nms-engine') == 'rust'
+        got.append(json.loads(data))
+    assert got[0] == got[1], next(((a, b) for a, b in zip(got[0]['chassis'], got[1]['chassis']) if a != b), got)
+    for table in tables:
+        db.execute(f'DELETE FROM {table}')
+        for row in saved[table]:
+            db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    for row in onus:
+        db.execute('UPDATE onus SET slot = ?, port = ?, status = ?, rx_power = ? WHERE id = ?',
+                   tuple(row)[1:] + (row[0],))
+    db.commit()
+    print(f'OK sama rak OLT ({len(got[0]["chassis"])} slot)')
+
+
 def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
@@ -3667,6 +3712,7 @@ def main():
         download_tests(db, env)
         image_pin_tests(db, env)
         genieacs_tests(db, env)
+        chassis_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

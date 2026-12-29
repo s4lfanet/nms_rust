@@ -2,6 +2,9 @@
 //! yang tidak aman diulang (reboot, reset pabrik, tambah objek) TIDAK BOLEH
 //! diserahkan ke Python setelah terkirim. `None` hanya sebelum ada yang dikirim.
 
+#[path = "genieacs_wan.rs"]
+mod wan;
+
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
@@ -39,6 +42,8 @@ pub enum GenieOp {
     Pppoe(i64),
     AddObject(i64),
     DelObject(i64),
+    AddWan(i64),
+    WanBind(i64),
 }
 
 impl GenieOp {
@@ -84,6 +89,8 @@ pub fn route(method: &str, path: &str) -> Option<GenieOp> {
         "pppoe" => GenieOp::Pppoe(onu),
         "add-object" => GenieOp::AddObject(onu),
         "del-object" => GenieOp::DelObject(onu),
+        "add-wan" => GenieOp::AddWan(onu),
+        "wan-bind" => GenieOp::WanBind(onu),
         _ => return None,
     })
 }
@@ -611,6 +618,7 @@ fn task(op: &GenieOp, server: &Nbi, device: &str, data: &Map<String, Value>) -> 
             )
         }
         GenieOp::Test | GenieOp::DeleteFault(_) => None,
+        GenieOp::AddWan(_) | GenieOp::WanBind(_) => None,
     }
 }
 
@@ -642,7 +650,9 @@ pub fn run(
         | GenieOp::Params(onu)
         | GenieOp::Pppoe(onu)
         | GenieOp::AddObject(onu)
-        | GenieOp::DelObject(onu) => *onu,
+        | GenieOp::DelObject(onu)
+        | GenieOp::AddWan(onu)
+        | GenieOp::WanBind(onu) => *onu,
     };
     // Tanpa tautan atau tanpa server: pesan galatnya disusun Python.
     let (Some(device), Some(server)) = (mapped(conn, onu)?, server) else {
@@ -650,6 +660,39 @@ pub fn run(
     };
     if !path_safe(&device) {
         return Ok(None);
+    }
+    if matches!(op, GenieOp::AddWan(_) | GenieOp::WanBind(_)) {
+        let adding = matches!(op, GenieOp::AddWan(_));
+        let done = if adding {
+            wan::add(&server, &device, data)
+        } else {
+            wan::bind(&server, &device, data)
+        };
+        let Some((ok, message, note)) = done else {
+            return Ok(None);
+        };
+        let (action, body) = if adding {
+            let (instance, text) = if ok {
+                (message.as_str(), "")
+            } else {
+                ("", message.as_str())
+            };
+            let body = json!({"success": ok, "instance": instance, "message": text});
+            ("tr069_add_wan", body)
+        } else {
+            let queued = ok && message == QUEUED;
+            let body = json!({"success": ok, "message": message, "queued": queued});
+            ("tr069_wan_bind", body)
+        };
+        return Ok(admin::saved(
+            body,
+            Note {
+                action,
+                category: "onu",
+                target: onu.to_string(),
+                detail: format!("{note} ok={}", python_bool(ok)),
+            },
+        ));
     }
     let prepared = match op {
         GenieOp::Pppoe(_) => match pppoe(&server, &device, data) {

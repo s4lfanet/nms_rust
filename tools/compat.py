@@ -1702,7 +1702,7 @@ def genieacs_tests(db, env):
 
         def do_POST(self):
             self.record(json.loads(self.rfile.read(int(self.headers['content-length']))))
-            self.reply(state['status'], {'instance': '3'})
+            self.reply(state.get('post') or state['status'], {'instance': '3'})
 
         def do_DELETE(self):
             self.record()
@@ -1765,6 +1765,23 @@ def genieacs_tests(db, env):
             state['doc'] = doc
             call('POST', f'{base}/pppoe', {'username': 'baru@uji', 'password': secret})
         call('POST', f'{base}/pppoe', {'username': 'baru@uji'})
+        wan_secret = '-'.join(('sandi', 'wan'))
+        docs = [
+            {},
+            {'WANDevice': {'1': {'WANConnectionDevice': {'1': {
+                'VLANID': {'_value': 1}, 'WANPPPConnection': {'2': {'Username': {'_value': 'a'}}}}}}}},
+            {'WANDevice': {'1': {'WANConnectionDevice': {'1': {'WANPPPConnection': {'4': {
+                'X_CT_VLANIDMark': {'_value': 1}, 'VLANEnable': {'_value': True}}}}}}}},
+        ]
+        for code in (200, 202, 500):
+            state['status'], state['post'] = 200, code  # hanya jawaban tugas yang berubah
+            for doc in docs:
+                state['doc'] = doc
+                call('POST', f'{base}/wan-bind', {'conn_key': 'WANPPPConnection.3', 'vlan_id': 200})
+                call('POST', f'{base}/add-wan', {'type': 'pppoe', 'vlan_id': ' 300 ', 'username': 'u@uji',
+                                                 'password': wan_secret, 'nat': False})
+                call('POST', f'{base}/add-wan', {'type': 'ip', 'addressing': '', 'service': ''})
+        state['post'] = None
         for query in ('', '?hours=1', '?hours=1000'):
             call('GET', '/api/genieacs/stale' + query)
         state['doc'] = {}

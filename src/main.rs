@@ -10,6 +10,7 @@ mod auth;
 mod config;
 mod db;
 mod dd;
+mod diagnosis;
 mod extras;
 mod field;
 mod files;

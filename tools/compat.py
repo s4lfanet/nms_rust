@@ -1158,6 +1158,82 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def diagnosis_tests(db, env):
+    """Diagnosis ONU: berbagai gabungan status, redaman, PPPoE, dan riwayat."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    one = db.execute('SELECT id, olt_id, status, rx_power FROM onus ORDER BY id LIMIT 1').fetchone()
+    onu, olt = one[0], one[1]
+    other_tables = ('onu_link_states', 'pppoe_session_events', 'onu_status_history', 'genieacs_device_map',
+                    'acs_device_map', 'ftth_odp_port')
+    saved = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in other_tables}
+    for table in other_tables:
+        db.execute(f'DELETE FROM {table}')
+
+    def stamp(**ago):
+        return (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(**ago)).strftime('%Y-%m-%d %H:%M:%S.%f')
+
+    def compare(label, native=True):
+        db.commit()
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', f'/api/onu/{onu}/diagnosis', cookie)
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (label, status, data[:400])
+            got.append((status, json.loads(data)))
+        assert got[0] == got[1], (label, got[0], got[1])
+        return got[1][1]['diagnosis']['code']
+
+    def onu_is(status, rx):
+        db.execute('UPDATE onus SET status = ?, rx_power = ? WHERE id = ?', (status, rx, onu))
+
+    codes = []
+    for status, rx in (('online', -20.0), ('online', -31.5), ('los', None), ('dyinggasp', -30.0),
+                       ('offline', None), ('', None)):
+        onu_is(status, rx)
+        codes.append(compare((status, rx)))
+    onu_is('online', -20)
+    for state, rtt, loss in (('ok', 3.5, 0.0), ('slow', 300.0, 0.0), ('slow', None, 25.0),
+                             ('down', None, 100.0), ('no_session', None, None)):
+        db.execute('DELETE FROM onu_link_states')
+        db.execute('INSERT INTO onu_link_states (onu_id, pppoe_user, pppoe_ip, session_up, link_state, rtt_ms,'
+                   " loss_pct, checked_at) VALUES (?, 'diag@uji', '', 1, ?, ?, ?, ?)",
+                   (onu, state, rtt, loss, stamp(minutes=3)))
+        codes.append(compare(state))
+    db.execute("UPDATE onu_link_states SET link_state = 'ok', mikrotik_id = 999")
+    for i in range(12):
+        db.execute("INSERT INTO pppoe_session_events (onu_id, event, at, ip, prev_uptime) VALUES (?, ?, ?, '', ?)",
+                   (onu, 'down' if i % 2 else 'up', stamp(hours=i), '1h' if i else None))
+    codes.append(compare('putus pppoe'))
+    for i in range(3):
+        db.execute('INSERT INTO onu_status_history (onu_id, olt_id, new_status, created_at) VALUES (?, ?, ?, ?)',
+                   (onu, olt, 'los', stamp(hours=i + 1)))
+    codes.append(compare('putus fisik'))
+    db.execute('DELETE FROM pppoe_session_events')
+    codes.append(compare('putus optik'))
+    db.execute('DELETE FROM onu_status_history')
+    db.execute('INSERT INTO genieacs_device_map (onu_id, device_id, last_inform) VALUES (?, ?, ?)',
+               (onu, 'uji', stamp(hours=50, minutes=30)))
+    codes.append(compare('genieacs basi'))
+    db.execute('DELETE FROM onu_link_states')
+    db.execute('DELETE FROM genieacs_device_map')
+    codes.append(compare('tanpa pppoe'))
+    db.execute('INSERT INTO acs_device_map (onu_id, device_id, confidence, pinned, stale, linked_at)'
+               " VALUES (?, 1, 'manual', 1, 0, ?)", (onu, stamp()))
+    compare('tertaut acs', native=False)
+
+    for table in other_tables:
+        db.execute(f'DELETE FROM {table}')
+        for row in saved[table]:
+            db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.execute('UPDATE onus SET status = ?, rx_power = ? WHERE id = ?', (one[2], one[3], onu))
+    db.commit()
+    assert len(set(codes)) >= 10, codes
+    print(f'OK sama diagnosis ONU ({len(codes) + 1} keadaan)')
+
+
 def router_ops_tests(db, env):
     """Tes koneksi, blokir, dan buka blokir ke router tiruan (REST): sama dengan Python."""
     import threading
@@ -3339,6 +3415,7 @@ def main():
         mikrotik_write_tests(db, env)
         security_settings_tests(db, env, source)
         router_ops_tests(db, env)
+        diagnosis_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

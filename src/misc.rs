@@ -29,6 +29,7 @@ pub enum MiscPage {
     MtSecSettings,
     MtBlocked,
     MacMatch(Option<String>),
+    Diagnosis(i64),
     SyncLogs(i64, usize),
 }
 
@@ -46,6 +47,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["action-logs", "verify"] => MiscPage::VerifyLogs,
         ["mikrotik"] => MiscPage::Mikrotik,
         ["mikrotik", "link-state"] => MiscPage::LinkStates,
+        ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
         ["onu", id, "link-state"] => MiscPage::LinkState(number(id)?),
         ["onu", id, "pppoe-events"] => {
             let found =
@@ -523,6 +525,10 @@ pub fn render(
                 None => return Ok(None),
             }
         }
+        MiscPage::Diagnosis(onu) => match crate::diagnosis::onu(conn, *onu, now)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
         MiscPage::MtBlocked => match crate::router_ops::blocked(conn, cfg)? {
             Some(body) => body,
             None => return Ok(None),

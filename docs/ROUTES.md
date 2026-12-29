@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-233 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+237 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -270,7 +270,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
-## routes_mikrotik (7/25)
+## routes_mikrotik (9/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -287,8 +287,8 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/mikrotik/security/audit/<int:dev_id>` | - |
 | POST | `/api/mikrotik/security/block` | - |
 | GET | `/api/mikrotik/security/blocked` | - |
-| GET | `/api/mikrotik/security/settings` | - |
-| PUT | `/api/mikrotik/security/settings` | - |
+| GET | `/api/mikrotik/security/settings` | ya |
+| PUT | `/api/mikrotik/security/settings` | ya |
 | POST | `/api/mikrotik/security/unblock` | - |
 | GET | `/api/onu/<int:onu_id>/diagnosis` | - |
 | GET | `/api/onu/<int:onu_id>/link-state` | ya |
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (5/39)
+## routes_olt_settings (6/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -376,7 +376,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt-images/engine` | - |
 | POST | `/api/olt-images/engine/install` | - |
 | POST | `/api/olt-images/reprocess` | - |
-| GET | `/api/olt-models` | - |
+| GET | `/api/olt-models` | ya |
 | DELETE | `/api/olt-models/<key>/image` | - |
 | GET | `/api/olt-models/<key>/image` | - |
 | POST | `/api/olt-models/image` | - |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (16/29)
+## routes_system (17/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -556,7 +556,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/customization/rx-colors` | ya |
 | GET | `/api/customization/signal-filter` | ya |
 | POST | `/api/customization/signal-filter` | ya |
-| GET | `/api/ip-lookup/settings` | - |
+| GET | `/api/ip-lookup/settings` | ya |
 | PUT | `/api/ip-lookup/settings` | ya |
 | GET | `/api/system-config` | ya |
 | PUT | `/api/system-config` | ya |

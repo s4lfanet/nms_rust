@@ -24,6 +24,9 @@ pub enum MiscPage {
     MapConfig,
     OnuPins,
     ZtpLogs,
+    IpLookup,
+    OltModels,
+    MtSecSettings,
     SyncLogs(i64, usize),
 }
 
@@ -51,6 +54,9 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["olt", id, "backups"] => MiscPage::Backups(number(id)?),
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
+        ["ip-lookup", "settings"] => MiscPage::IpLookup,
+        ["olt-models"] => MiscPage::OltModels,
+        ["mikrotik", "security", "settings"] => MiscPage::MtSecSettings,
         ["olt", id, "sync-logs"] => {
             let found =
                 form_urlencoded::parse(query.unwrap_or("").as_bytes()).find(|(k, _)| k == "lines");
@@ -232,6 +238,141 @@ fn mikrotik_rows(conn: &Connection, cfg: &Config, id: Option<i64>) -> Sql<Vec<Ro
     Ok(list)
 }
 
+fn ip_lookup(conn: &Connection, cfg: &Config) -> Sql<Value> {
+    let get = |key: &str| -> Sql<String> {
+        let found = rows(
+            conn,
+            "SELECT value FROM system_config WHERE key = ?1",
+            [key],
+        )?;
+        Ok(found
+            .first()
+            .map(|row| text(&row["value"]).to_string())
+            .unwrap_or_default())
+    };
+    let stored = get("ip_lookup_token")?;
+    let token = !stored.is_empty() && !olt::decrypt(cfg, &stored).is_empty();
+    let mut provider = get("ip_lookup_provider")?;
+    if provider.is_empty() {
+        provider = if token { "ipinfo" } else { "off" }.into();
+    }
+    if !["off", "ipinfo", "ip-api"].contains(&provider.as_str()) {
+        provider = "off".into();
+    }
+    Ok(json!({"success": true, "provider": provider, "has_token": token}))
+}
+
+/// olt_images._slug untuk teks ASCII.
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    trimmed[..trimmed.len().min(60)].to_string()
+}
+
+/// Kunci foto model: `[a-z0-9-]{1,60}--[a-z0-9-]{1,60}`.
+fn model_key_valid(key: &str) -> bool {
+    let part = |p: &str| {
+        (1..=60).contains(&p.len())
+            && p.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    key.match_indices("--")
+        .any(|(i, _)| part(&key[..i]) && part(&key[i + 2..]))
+}
+
+/// GET /api/olt-models. None = ada teks non-ASCII atau berkas tak terbaca.
+fn olt_models(conn: &Connection, cfg: &Config) -> Sql<Option<Value>> {
+    let mut stored = std::collections::BTreeMap::new();
+    let folder = cfg.instance.join("olt_model_images");
+    if folder.is_dir() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Ok(None);
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some((stem, ext)) = name.rsplit_once('.') else {
+                continue;
+            };
+            if !["png", "jpg", "webp"].contains(&ext) || !model_key_valid(stem) {
+                continue;
+            }
+            let modified = entry.path().metadata().and_then(|m| m.modified()).ok();
+            let Some(since) = modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            else {
+                return Ok(None);
+            };
+            // Dua format untuk satu model: urutan listdir Python tidak pasti.
+            if stored.insert(stem.to_string(), since.as_secs()).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    struct Model {
+        key: String,
+        vendor: String,
+        model: Value,
+        count: i64,
+    }
+    let mut models: Vec<Model> = Vec::new();
+    for row in rows(conn, "SELECT vendor, model FROM olts ORDER BY id", [])? {
+        let vendor = text(&row["vendor"]);
+        let vendor = if vendor.is_empty() { "zte" } else { vendor };
+        let model = text(&row["model"]);
+        if !vendor.is_ascii() || !model.is_ascii() {
+            return Ok(None);
+        }
+        let (v, m) = (slug(vendor), slug(model));
+        if v.is_empty() || m.is_empty() {
+            continue;
+        }
+        let key = format!("{v}--{m}");
+        match models.iter_mut().find(|x| x.key == key) {
+            Some(found) => found.count += 1,
+            None => models.push(Model {
+                key,
+                vendor: vendor.to_string(),
+                model: row["model"].clone(),
+                count: 1,
+            }),
+        }
+    }
+    for key in stored.keys() {
+        if !models.iter().any(|x| &x.key == key) {
+            let (vendor, model) = key.split_once("--").unwrap_or((key, ""));
+            models.push(Model {
+                key: key.clone(),
+                vendor: vendor.to_string(),
+                model: json!(model.to_ascii_uppercase()),
+                count: 0,
+            });
+        }
+    }
+    models.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.vendor.cmp(&b.vendor))
+            .then_with(|| text(&a.model).cmp(text(&b.model)))
+    });
+    let list: Vec<Value> = models
+        .into_iter()
+        .map(|m| {
+            let url = stored
+                .get(&m.key)
+                .map(|at| format!("/api/olt-models/{}/image?v={at}", m.key));
+            json!({"key": m.key, "vendor": m.vendor, "model": m.model,
+                   "olt_count": m.count, "image_url": url})
+        })
+        .collect();
+    Ok(Some(json!({"success": true, "models": list})))
+}
+
 const LINK: &str = "SELECT onu_id, link_state, pppoe_user, pppoe_ip, session_up, session_uptime,
     rtt_ms, loss_pct, checked_at, ping_checked_at FROM onu_link_states";
 
@@ -326,7 +467,7 @@ pub fn render(
 ) -> Sql<Option<(StatusCode, Value)>> {
     let permission = match page {
         MiscPage::VerifyLogs => "manage_users",
-        MiscPage::Mikrotik | MiscPage::ZtpLogs => "settings_ip_olts",
+        MiscPage::Mikrotik | MiscPage::ZtpLogs | MiscPage::MtSecSettings => "settings_ip_olts",
         _ => "",
     };
     let (admin, allowed) = access(conn, user, permission)?;
@@ -357,6 +498,16 @@ pub fn render(
         MiscPage::Backups(olt) => return backups(conn, *olt).map(Some),
         MiscPage::MapConfig => map_config(conn, cfg)?,
         MiscPage::OnuPins => onu_pins(conn)?,
+        MiscPage::IpLookup if !admin => return Ok(None),
+        MiscPage::IpLookup => ip_lookup(conn, cfg)?,
+        MiscPage::OltModels => match olt_models(conn, cfg)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::MtSecSettings => match crate::settings_write::security::settings_page(conn)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
         MiscPage::ZtpLogs => return Ok(crate::files::ztp_logs(cfg)),
         MiscPage::SyncLogs(olt, lines) => return crate::files::sync_logs(conn, cfg, *olt, *lines),
     };

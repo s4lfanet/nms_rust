@@ -1162,7 +1162,7 @@ def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
     import urllib.parse
-    state = {'calls': [], 'status': 200}
+    state = {'calls': [], 'status': 200, 'doc': {}}
 
     class Fake(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -1191,7 +1191,7 @@ def genieacs_tests(db, env):
                     {'_id': 'D-2:a', 'device': 'D-2', 'message': 'gagal'}])
             if path == '/tasks':
                 return self.reply(state['status'], [{'_id': str(i), 'name': 'reboot', '_timestamp': 't'} for i in range(12)])
-            return self.reply(state['status'], [{'InternetGatewayDevice': {}}])
+            return self.reply(state['status'], [{'InternetGatewayDevice': state['doc']}])
 
         def do_POST(self):
             self.record(json.loads(self.rfile.read(int(self.headers['content-length']))))
@@ -1216,7 +1216,11 @@ def genieacs_tests(db, env):
     db.execute("INSERT INTO system_config (key, value) VALUES ('genieacs_nbi_url', ?)",
                (f'http://127.0.0.1:{web.server_address[1]}/',))
     db.execute("INSERT INTO system_config (key, value) VALUES ('genieacs_nbi_user', 'uji')")
-    db.execute("INSERT INTO genieacs_device_map (onu_id, device_id) VALUES (?, 'D-1')", (onu,))
+    informed = (datetime.now(timezone.utc) - timedelta(hours=50)).strftime('%Y-%m-%d %H:%M:%S.000000')
+    db.execute("INSERT INTO genieacs_device_map (onu_id, device_id, last_inform) VALUES (?, 'D-1', ?)",
+               (onu, informed))
+    status_before = db.execute('SELECT status FROM onus WHERE id = ?', (onu,)).fetchone()[0]
+    db.execute("UPDATE onus SET status = 'online' WHERE id = ?", (onu,))
     db.commit()
 
     def scenario(port):
@@ -1247,6 +1251,16 @@ def genieacs_tests(db, env):
         call('GET', '/api/genieacs/faults')
         call('POST', '/api/genieacs/test')
         call('DELETE', '/api/genieacs/faults/D-1%3Adefault')
+        ppp = {'WANDevice': {'1': {'WANConnectionDevice': {'2': {'WANPPPConnection': {
+            '_object': True, '3': {'Username': {'_value': 'lama'}}}}}}}}
+        secret = '-'.join(('sandi', 'uji'))
+        for doc in ({}, ppp):
+            state['doc'] = doc
+            call('POST', f'{base}/pppoe', {'username': 'baru@uji', 'password': secret})
+        call('POST', f'{base}/pppoe', {'username': 'baru@uji'})
+        for query in ('', '?hours=1', '?hours=1000'):
+            call('GET', '/api/genieacs/stale' + query)
+        state['doc'] = {}
         call('POST', f'{base}/params', {'params': {}}, native=False)
         call('POST', '/api/onu/999999/tr069/reboot', native=False)
         return out, state['calls'], log_rows(db, mark)
@@ -1270,6 +1284,8 @@ def genieacs_tests(db, env):
     db.execute('DELETE FROM genieacs_device_map')
     for row in saved:
         db.execute(f"INSERT INTO genieacs_device_map VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    db.execute('UPDATE onus SET status = ? WHERE id = ?', (status_before, onu))
     db.commit()
     print(f'OK sama aksi GenieACS ({len(rust[0])} permintaan)')
 

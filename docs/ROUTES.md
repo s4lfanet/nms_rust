@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-268 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+270 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -223,7 +223,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
-## routes_genieacs (18/30)
+## routes_genieacs (20/30)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -239,7 +239,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/genieacs/faults/<path:fault_id>` | ya |
 | GET | `/api/genieacs/settings` | ya |
 | POST | `/api/genieacs/settings` | ya |
-| GET | `/api/genieacs/stale` | - |
+| GET | `/api/genieacs/stale` | ya |
 | GET | `/api/genieacs/status` | ya |
 | POST | `/api/genieacs/sync` | - |
 | POST | `/api/genieacs/test` | ya |
@@ -250,7 +250,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/factory-reset` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/params` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/pin` | ya |
-| POST | `/api/onu/<int:onu_id>/tr069/pppoe` | - |
+| POST | `/api/onu/<int:onu_id>/tr069/pppoe` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/reboot` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/refresh` | ya |
 | GET | `/api/onu/<int:onu_id>/tr069/tasks` | ya |

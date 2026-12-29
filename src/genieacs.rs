@@ -5,7 +5,7 @@
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
-    olt,
+    db, olt,
     poll::{net, routeros::dechunk},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -36,6 +36,7 @@ pub enum GenieOp {
     FactoryReset(i64),
     Wifi(i64),
     Params(i64),
+    Pppoe(i64),
     AddObject(i64),
     DelObject(i64),
 }
@@ -80,6 +81,7 @@ pub fn route(method: &str, path: &str) -> Option<GenieOp> {
         "factory-reset" => GenieOp::FactoryReset(onu),
         "wifi" => GenieOp::Wifi(onu),
         "params" => GenieOp::Params(onu),
+        "pppoe" => GenieOp::Pppoe(onu),
         "add-object" => GenieOp::AddObject(onu),
         "del-object" => GenieOp::DelObject(onu),
         _ => return None,
@@ -427,6 +429,101 @@ fn wifi(data: &Map<String, Value>, tr181: bool) -> Option<Value> {
     Some(json!({"name": "setParameterValues", "parameterValues": values}))
 }
 
+/// Jalur (tanpa `.Username`) koneksi PPP pertama di dokumen perangkat.
+fn ppp_base(node: &Value, path: &str) -> Option<String> {
+    let map = node.as_object()?;
+    if map.contains_key("_value") {
+        let base = path.strip_suffix(".Username")?;
+        let (head, index) = base.rsplit_once('.')?;
+        let numbered = !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit());
+        let ppp = head.ends_with("WANPPPConnection") || head.ends_with("PPP.Interface");
+        return (numbered && ppp).then(|| base.to_string());
+    }
+    map.iter()
+        .filter(|(key, child)| !key.starts_with('_') && child.is_object())
+        .find_map(|(key, child)| {
+            let next = if path.is_empty() {
+                key.clone()
+            } else {
+                format!("{path}.{key}")
+            };
+            ppp_base(child, &next)
+        })
+}
+
+enum Pppoe {
+    Ready(Task),
+    Refused(Task, &'static str),
+}
+
+/// set_pppoe: cari koneksi PPP yang ada, lalu setParameterValues.
+fn pppoe(server: &Nbi, device: &str, data: &Map<String, Value>) -> Option<Pppoe> {
+    let username = data
+        .get("username")
+        .map_or(Some(""), Value::as_str)?
+        .to_string();
+    let password = match data.get("password") {
+        None | Some(Value::Null) => "",
+        Some(value) => value.as_str()?,
+    };
+    let target = format!("/devices?query={}", query(&json!({"_id": device})));
+    let Some((200, Some(Value::Array(found)))) = server.get(&target) else {
+        return None;
+    };
+    let user = username.clone();
+    let mut task = Task {
+        body: Value::Null,
+        action: "tr069_set_pppoe",
+        detail: Box::new(move |ok, message: &str| {
+            format!("user={user} ok={} {message}", python_bool(ok))
+        }),
+    };
+    let Some(doc) = found.first() else {
+        return Some(Pppoe::Refused(task, "device not found"));
+    };
+    let Some(base) = ppp_base(doc, "") else {
+        return Some(Pppoe::Refused(task, "no PPPoE connection on device"));
+    };
+    let mut values = vec![json!([format!("{base}.Username"), username, "xsd:string"])];
+    if !password.is_empty() {
+        values.push(json!([format!("{base}.Password"), password, "xsd:string"]));
+    }
+    task.body = json!({"name": "setParameterValues", "parameterValues": values});
+    Some(Pppoe::Ready(task))
+}
+
+/// GET /api/genieacs/stale
+pub fn stale(conn: &Connection, hours: Option<i64>, now: time::OffsetDateTime) -> Sql<Value> {
+    let hours = match hours {
+        Some(hours) => hours,
+        None => setting(conn, "genieacs_stale_hours")?
+            .trim()
+            .parse()
+            .ok()
+            .filter(|h| (0..=1_000_000).contains(h))
+            .unwrap_or(24),
+    };
+    let cutoff = db::timestamps(now - time::Duration::hours(hours)).0;
+    let devices: Vec<Value> = conn
+        .prepare(
+            "SELECT o.id, o.name, m.device_id, m.last_inform FROM genieacs_device_map m
+             JOIN onus o ON o.id = m.onu_id
+             WHERE o.status = 'online' AND m.last_inform IS NOT NULL AND m.last_inform < ?1
+             ORDER BY m.last_inform",
+        )?
+        .query_map([cutoff], |r| {
+            let stored: String = r.get(3)?;
+            let iso = stored.replacen(' ', "T", 1);
+            let iso = iso.strip_suffix(".000000").unwrap_or(&iso);
+            Ok(
+                json!({"onu_id": r.get::<_, i64>(0)?, "name": r.get::<_, Option<String>>(1)?,
+                      "device_id": r.get::<_, String>(2)?, "last_inform": format!("{iso}Z")}),
+            )
+        })?
+        .collect::<Sql<_>>()?;
+    Ok(json!({"success": true, "hours": hours, "devices": devices}))
+}
+
 fn task(op: &GenieOp, server: &Nbi, device: &str, data: &Map<String, Value>) -> Option<Task> {
     let logged = |action, detail: Detail, body| {
         Some(Task {
@@ -485,6 +582,7 @@ fn task(op: &GenieOp, server: &Nbi, device: &str, data: &Map<String, Value>) -> 
                 json!({"name": "setParameterValues", "parameterValues": values}),
             )
         }
+        GenieOp::Pppoe(_) => None,
         GenieOp::DelObject(_) | GenieOp::AddObject(_) => {
             let object = data
                 .get("object_name")?
@@ -542,6 +640,7 @@ pub fn run(
         | GenieOp::FactoryReset(onu)
         | GenieOp::Wifi(onu)
         | GenieOp::Params(onu)
+        | GenieOp::Pppoe(onu)
         | GenieOp::AddObject(onu)
         | GenieOp::DelObject(onu) => *onu,
     };
@@ -552,7 +651,18 @@ pub fn run(
     if !path_safe(&device) {
         return Ok(None);
     }
-    let Some(task) = task(op, &server, &device, data) else {
+    let prepared = match op {
+        GenieOp::Pppoe(_) => match pppoe(&server, &device, data) {
+            Some(Pppoe::Ready(task)) => Some(task),
+            // Tidak ada yang dikirim; pesan sama dengan Python.
+            Some(Pppoe::Refused(task, message)) => {
+                return Ok(answer(op, onu, &task, false, message))
+            }
+            None => None,
+        },
+        _ => task(op, &server, &device, data),
+    };
+    let Some(task) = prepared else {
         return Ok(None);
     };
     let adding = matches!(op, GenieOp::AddObject(_));

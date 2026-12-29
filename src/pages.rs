@@ -2,7 +2,7 @@
 
 use crate::{
     acs, alerts, db, dd, field, flow, ftth, insight, misc, monitor, olt, onu_view, onus, reads,
-    session, settings_read, snmp, trace, web, App,
+    reports, session, settings_read, snmp, trace, web, App,
 };
 use axum::{
     body::Body,
@@ -18,6 +18,7 @@ use time::OffsetDateTime;
 pub enum Page {
     AllOnus(onus::Query),
     OnuCsv(onus::Query),
+    Report(reports::Report),
     Dashboard,
     Pulse(i64),
     Technicians,
@@ -60,6 +61,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Page> {
         }
         _ => olt::page(path, query)
             .map(|(id, page)| Page::Olt(id, page))
+            .or_else(|| reports::page(path, query).map(Page::Report))
             .or_else(|| ftth::page(path, query).map(Page::Ftth))
             .or_else(|| alerts::page(path, query).map(Page::Alerts))
             .or_else(|| monitor::page(path, query).map(Page::Monitor))
@@ -461,6 +463,8 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
         }
         Page::Ftth(ftth::FtthPage::Csv) => Some(("ftth_infrastructure.csv", CSV)),
         Page::OnuCsv(_) => Some(("all_onus.csv", CSV)),
+        // Python memberi tanda kutip pada nama berkas laporan.
+        Page::Report(ref report) => Some((report.file(), CSV)),
         _ => None,
     };
     let result = tokio::task::spawn_blocking(move || -> Sql<Option<(StatusCode, Value)>> {
@@ -537,6 +541,10 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
                 Some(text) => Value::String(text),
                 None => return Ok(None),
             },
+            Page::Report(report) => match reports::render(&conn, user_id, &report)? {
+                Some(text) => Value::String(text),
+                None => return Ok(None),
+            },
             Page::Dashboard => dashboard(&conn, &cfg.instance)?,
             Page::Pulse(hours) => pulse(&conn, hours, OffsetDateTime::now_utc())?,
             Page::Technicians => technicians(&conn)?,
@@ -564,7 +572,11 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
             other => indented(other)?,
         };
         *res.body_mut() = Body::from(content);
-        let name = format!("attachment; filename={file}");
+        let name = if file == "all_onus.csv" || file.starts_with("ftth_") {
+            format!("attachment; filename={file}")
+        } else {
+            format!("attachment; filename=\"{file}\"")
+        };
         res.headers_mut()
             .insert("content-disposition", HeaderValue::from_str(&name).ok()?);
         res.headers_mut()

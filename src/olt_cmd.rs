@@ -7,7 +7,7 @@ use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
     db,
-    onu_cli::olt_cli,
+    onu_cli::{olt_cli, Cli},
     telnet::Telnet,
 };
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
@@ -21,12 +21,17 @@ pub enum OltCmd {
     DeleteUser(i64),
     WriteConfig(i64),
     BackupSave(i64),
+    AddWanIp(i64),
+    DeleteWanIp(i64, i64),
 }
 
 impl OltCmd {
     /// Tombol tanpa isian: body JSON tidak disyaratkan.
     pub fn bodyless(self) -> bool {
-        matches!(self, Self::WriteConfig(_) | Self::BackupSave(_))
+        matches!(
+            self,
+            Self::WriteConfig(_) | Self::BackupSave(_) | Self::DeleteWanIp(..)
+        )
     }
 
     pub fn is_delete(self) -> bool {
@@ -40,7 +45,9 @@ impl OltCmd {
             | Self::AddUser(id)
             | Self::DeleteUser(id)
             | Self::WriteConfig(id)
-            | Self::BackupSave(id) => id,
+            | Self::BackupSave(id)
+            | Self::AddWanIp(id)
+            | Self::DeleteWanIp(id, _) => id,
         }
     }
 }
@@ -56,6 +63,12 @@ pub fn route(method: &str, path: &str) -> Option<OltCmd> {
         ("DELETE", "cli-users") => OltCmd::DeleteUser(id),
         ("POST", "write-config") => OltCmd::WriteConfig(id),
         ("POST", "backup-save") => OltCmd::BackupSave(id),
+        ("POST", "wan-ip/add") => OltCmd::AddWanIp(id),
+        ("POST", other) => {
+            let profile = other.strip_prefix("wan-ip/")?.strip_suffix("/delete")?;
+            let digits = profile.len() <= 9 && profile.bytes().all(|b| b.is_ascii_digit());
+            OltCmd::DeleteWanIp(id, digits.then(|| profile.parse().ok()).flatten()?)
+        }
         _ => return None,
     })
 }
@@ -84,7 +97,10 @@ fn plan(op: OltCmd, data: &Map<String, Value>) -> Option<Plan> {
         detail,
     };
     Some(match op {
-        OltCmd::WriteConfig(_) | OltCmd::BackupSave(_) => return None,
+        OltCmd::WriteConfig(_)
+        | OltCmd::BackupSave(_)
+        | OltCmd::AddWanIp(_)
+        | OltCmd::DeleteWanIp(..) => return None,
         OltCmd::AddCommunity(_) => {
             let name = text(data, "community")?;
             let access = match data.get("access") {
@@ -210,6 +226,119 @@ fn backup(conn: &Connection, mut tn: Telnet, olt: i64, name: String) -> Sql<Opti
     ))
 }
 
+/// `configure terminal` → `gpon` → satu perintah profil, lalu keluar lagi.
+/// `None` = belum ada perubahan yang dikirim.
+fn wan_profile(mut tn: Telnet, command: &str) -> Option<String> {
+    tn.command("configure terminal", 5)?;
+    tn.command("gpon", 5)?;
+    let output = tn.command(command, 5).unwrap_or_default();
+    for _ in 0..2 {
+        if tn.command("exit", 5).is_none() {
+            break;
+        }
+    }
+    let _ = tn.write("exit");
+    Some(output)
+}
+
+const WAN_FIELDS: [&str; 5] = ["ip_address", "netmask", "gateway", "dns1", "dns2"];
+
+fn add_wan_ip(
+    conn: &Connection,
+    cli: &Cli,
+    olt: i64,
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
+    let Some(name) = text(data, "name") else {
+        return Ok(None);
+    };
+    let mut values = Vec::new();
+    for key in WAN_FIELDS {
+        match data.get(key).map_or(Some(""), Value::as_str) {
+            Some(value) if !value.chars().any(char::is_control) => values.push(value),
+            _ => return Ok(None),
+        }
+    }
+    let [ip, netmask, gateway, dns1, dns2] = values[..] else {
+        return Ok(None);
+    };
+    let mut command =
+        format!("profile wan-ip {name} ipaddress {ip} netmask {netmask} gateway {gateway}");
+    for (word, value) in [("primary-dns", dns1), ("secondary-dns", dns2)] {
+        if !value.is_empty() {
+            command.push_str(&format!(" {word} {value}"));
+        }
+    }
+    let Some(output) = cli.login().and_then(|tn| wan_profile(tn, &command)) else {
+        return Ok(None);
+    };
+    let ok = output.contains("Successful") || output.to_lowercase().contains("[ok]");
+    let message = if ok {
+        conn.execute(
+            "INSERT INTO wan_ip_profiles
+                 (olt_id, name, ip_address, netmask, gateway, dns1, dns2, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                olt,
+                name,
+                ip,
+                netmask,
+                gateway,
+                dns1,
+                dns2,
+                db::now_stored()
+            ],
+        )?;
+        format!("WAN IP profile {name} created")
+    } else {
+        cli_error(&output)
+    };
+    Ok(admin::ok(json!({"success": ok, "message": message})))
+}
+
+fn cli_error(output: &str) -> String {
+    let short: String = output.trim().chars().take(100).collect();
+    format!("CLI error: {short}")
+}
+
+fn delete_wan_ip(
+    conn: &Connection,
+    cli: &Cli,
+    olt: i64,
+    profile: i64,
+    target: String,
+) -> Sql<Option<Reply>> {
+    let found: Option<String> = conn
+        .query_row(
+            "SELECT name FROM wan_ip_profiles WHERE id = ?1 AND olt_id = ?2",
+            params![profile, olt],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(name) = found.filter(|n| !n.chars().any(char::is_control)) else {
+        return Ok(None);
+    };
+    let command = format!("no profile wan-ip {name}");
+    let Some(output) = cli.login().and_then(|tn| wan_profile(tn, &command)) else {
+        return Ok(None);
+    };
+    if !(output.contains("Successful") || output.to_lowercase().contains("ok")) {
+        return Ok(admin::ok(
+            json!({"success": false, "message": cli_error(&output)}),
+        ));
+    }
+    conn.execute("DELETE FROM wan_ip_profiles WHERE id = ?1", [profile])?;
+    Ok(admin::saved(
+        json!({"success": true, "message": format!("WAN IP profile {name} deleted")}),
+        Note {
+            action: "wan_ip_delete",
+            category: "olt",
+            detail: format!("Profile {name}"),
+            target,
+        },
+    ))
+}
+
 pub fn run(
     conn: &Connection,
     cfg: &Config,
@@ -241,6 +370,10 @@ pub fn run(
                 return Ok(None);
             };
             return backup(conn, tn, olt, name);
+        }
+        OltCmd::AddWanIp(olt) => return add_wan_ip(conn, &cli, olt, data),
+        OltCmd::DeleteWanIp(olt, profile) => {
+            return delete_wan_ip(conn, &cli, olt, profile, name);
         }
         _ => {}
     }

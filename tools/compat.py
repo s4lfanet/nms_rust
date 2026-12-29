@@ -1221,6 +1221,8 @@ def telnet_tests(db, env):
             return 'Mac address      Vlan  Type     Port\r\n---------\r\naabb.ccdd.eeff   100   Dynamic  gpon-onu_1/2/3:1  vport1\r\nTotal 1\r\n'
         if command == 'show running-config':
             return 'Building configuration...\r\nhostname OLT-UJI\r\n!\r\ninterface gpon-olt_1/2/3\r\n  name uji#sandi\r\n!\r\nend\r\n'
+        if command.startswith(('profile wan-ip ', 'no profile wan-ip ')):
+            return '.[Successful]\r\n' if 'gagal' not in command else '%Error 1: profil ditolak\r\n'
         return ''
 
     class Olt(socketserver.BaseRequestHandler):
@@ -1406,6 +1408,49 @@ def telnet_tests(db, env):
             assert [c for c in state['commands'] if c in commands] == commands, state['commands']
         assert got[0] == got[1], (what, got)
         assert got[0][0]['success'], got[0]
+    state['commands'].clear()
+    # Profil WAN IP: tambah lalu hapus, dan daftar profil dari database.
+    setup(base)
+    fields = {'name': 'uji-wan', 'ip_address': '10.1.1.2', 'netmask': '255.255.255.0', 'gateway': '10.1.1.1',
+              'dns1': '8.8.8.8'}
+    got = []
+    for port in (PY, RS):
+        state['commands'].clear()
+        status, headers, data = request(port, 'POST', f'/api/olt/{olt}/wan-ip/add', cookie, body=fields,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+        added = json.loads(data)
+        row = db.execute('SELECT id, ip_address, netmask, gateway, dns1, dns2 FROM wan_ip_profiles'
+                         " WHERE olt_id = ? AND name = 'uji-wan'", (olt,)).fetchone()
+        db.commit()
+        status, headers, data = request(port, 'POST', f'/api/olt/{olt}/wan-ip/{row[0]}/delete', cookie,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+        left = db.execute("SELECT COUNT(*) FROM wan_ip_profiles WHERE name = 'uji-wan'").fetchone()[0]
+        note = tuple(db.execute('SELECT action, category, target, detail FROM action_logs ORDER BY id DESC LIMIT 1').fetchone())
+        db.commit()
+        sent = [c for c in state['commands'] if 'wan-ip' in c or c == 'gpon']
+        got.append((added, tuple(row)[1:], json.loads(data), left, note, sent))
+    assert got[0] == got[1], got
+    assert got[0][0]['success'] and got[0][2]['success'] and got[0][3] == 0, got[0]
+    added_rows = []
+    for name, kind in (('b-tcont', 'tcont'), ('a-tcont', 'tcont'), ('up10', 'traffic')):
+        added_rows.append(db.execute('INSERT INTO speed_profiles (olt_id, profile_type, name) VALUES (?, ?, ?)',
+                                     (olt, kind, name)).lastrowid)
+    added_rows.append(db.execute("INSERT INTO wan_ip_profiles (olt_id, name, dns1) VALUES (?, 'p', 'cvlan:200')",
+                                 (olt,)).lastrowid)
+    db.commit()
+    got = []
+    for port in (PY, RS):
+        status, headers, data = request(port, 'GET', f'/api/olt/{olt}/speed-profiles', cookie)
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+        got.append(json.loads(data))
+    assert got[0] == got[1], got
+    assert got[0]['tcont'] and got[0]['wan_ip_profiles'], got[0]
+    for number in added_rows[:3]:
+        db.execute('DELETE FROM speed_profiles WHERE id = ?', (number,))
+    db.execute('DELETE FROM wan_ip_profiles WHERE id = ?', (added_rows[3],))
+    db.commit()
     state['commands'].clear()
     # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).
     setup(base)

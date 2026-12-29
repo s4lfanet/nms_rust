@@ -7,7 +7,7 @@ mod dd;
 mod net;
 mod pppoe;
 mod probe;
-mod routeros;
+pub(crate) mod routeros;
 mod rx;
 
 use crate::{config::Config, db};

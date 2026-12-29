@@ -1,5 +1,5 @@
 //! Klien RouterOS (routeros_client.py): API biner (8728/8729) dan REST v7.
-//! Hanya yang dipakai pemantau: login, ping, dan print (baca-saja).
+//! Login, ping, print, dan tulis address-list (dipakai blokir manual).
 
 use super::net::{self, Stream};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -227,6 +227,10 @@ fn rest(
             .collect();
         return Err(fail(format!("REST {status}: {text}")));
     }
+    // DELETE membalas 204 tanpa isi.
+    if content.is_empty() && method == "DELETE" {
+        return Ok(Vec::new());
+    }
     let parsed: Value = serde_json::from_slice(&content).map_err(io::Error::other)?;
     let list = match parsed {
         Value::Array(list) => list,
@@ -323,6 +327,68 @@ impl<'a> Client<'a> {
             Client::Api(stream) => talk(stream.as_mut(), &[&format!("/{path}/print")]),
             Client::Rest(router, timeout) => rest(router, *timeout, "GET", path, ""),
         }
+    }
+
+    /// print dengan saringan persis di router. `key`/`value` harus tetapan dari kode.
+    pub fn print_where(
+        &mut self,
+        path: &str,
+        key: &str,
+        value: &str,
+    ) -> io::Result<Vec<HashMap<String, String>>> {
+        match self {
+            Client::Api(stream) => talk(
+                stream.as_mut(),
+                &[&format!("/{path}/print"), &format!("?{key}={value}")],
+            ),
+            Client::Rest(router, timeout) => rest(
+                router,
+                *timeout,
+                "GET",
+                &format!("{path}?{key}={value}"),
+                "",
+            ),
+        }
+    }
+
+    pub fn address_list_add(&mut self, fields: &[(&str, &str)]) -> io::Result<()> {
+        match self {
+            Client::Api(stream) => {
+                let words: Vec<String> = fields.iter().map(|(k, v)| format!("={k}={v}")).collect();
+                let mut sentence = vec!["/ip/firewall/address-list/add"];
+                sentence.extend(words.iter().map(String::as_str));
+                talk(stream.as_mut(), &sentence)?;
+            }
+            Client::Rest(router, timeout) => {
+                let body: serde_json::Map<String, Value> = fields
+                    .iter()
+                    .map(|(k, v)| ((*k).into(), json!(v)))
+                    .collect();
+                let body = Value::Object(body).to_string();
+                rest(router, *timeout, "PUT", "ip/firewall/address-list", &body)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn address_list_remove(&mut self, id: &str) -> io::Result<()> {
+        // id berasal dari router: tolak yang bisa mengubah alamat permintaan.
+        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'*') {
+            return Err(fail("id entri tidak dikenal"));
+        }
+        match self {
+            Client::Api(stream) => {
+                talk(
+                    stream.as_mut(),
+                    &["/ip/firewall/address-list/remove", &format!("=.id={id}")],
+                )?;
+            }
+            Client::Rest(router, timeout) => {
+                let path = format!("ip/firewall/address-list/{id}");
+                rest(router, *timeout, "DELETE", &path, "")?;
+            }
+        }
+        Ok(())
     }
 
     pub fn ping(&mut self, address: &str, count: u32) -> io::Result<Ping> {

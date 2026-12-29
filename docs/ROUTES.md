@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-238 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+242 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -270,7 +270,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
-## routes_mikrotik (9/25)
+## routes_mikrotik (13/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -278,18 +278,18 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/mikrotik` | ya |
 | DELETE | `/api/mikrotik/<int:dev_id>` | ya |
 | PUT | `/api/mikrotik/<int:dev_id>` | ya |
-| POST | `/api/mikrotik/<int:dev_id>/test` | - |
+| POST | `/api/mikrotik/<int:dev_id>/test` | ya |
 | GET | `/api/mikrotik/link-state` | ya |
 | GET | `/api/mikrotik/mac-match` | - |
 | POST | `/api/mikrotik/mac-match` | - |
 | POST | `/api/mikrotik/poll-now` | - |
 | GET | `/api/mikrotik/security` | - |
 | POST | `/api/mikrotik/security/audit/<int:dev_id>` | - |
-| POST | `/api/mikrotik/security/block` | - |
-| GET | `/api/mikrotik/security/blocked` | - |
+| POST | `/api/mikrotik/security/block` | ya |
+| GET | `/api/mikrotik/security/blocked` | ya |
 | GET | `/api/mikrotik/security/settings` | ya |
 | PUT | `/api/mikrotik/security/settings` | ya |
-| POST | `/api/mikrotik/security/unblock` | - |
+| POST | `/api/mikrotik/security/unblock` | ya |
 | GET | `/api/onu/<int:onu_id>/diagnosis` | - |
 | GET | `/api/onu/<int:onu_id>/link-state` | ya |
 | POST | `/api/onu/<int:onu_id>/ping` | - |

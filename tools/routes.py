@@ -9,7 +9,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-NATIVE = {('GET', '/api/ip-lookup/settings'), ('GET', '/api/olt-models'), ('GET', '/api/mikrotik/security/settings'), ('PUT', '/api/mikrotik/security/settings'), ('POST', '/api/mikrotik'), ('PUT', '/api/mikrotik/<int:dev_id>'), ('DELETE', '/api/mikrotik/<int:dev_id>'), ('DELETE', '/api/profile/logo'), ('GET', '/api/ztp-logs'), ('GET', '/api/olt/<int:olt_id>/sync-logs'),
+NATIVE = {('GET', '/api/mikrotik/security/blocked'), ('POST', '/api/mikrotik/security/block'), ('POST', '/api/mikrotik/security/unblock'), ('POST', '/api/mikrotik/<int:dev_id>/test'), ('GET', '/api/ip-lookup/settings'), ('GET', '/api/olt-models'), ('GET', '/api/mikrotik/security/settings'), ('PUT', '/api/mikrotik/security/settings'), ('POST', '/api/mikrotik'), ('PUT', '/api/mikrotik/<int:dev_id>'), ('DELETE', '/api/mikrotik/<int:dev_id>'), ('DELETE', '/api/profile/logo'), ('GET', '/api/ztp-logs'), ('GET', '/api/olt/<int:olt_id>/sync-logs'),
           ('DELETE', '/api/system/backups/<filename>'), ('POST', '/api/system/backups/cleanup'),
           ('GET', '/api/auth/me'), ('POST', '/api/auth/login'), ('POST', '/api/auth/logout'),
           ('GET', '/api/users'), ('GET', '/api/permissions'), ('POST', '/api/user'),

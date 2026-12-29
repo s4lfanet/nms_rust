@@ -1158,6 +1158,108 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def router_ops_tests(db, env):
+    """Tes koneksi, blokir, dan buka blokir ke router tiruan (REST): sama dengan Python."""
+    import threading
+
+    state = {'list': [], 'next': 1, 'calls': []}
+
+    class Router(http.server.BaseHTTPRequestHandler):
+        def reply(self, data, code=200):
+            body = json.dumps(data).encode() if data is not None else b''
+            self.send_response(code)
+            self.send_header('content-type', 'application/json')
+            self.send_header('content-length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.removeprefix('/rest/').split('?')[0]
+            if path == 'system/identity':
+                return self.reply({'name': 'R-uji'})
+            if path == 'ppp/active':
+                return self.reply([{'name': 'a'}, {'name': 'b'}])
+            if path == 'ip/firewall/address-list':
+                return self.reply(state['list'])
+            if path == 'ip/firewall/filter':
+                return self.reply([{'action': 'drop', 'src-address-list': 'nms-blokir', 'disabled': 'false'}])
+            return self.reply([])
+
+        def do_PUT(self):
+            entry = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            entry['.id'] = f"*{state['next']}"
+            state['next'] += 1
+            state['list'].append(entry)
+            state['calls'].append(('add', entry['list'], entry['address'], entry['timeout'], entry['comment']))
+            self.reply(entry)
+
+        def do_DELETE(self):
+            key = self.path.rsplit('/', 1)[1]
+            state['list'] = [e for e in state['list'] if e['.id'] != key]
+            state['calls'].append(('remove', key))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Router)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    before = db.execute('SELECT * FROM mikrotik_devices').fetchall()
+    db.execute('DELETE FROM mikrotik_devices')
+    db.commit()
+    status, _, data = request(PY, 'POST', '/api/mikrotik', cookie,
+                              {'name': 'Tiruan', 'host': '127.0.0.1', 'api_mode': 'rest',
+                               'api_port': web.server_address[1], 'api_user': 'uji',
+                               'api_password': '-'.join(('sandi', 'router'))}, {'X-Requested-With': 'uji'})
+    assert status == 200, data
+    dev = json.loads(data)['device']['id']
+    now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.000000')
+    db.execute("INSERT INTO mt_sec_events (device_id, kind, ip, created_at) VALUES (?, 'login_fail', ?, ?)",
+               (dev, '45.9.9.9', now))
+    db.commit()
+
+    def run(port):
+        state.update(list=[], next=1, calls=[])
+        mark = last_log(db)
+        out = []
+
+        def call(method, path, body, native=True):
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:400])
+            out.append((method, path, status, json.loads(data), list(state['calls'])))
+
+        call('POST', f'/api/mikrotik/{dev}/test', None)
+        call('POST', '/api/mikrotik/security/block', {'ip': '45.9.9.9'})
+        call('POST', '/api/mikrotik/security/block', {'ip': '45.9.9.9'})
+        call('GET', '/api/mikrotik/security/blocked', None)
+        call('POST', '/api/mikrotik/security/block', {'ip': '192.168.1.1'}, native=False)
+        call('POST', '/api/mikrotik/security/block', {'ip': '45.8.8.8'}, native=False)
+        call('POST', '/api/mikrotik/security/unblock', {'ip': '45.9.9.9', 'device_id': dev})
+        call('POST', '/api/mikrotik/security/unblock', {'ip': '45.9.9.9', 'device_id': '1'}, native=False)
+        call('GET', '/api/mikrotik/security/blocked', None)
+        row = db.execute('SELECT last_ok, last_error, last_polled_at IS NOT NULL FROM mikrotik_devices'
+                         ' WHERE id = ?', (dev,)).fetchone()
+        return out, row, log_rows(db, mark)
+
+    python, rust = run(PY), run(RS)
+    for a, b in zip(python[0], rust[0]):
+        assert a == b, ('router', a, b)
+    assert python[1:] == rust[1:], ('router', python[1:], rust[1:])
+    web.shutdown()
+    db.execute('DELETE FROM mt_sec_events WHERE device_id = ?', (dev,))
+    db.execute('DELETE FROM mikrotik_devices')
+    for row in before:
+        db.execute(f"INSERT INTO mikrotik_devices VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama tes dan blokir router ({len(python[0])} permintaan)')
+
+
 def report_tests(db, env):
     """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3169,6 +3271,7 @@ def main():
         file_route_tests(db, env, source)
         mikrotik_write_tests(db, env)
         security_settings_tests(db, env, source)
+        router_ops_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

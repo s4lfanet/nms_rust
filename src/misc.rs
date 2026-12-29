@@ -27,6 +27,7 @@ pub enum MiscPage {
     IpLookup,
     OltModels,
     MtSecSettings,
+    MtBlocked,
     SyncLogs(i64, usize),
 }
 
@@ -54,6 +55,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["olt", id, "backups"] => MiscPage::Backups(number(id)?),
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
+        ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
         ["ip-lookup", "settings"] => MiscPage::IpLookup,
         ["olt-models"] => MiscPage::OltModels,
         ["mikrotik", "security", "settings"] => MiscPage::MtSecSettings,
@@ -467,7 +469,9 @@ pub fn render(
 ) -> Sql<Option<(StatusCode, Value)>> {
     let permission = match page {
         MiscPage::VerifyLogs => "manage_users",
-        MiscPage::Mikrotik | MiscPage::ZtpLogs | MiscPage::MtSecSettings => "settings_ip_olts",
+        MiscPage::Mikrotik | MiscPage::ZtpLogs | MiscPage::MtSecSettings | MiscPage::MtBlocked => {
+            "settings_ip_olts"
+        }
         _ => "",
     };
     let (admin, allowed) = access(conn, user, permission)?;
@@ -505,6 +509,10 @@ pub fn render(
             None => return Ok(None),
         },
         MiscPage::MtSecSettings => match crate::settings_write::security::settings_page(conn)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::MtBlocked => match crate::router_ops::blocked(conn, cfg)? {
             Some(body) => body,
             None => return Ok(None),
         },

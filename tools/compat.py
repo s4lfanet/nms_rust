@@ -1036,6 +1036,69 @@ def file_route_tests(db, env, source):
     print('OK sama reset logo')
 
 
+def mikrotik_write_tests(db, env):
+    """Tambah, ubah, hapus MikroTik: jawaban, data, dan log sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('mikrotik_devices', 'onu_link_states', 'pppoe_session_events')
+    before = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+    secret = '-'.join(('sandi', 'router'))
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+
+    def columns(name):
+        return [r[1] for r in db.execute(f'PRAGMA table_info({name})')]
+
+    def snapshot():
+        out = {}
+        for name in tables:
+            out[name] = [{k: (v[:5] if k == 'api_password' and v else v) for k, v in zip(columns(name), row)}
+                         for row in db.execute(f'SELECT * FROM {name} ORDER BY id')]
+        return out
+
+    def run(port):
+        for name in tables:
+            db.execute(f'DELETE FROM {name}')
+        db.commit()
+        mark = last_log(db)
+        out = []
+
+        def call(method, path, body, native=True):
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:400])
+            out.append((method, str(body), status, json.loads(data), snapshot()))
+            return json.loads(data)
+
+        first = call('POST', '/api/mikrotik', {'name': ' Router A ', 'host': '10.9.9.1', 'api_password': secret,
+                                               'api_user': 'uji', 'ping_source': 'vps'})['device']['id']
+        call('POST', '/api/mikrotik', {'name': 'Router B', 'host': '10.9.9.2', 'api_mode': 'REST',
+                                       'api_port': 443, 'api_ssl': True, 'enabled': False, 'ping_batch': 7})
+        call('POST', '/api/mikrotik', {'name': '', 'host': '10.9.9.3'}, native=False)
+        call('PUT', f'/api/mikrotik/{first}', {'name': 'Router A2', 'api_password': '', 'ping_enabled': False})
+        call('PUT', f'/api/mikrotik/{first}', {'api_port': '8729'}, native=False)
+        call('PUT', '/api/mikrotik/999999', {'name': 'x'}, native=False)
+        db.execute('INSERT INTO onu_link_states (onu_id, mikrotik_id) VALUES (?, ?)', (onu, first))
+        db.execute("INSERT INTO pppoe_session_events (onu_id, mikrotik_id, event) VALUES (?, ?, 'up')",
+                   (onu, first))
+        db.commit()
+        call('DELETE', f'/api/mikrotik/{first}', None)
+        call('DELETE', '/api/mikrotik/999999', None, native=False)
+        return out, log_rows(db, mark)
+
+    (python, python_log), (rust, rust_log) = run(PY), run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('mikrotik', a, b)
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+        for row in before[name]:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama simpan MikroTik ({len(python)} permintaan)')
+
+
 def report_tests(db, env):
     """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3045,6 +3108,7 @@ def main():
         snmp_search_tests(db, env)
         misc_write_tests(db, env)
         file_route_tests(db, env, source)
+        mikrotik_write_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

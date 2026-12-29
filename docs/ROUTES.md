@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-230 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+233 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -270,14 +270,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
-## routes_mikrotik (4/25)
+## routes_mikrotik (7/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/mikrotik` | ya |
-| POST | `/api/mikrotik` | - |
-| DELETE | `/api/mikrotik/<int:dev_id>` | - |
-| PUT | `/api/mikrotik/<int:dev_id>` | - |
+| POST | `/api/mikrotik` | ya |
+| DELETE | `/api/mikrotik/<int:dev_id>` | ya |
+| PUT | `/api/mikrotik/<int:dev_id>` | ya |
 | POST | `/api/mikrotik/<int:dev_id>/test` | - |
 | GET | `/api/mikrotik/link-state` | ya |
 | GET | `/api/mikrotik/mac-match` | - |

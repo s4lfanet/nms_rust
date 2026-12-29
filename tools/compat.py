@@ -1169,6 +1169,14 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if command.startswith('fan speed-percent-set '):
+            state['fan_p'] = command.split()[2:6]
+        if command.startswith('fan control temp_level '):
+            state['fan_t'] = command.split()[3:7]
+        if command == 'show fan' and 'fan_p' in state:
+            return ('TemperatureThreshold : ' + ' '.join(state['fan_t']) + '\r\n'
+                    'FanSpeedLevelPercent : ' + ' '.join(v + '%' for v in state['fan_p']) + '\r\n'
+                    'FanControlType : auto\r\n')
         if command == 'show running-config interface gpon-onu_1/2/3:1':
             return ('interface gpon-onu_1/2/3:1\r\n  name uji\r\n  tcont 1 profile UP-10M\r\n'
                     '  service-port 1 vport 1 user-vlan 100 vl\r\nan 100\r\n!\r\n')
@@ -1230,6 +1238,8 @@ def telnet_tests(db, env):
             state.setdefault('tagged', set()).update(command.split()[2].split(','))
         if command.startswith('no switchport vlan '):
             state.setdefault('tagged', set()).difference_update(command.split()[3].split(','))
+        if command == 'no onu-type DIPAKAI':
+            return '%Error 1: onu type is used\r\n'
         if command == 'speed 7':
             return '%Error 20200: Invalid speed\r\n'
         if command.startswith(('profile tcont ', 'no profile tcont ', 'profile traffic ', 'no profile traffic ')):
@@ -1585,6 +1595,70 @@ def telnet_tests(db, env):
         assert got[0] == got[1], (path, body, got)
         assert got[0][0]['success'] == (body.get('vlan_ids') != ['999']), (path, got[0])
     state.pop('tagged')
+    # Tipe ONU, SLA, dan kipas.
+    def typed(method, path, body):
+        got = []
+        for port in (PY, RS):
+            state['commands'].clear()
+            state['fan_p'], state['fan_t'] = ['20', '30', '40', '50'], ['20', '30', '40', '50']
+            status, headers, data = request(port, method, f'/api/olt/{olt}/{path()}', cookie, body=body,
+                                            headers={'X-Requested-With': 'x'})
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path(), data[:300])
+            rows = ([tuple(r) for r in db.execute(
+                        'SELECT type_name, pon_type, description, max_tcont, max_gem, max_switch, max_flow,'
+                        " max_ip_host, max_veip, interfaces FROM onu_types WHERE type_name = 'UJI-T'")],
+                    [tuple(r) for r in db.execute(
+                        'SELECT profile_type, name, sir, pir, assured_bandwidth, max_bandwidth'
+                        " FROM speed_profiles WHERE name = 'uji-sla'")])
+            db.commit()
+            answer_ = json.loads(data)
+            answer_.pop('log', None)
+            skip = ('terminal length 0', 'exit', 'op', password)
+            got.append((answer_, rows, [c for c in state['commands'] if c and c not in skip]))
+            if port == PY:
+                for statement in undo_types:
+                    db.execute(statement)
+                db.commit()
+        assert got[0] == got[1], (path(), got)
+        assert got[0][0]['success'], (path(), got[0])
+
+    def only(table, column, value):
+        number = db.execute(f'SELECT id FROM {table} WHERE {column} = ?', (value,)).fetchone()[0]
+        db.commit()
+        return number
+
+    undo_types = ["DELETE FROM onu_types WHERE type_name = 'UJI-T'"]
+    typed('POST', lambda: 'onu-type/add', {'type_name': 'UJI-T', 'description': 'uji', 'max_tcont': '4',
+                                           'interfaces': 'eth_0/1,wifi_0/1'})
+    number = only('onu_types', 'type_name', 'UJI-T')
+    undo_types = [f"INSERT INTO onu_types (id, olt_id, type_name, pon_type) VALUES ({number}, {olt}, 'UJI-T', 'gpon')"]
+    typed('POST', lambda: f'onu-type/{number}/delete', {})
+    db.execute("DELETE FROM onu_types WHERE type_name = 'UJI-T'")
+    db.commit()
+    undo_types = ["DELETE FROM speed_profiles WHERE name = 'uji-sla'"]
+    typed('POST', lambda: 'sla/add', {'name': 'uji-sla', 'up_cir': '10', 'up_pir': '1000',
+                                      'down_cir': '20', 'down_pir': 2000})
+    number = only('speed_profiles', 'name', 'uji-sla')
+    undo_types = [f"INSERT INTO speed_profiles (id, olt_id, profile_type, name) VALUES ({number}, {olt}, 'sla', 'uji-sla')"]
+    typed('POST', lambda: f'sla/{number}/delete', {})
+    db.execute("DELETE FROM speed_profiles WHERE name = 'uji-sla'")
+    model = db.execute('SELECT model FROM olts WHERE id = ?', (olt,)).fetchone()[0]
+    db.execute("UPDATE olts SET model = 'C320' WHERE id = ?", (olt,))
+    db.commit()
+    undo_types = []
+    typed('PUT', lambda: 'fan-config', {'percents': [30, 40, 50, 60], 'temps': [25, 33, 39, 45]})
+    db.execute('UPDATE olts SET model = ? WHERE id = ?', (model, olt))
+    # Tipe yang dipakai: OLT menolak, baris tetap ada.
+    used = db.execute("INSERT INTO onu_types (olt_id, type_name, pon_type) VALUES (?, 'DIPAKAI', 'gpon')", (olt,)).lastrowid
+    db.commit()
+    body_out, _ = port_call(RS, f'onu-type/{used}/delete', {})
+    left = db.execute('SELECT count(*) FROM onu_types WHERE id = ?', (used,)).fetchone()[0]
+    assert not body_out['success'] and left == 1, (body_out, left)
+    db.execute('DELETE FROM onu_types WHERE id = ?', (used,))
+    db.commit()
+    state.pop('fan_p')
+    state.pop('fan_t')
+    state['commands'].clear()
     # OLT menolak: Rust melaporkan gagal dan database tidak berubah (Python melaporkan sukses).
     for statement in reset:
         db.execute(statement)

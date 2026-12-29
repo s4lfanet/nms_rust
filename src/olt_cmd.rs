@@ -9,6 +9,7 @@ use crate::{
     db,
     olt_port::{self, PortOp},
     olt_prof::{self, ProfOp},
+    olt_type::{self, TypeOp},
     onu_cli::{olt_cli, Cli},
     telnet::Telnet,
 };
@@ -27,6 +28,7 @@ pub enum OltCmd {
     DeleteWanIp(i64, i64),
     Profile(i64, ProfOp),
     Port(i64, PortOp),
+    Type(i64, TypeOp),
 }
 
 impl OltCmd {
@@ -35,6 +37,7 @@ impl OltCmd {
         match self {
             Self::WriteConfig(_) | Self::BackupSave(_) | Self::DeleteWanIp(..) => true,
             Self::Profile(_, op) => op.bodyless(),
+            Self::Type(_, op) => matches!(op, TypeOp::Delete(_) | TypeOp::SlaDelete(_)),
             _ => false,
         }
     }
@@ -54,7 +57,8 @@ impl OltCmd {
             | Self::AddWanIp(id)
             | Self::DeleteWanIp(id, _)
             | Self::Profile(id, _)
-            | Self::Port(id, _) => id,
+            | Self::Port(id, _)
+            | Self::Type(id, _) => id,
         }
     }
 }
@@ -63,6 +67,9 @@ pub fn route(method: &str, path: &str) -> Option<OltCmd> {
     let (id, what) = path.strip_prefix("/api/olt/")?.split_once('/')?;
     let digits = !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit());
     let id: i64 = digits.then(|| id.parse().ok()).flatten()?;
+    if let Some(op) = olt_type::route(method, what) {
+        return Some(OltCmd::Type(id, op));
+    }
     Some(match (method, what) {
         ("POST", "snmp-communities") => OltCmd::AddCommunity(id),
         ("DELETE", "snmp-communities") => OltCmd::DeleteCommunity(id),
@@ -113,7 +120,8 @@ fn plan(op: OltCmd, data: &Map<String, Value>) -> Option<Plan> {
         | OltCmd::AddWanIp(_)
         | OltCmd::DeleteWanIp(..)
         | OltCmd::Profile(..)
-        | OltCmd::Port(..) => return None,
+        | OltCmd::Port(..)
+        | OltCmd::Type(..) => return None,
         OltCmd::AddCommunity(_) => {
             let name = text(data, "community")?;
             let access = match data.get("access") {
@@ -366,9 +374,7 @@ pub fn run(
     if !cfg.telnet || !me.has(permission) {
         return Ok(None);
     }
-    let Some(cli) = olt_cli(conn, cfg, op.olt())? else {
-        return Ok(None);
-    };
+    let cli = olt_cli(conn, cfg, op.olt())?;
     let name: Option<String> = conn
         .query_row("SELECT name FROM olts WHERE id = ?1", [op.olt()], |r| {
             r.get(0)
@@ -376,6 +382,24 @@ pub fn run(
         .optional()?
         .flatten();
     let Some(name) = name else {
+        return Ok(None);
+    };
+    if let OltCmd::Type(olt, task) = op {
+        // Tipe ONU pada OLT tanpa CLI cukup disimpan di database.
+        if cli.is_none() {
+            let has_cli: bool = conn.query_row(
+                "SELECT (COALESCE(telnet_enabled, 0) = 1 OR COALESCE(ssh_enabled, 0) = 1)
+                        AND COALESCE(cli_username, '') != '' FROM olts WHERE id = ?1",
+                [olt],
+                |r| r.get(0),
+            )?;
+            if has_cli {
+                return Ok(None);
+            }
+        }
+        return olt_type::run(conn, cli.as_ref(), olt, task, data, name);
+    }
+    let Some(cli) = cli else {
         return Ok(None);
     };
     match op {

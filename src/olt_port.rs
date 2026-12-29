@@ -8,6 +8,7 @@ use crate::{
 };
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
+use std::{collections::BTreeSet, net::Ipv4Addr};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PortOp {
@@ -16,6 +17,9 @@ pub enum PortOp {
     UplinkToggle(i64),
     UplinkDescription(i64),
     UplinkConfigure(i64),
+    UplinkVlan(i64),
+    UplinkVlanRemove(i64),
+    UplinkIp(i64),
 }
 
 impl PortOp {
@@ -30,9 +34,15 @@ impl PortOp {
 /// Bagian jalur setelah `/api/olt/<id>/`.
 pub fn route(tail: &str) -> Option<PortOp> {
     let parts: Vec<&str> = tail.split('/').collect();
-    let [kind, id, action] = parts[..] else {
-        return None;
+    let (kind, id, action) = match parts[..] {
+        [kind, id, action] => (kind, id, action),
+        ["uplink", id, "vlan", "remove"] => ("uplink", id, "vlan-remove"),
+        _ => return None,
     };
+    // Hanya dipakai secara internal; jalur aslinya `vlan/remove`.
+    if action == "vlan-remove" && parts.len() != 4 {
+        return None;
+    }
     let digits = !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit());
     let id: i64 = digits.then(|| id.parse().ok()).flatten()?;
     Some(match (kind, action) {
@@ -41,6 +51,9 @@ pub fn route(tail: &str) -> Option<PortOp> {
         ("uplink", "toggle") => PortOp::UplinkToggle(id),
         ("uplink", "description") => PortOp::UplinkDescription(id),
         ("uplink", "configure") => PortOp::UplinkConfigure(id),
+        ("uplink", "vlan") => PortOp::UplinkVlan(id),
+        ("uplink", "vlan-remove") => PortOp::UplinkVlanRemove(id),
+        ("uplink", "ip") => PortOp::UplinkIp(id),
         _ => return None,
     })
 }
@@ -359,6 +372,237 @@ fn uplink_configure(
     Ok(admin::ok(answer(true, message)))
 }
 
+/// Mode switchport dan VLAN ber-tag. `None` bila ada bentuk yang tidak
+/// dipahami (misalnya rentang), agar himpunannya tidak dianggap lengkap.
+fn port_vlans(output: &str) -> Option<(String, BTreeSet<u16>)> {
+    let mut mode = String::new();
+    let mut vlans = BTreeSet::new();
+    if output.contains("%Error") {
+        return Some((mode, vlans));
+    }
+    for line in output.lines().map(str::trim) {
+        if line.starts_with("switchport mode ") {
+            mode = line.split_whitespace().last()?.to_string();
+        } else if let Some(list) = line
+            .strip_prefix("switchport vlan ")
+            .and_then(|rest| rest.strip_suffix(" tag"))
+        {
+            for part in list.split(',') {
+                vlans.insert(part.trim().parse().ok()?);
+            }
+        }
+    }
+    Some((mode, vlans))
+}
+
+fn vlan_id(value: &Value) -> Option<u16> {
+    let id = match value {
+        Value::Number(n) => n.as_u64()?,
+        Value::String(s) if s.bytes().all(|b| b.is_ascii_digit()) => s.parse().ok()?,
+        _ => return None,
+    };
+    u16::try_from(id).ok().filter(|v| (1..=4094).contains(v))
+}
+
+fn list(vlans: &BTreeSet<u16>) -> String {
+    let text: Vec<String> = vlans.iter().map(u16::to_string).collect();
+    text.join(",")
+}
+
+fn or_none(vlans: &BTreeSet<u16>) -> String {
+    if vlans.is_empty() {
+        "none".into()
+    } else {
+        list(vlans)
+    }
+}
+
+const SILENT: &str = "OLT tidak menjawab — periksa konfigurasi OLT sebelum mengulang";
+
+/// Atur (selisih saja, tidak pernah hapus-semua) atau cabut VLAN trunk, lalu
+/// baca ulang konfigurasi port sebagai bukti.
+fn uplink_vlan(
+    conn: &Connection,
+    cli: &Cli,
+    port: (i64, String),
+    data: &Map<String, Value>,
+    remove: bool,
+) -> Sql<Option<Reply>> {
+    let wanted: Option<BTreeSet<u16>> = match data.get("vlan_ids") {
+        Some(Value::Array(items)) => items.iter().map(vlan_id).collect(),
+        None if !remove => Some(BTreeSet::new()),
+        _ => None,
+    };
+    let Some(wanted) = wanted.filter(|w| !remove || !w.is_empty()) else {
+        return Ok(None);
+    };
+    let mode = match data.get("mode") {
+        None => "trunk",
+        Some(Value::String(s)) if s.bytes().all(|b| b.is_ascii_alphabetic()) => s,
+        Some(_) => return Ok(None),
+    };
+    let name = port.1.as_str();
+    let show = format!("show running-config interface {name}");
+    let failed = |message: String| Ok(admin::ok(answer(false, message)));
+    let Some(mut tn) = cli.login() else {
+        return Ok(None);
+    };
+    let Some((old_mode, current)) = tn.command(&show, 10).as_deref().and_then(port_vlans) else {
+        return Ok(None);
+    };
+    let mut commands = vec![format!("interface {name}")];
+    let (to_remove, to_add): (BTreeSet<u16>, BTreeSet<u16>) = if remove {
+        (&wanted & &current, BTreeSet::new())
+    } else {
+        if !mode.is_empty() && mode != old_mode {
+            commands.push(format!("switchport mode {mode}"));
+        }
+        (&current - &wanted, &wanted - &current)
+    };
+    if !to_remove.is_empty() {
+        commands.push(format!("no switchport vlan {}", list(&to_remove)));
+    }
+    if !to_add.is_empty() {
+        commands.push(format!("switchport vlan {} tag", list(&to_add)));
+    }
+    if tn.command("configure terminal", 5).is_none() {
+        return Ok(None);
+    }
+    let mut rejected = None;
+    for command in commands {
+        let Some(output) = tn.command(&command, 10) else {
+            return failed(SILENT.into());
+        };
+        if refused(&output) {
+            let line = output
+                .lines()
+                .find(|l| l.contains("%Error") || l.contains("%Code"))
+                .unwrap_or_else(|| output.trim());
+            rejected = Some(line.trim().to_string());
+            break;
+        }
+    }
+    for _ in 0..2 {
+        if tn.command("exit", 5).is_none() {
+            break;
+        }
+    }
+    if let Some(line) = rejected {
+        return failed(format!("OLT menolak perintah: {line}"));
+    }
+    let Some((new_mode, actual)) = tn.command(&show, 10).as_deref().and_then(port_vlans) else {
+        return failed(SILENT.into());
+    };
+    if remove {
+        let still = &wanted & &actual;
+        if !still.is_empty() {
+            return failed(format!(
+                "Verifikasi gagal — VLAN masih ter-tag di {name}: {}",
+                list(&still)
+            ));
+        }
+    } else {
+        let matches = if wanted.is_empty() {
+            actual.is_empty()
+        } else {
+            wanted.is_subset(&actual)
+        };
+        if !matches {
+            return failed(format!(
+                "Verifikasi gagal — VLAN di OLT sekarang: {}, diminta: {}",
+                or_none(&actual),
+                or_none(&wanted)
+            ));
+        }
+    }
+    conn.execute(
+        "UPDATE olt_uplinks SET vlans_tagged = ?1 WHERE id = ?2",
+        params![list(&actual), port.0],
+    )?;
+    if !remove {
+        let stored = if new_mode.is_empty() { mode } else { &new_mode };
+        conn.execute(
+            "UPDATE olt_uplinks SET switchport_mode = ?1 WHERE id = ?2",
+            params![stored, port.0],
+        )?;
+    }
+    let message = format!("Port {name}: VLAN tag = {}", or_none(&actual));
+    Ok(admin::ok(answer(true, message)))
+}
+
+/// IP pada interface VLAN yang di-tag ke uplink; IP kosong berarti mencabut.
+fn uplink_ip(
+    conn: &Connection,
+    cli: &Cli,
+    port: (i64, String),
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
+    let text = |key: &str| {
+        data.get(key)
+            .map_or(Some(""), Value::as_str)
+            .map(str::trim)
+            .filter(|t| t.is_empty() || t.parse::<Ipv4Addr>().is_ok())
+    };
+    let (Some(ip), Some(mask), Some(gateway), Some(vlan)) = (
+        text("ip_address"),
+        text("ip_mask"),
+        text("ip_gateway"),
+        data.get("ip_vlan_id").and_then(vlan_id),
+    ) else {
+        return Ok(None);
+    };
+    let name = port.1.as_str();
+    let failed = |message: String| Ok(admin::ok(answer(false, message)));
+    // Python mencabut IP bila netmask kosong; di sini permintaan itu ditolak.
+    if !ip.is_empty() && mask.is_empty() {
+        return failed("Netmask wajib diisi".into());
+    }
+    let mut commands = vec![format!("interface vlan {vlan}")];
+    if ip.is_empty() {
+        commands.extend(["no ip address".to_string(), "exit".to_string()]);
+    } else {
+        commands.extend([
+            format!("ip address {ip} {mask}"),
+            "exit".to_string(),
+            format!("interface {name}"),
+            format!("switchport vlan {vlan} tag"),
+            "exit".to_string(),
+        ]);
+        if !gateway.is_empty() {
+            commands.push(format!("ip route 0.0.0.0 0.0.0.0 {gateway}"));
+        }
+    }
+    let Some(mut tn) = cli.login() else {
+        return Ok(None);
+    };
+    if tn.command("configure terminal", 5).is_none() {
+        return Ok(None);
+    }
+    for command in &commands {
+        let Some(output) = tn.command(command, 10) else {
+            return failed(SILENT.into());
+        };
+        // Berhenti di galat pertama agar perintah lanjutan tidak salah mode.
+        if refused(&output) {
+            let short: String = output.trim().chars().take(120).collect();
+            return failed(format!("OLT menolak \"{command}\": {short}"));
+        }
+    }
+    let _ = tn.command("exit", 5);
+    let stored_vlan = if ip.is_empty() { 0 } else { vlan };
+    conn.execute(
+        "UPDATE olt_uplinks SET ip_vlan_id = ?1, ip_address = ?2, ip_mask = ?3, ip_gateway = ?4
+         WHERE id = ?5",
+        params![stored_vlan, ip, mask, gateway, port.0],
+    )?;
+    let message = if ip.is_empty() {
+        format!("IP removed from vlan{vlan}")
+    } else {
+        format!("IP {ip}/{mask} set on vlan{vlan}, tagged to {name}")
+    };
+    Ok(admin::ok(answer(true, message)))
+}
+
 pub fn run(
     conn: &Connection,
     cli: &Cli,
@@ -369,9 +613,12 @@ pub fn run(
 ) -> Sql<Option<Reply>> {
     let (table, id) = match op {
         PortOp::PonEdit(id) | PortOp::PonToggle(id) => ("olt_pon_ports", id),
-        PortOp::UplinkToggle(id) | PortOp::UplinkDescription(id) | PortOp::UplinkConfigure(id) => {
-            ("olt_uplinks", id)
-        }
+        PortOp::UplinkToggle(id)
+        | PortOp::UplinkDescription(id)
+        | PortOp::UplinkConfigure(id)
+        | PortOp::UplinkVlan(id)
+        | PortOp::UplinkVlanRemove(id)
+        | PortOp::UplinkIp(id) => ("olt_uplinks", id),
     };
     let found: Option<Option<String>> = conn
         .query_row(
@@ -390,5 +637,8 @@ pub fn run(
         PortOp::UplinkToggle(_) => uplink_toggle(conn, cli, port, data, target),
         PortOp::UplinkDescription(_) => uplink_description(conn, cli, port, data),
         PortOp::UplinkConfigure(_) => uplink_configure(conn, cli, port, data),
+        PortOp::UplinkVlan(_) => uplink_vlan(conn, cli, port, data, false),
+        PortOp::UplinkVlanRemove(_) => uplink_vlan(conn, cli, port, data, true),
+        PortOp::UplinkIp(_) => uplink_ip(conn, cli, port, data),
     }
 }

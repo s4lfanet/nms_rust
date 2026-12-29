@@ -1221,6 +1221,15 @@ def telnet_tests(db, env):
             return 'Mac address      Vlan  Type     Port\r\n---------\r\naabb.ccdd.eeff   100   Dynamic  gpon-onu_1/2/3:1  vport1\r\nTotal 1\r\n'
         if command == 'show running-config':
             return 'Building configuration...\r\nhostname OLT-UJI\r\n!\r\ninterface gpon-olt_1/2/3\r\n  name uji#sandi\r\n!\r\nend\r\n'
+        if command == 'show running-config interface gei_1/3/1':
+            tagged = ''.join(f' switchport vlan {v} tag\r\n' for v in sorted(state.get('tagged', set()), key=int))
+            return 'interface gei_1/3/1\r\n switchport mode trunk\r\n' + tagged
+        if command.startswith('switchport vlan '):
+            if command == 'switchport vlan 999 tag':
+                return '%Error 1: VLAN does not exist\r\n'
+            state.setdefault('tagged', set()).update(command.split()[2].split(','))
+        if command.startswith('no switchport vlan '):
+            state.setdefault('tagged', set()).difference_update(command.split()[3].split(','))
         if command == 'speed 7':
             return '%Error 20200: Invalid speed\r\n'
         if command.startswith(('profile tcont ', 'no profile tcont ', 'profile traffic ', 'no profile traffic ')):
@@ -1253,11 +1262,20 @@ def telnet_tests(db, env):
                     self.request.sendall(b'\r\n%Error: login failed\r\nUsername:')
                     return
                 self.request.sendall(b'\r\nZXAN#')
+                depth = 0
                 while True:
                     command = self.line()
                     state['commands'].append(command)
+                    # Uji VLAN membaca ulang setelah keluar dari mode konfigurasi:
+                    # di sana `exit` hanya naik satu tingkat.
+                    if command == 'configure terminal':
+                        depth = 1
+                    elif command.startswith('interface ') and depth:
+                        depth = 2
                     if command == 'exit':
-                        return
+                        if not depth or 'tagged' not in state:
+                            return
+                        depth -= 1
                     self.request.sendall((command + '\r\n' + answer(command) + 'ZXAN#').encode())
             except (ConnectionError, OSError):
                 pass
@@ -1546,6 +1564,27 @@ def telnet_tests(db, env):
             got.append((body_out, sent, rows, logged))
         assert got[0] == got[1], (path, got)
         assert got[0][0]['success'], (path, got[0])
+    for path, body in ((f'uplink/{uplink}/vlan', {'vlan_ids': ['100', '200'], 'mode': 'trunk'}),
+                       (f'uplink/{uplink}/vlan', {'vlan_ids': ['999'], 'mode': 'trunk'}),
+                       (f'uplink/{uplink}/vlan', {'vlan_ids': [], 'mode': 'hybrid'}),
+                       (f'uplink/{uplink}/vlan/remove', {'vlan_ids': ['100']}),
+                       (f'uplink/{uplink}/ip', {'ip_vlan_id': 100, 'ip_address': '10.0.0.2',
+                                                'ip_mask': '255.255.255.0', 'ip_gateway': '10.0.0.1'}),
+                       (f'uplink/{uplink}/ip', {'ip_vlan_id': 100, 'ip_address': '', 'ip_mask': ''})):
+        got = []
+        for port in (PY, RS):
+            state['tagged'] = {'100', '300'}
+            db.execute("UPDATE olt_uplinks SET vlans_tagged = '', switchport_mode = '', ip_vlan_id = 0,"
+                       " ip_address = '', ip_mask = '', ip_gateway = '' WHERE id = ?", (uplink,))
+            db.commit()
+            body_out, sent = port_call(port, path, body)
+            row = tuple(db.execute('SELECT vlans_tagged, switchport_mode, ip_vlan_id, ip_address, ip_mask, ip_gateway'
+                                   ' FROM olt_uplinks WHERE id = ?', (uplink,)).fetchone())
+            db.commit()
+            got.append((body_out, sent, row, sorted(state['tagged'])))
+        assert got[0] == got[1], (path, body, got)
+        assert got[0][0]['success'] == (body.get('vlan_ids') != ['999']), (path, got[0])
+    state.pop('tagged')
     # OLT menolak: Rust melaporkan gagal dan database tidak berubah (Python melaporkan sukses).
     for statement in reset:
         db.execute(statement)

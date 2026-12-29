@@ -180,7 +180,7 @@ async fn main() {
         cfg.backend
     );
     let cfg = Arc::new(cfg);
-    poll::start(&cfg, &std::env::var("NMS_RUST_POLLERS").unwrap_or_default());
+    poll::start(&cfg, &cfg.pollers);
     let app = Arc::new(App {
         cfg,
         client: proxy::client(),

@@ -51,10 +51,11 @@ server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
 
 ## Pemantau latar belakang
 
-Semua pemantau masih dijalankan Python. Versi Rust Down Detector + DNS Monitor sudah ada
-tetapi **mati**, karena Python belum punya sakelar untuk mematikan pemantaunya; kalau keduanya
-jalan, pengecekan dan riwayatnya dobel. Jangan isi `NMS_RUST_POLLERS` di server yang Python-nya
-masih memantau.
+Semua pemantau bawaannya dijalankan Python. Down Detector + DNS Monitor bisa dipindah ke Rust:
+isi `NMS_RUST_POLLERS=downdetector` di `backend/.env`, lalu
+`systemctl restart salfanet-nms salfanet-nms-rust`. Perlu NMS Python yang sudah punya sakelarnya
+([nms-ztec320 #302](https://github.com/s4lfanet/nms-ztec320/pull/302)); tanpa itu pengecekan dan
+riwayatnya dobel. Jangan diisi bila layanan Rust tidak berjalan, karena pemantauan berhenti.
 
 Untuk mencoba satu putaran saja (menulis hasil ke database):
 

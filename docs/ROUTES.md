@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-284 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+288 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,7 +330,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (5/33)
+## routes_olt_ports (6/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -340,7 +340,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/onu-types` | - |
 | GET | `/api/olt/<int:olt_id>/onu-types-full` | ya |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | - |
-| GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/optical` | - |
+| GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/optical` | ya |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/toggle` | - |
 | GET | `/api/olt/<int:olt_id>/pon-ports` | - |
 | GET | `/api/olt/<int:olt_id>/pon-stats/<int:slot>` | - |
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (15/39)
+## routes_olt_settings (16/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -393,7 +393,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/cli-users` | ya |
 | POST | `/api/olt/<int:olt_id>/cli-users` | - |
 | POST | `/api/olt/<int:olt_id>/discover-slots` | - |
-| GET | `/api/olt/<int:olt_id>/fan-config` | - |
+| GET | `/api/olt/<int:olt_id>/fan-config` | ya |
 | PUT | `/api/olt/<int:olt_id>/fan-config` | - |
 | DELETE | `/api/olt/<int:olt_id>/image` | ya |
 | GET | `/api/olt/<int:olt_id>/image` | ya |
@@ -412,14 +412,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/copy-config` | - |
 | POST | `/api/olt/migrate-cross-olt` | - |
 
-## routes_olt_spa_data (3/5)
+## routes_olt_spa_data (5/5)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/olt/<int:olt_id>/pon-port-by-name/<path:port_name>/onus` | ya |
 | GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/onus` | ya |
-| GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
-| GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | - |
+| GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | ya |
+| GET | `/api/olt/<int:olt_id>/uplinks/live-traffic` | ya |
 | GET | `/api/olt/<int:olt_id>/wan-ip-profiles` | ya |
 
 ## routes_olt_sync (3/7)

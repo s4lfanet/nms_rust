@@ -1182,16 +1182,28 @@ def telnet_tests(db, env):
         if command == 'show running-config interface epon-onu_1/2/3:1':
             return 'interface epon-onu_1/2/3:1\r\n  property description epon$$uji\r\n!\r\n'
         if command == 'show gpon onu history gpon-onu_1/2/3:1':
-            return ('History\\r\\n------------\\r\\n2026-06-10 20:41:10   Online\\r\\n2026-06-04 14:16:43 DyingGasp\\r\\n'
-                    'LOS  2026-06-01 01:02:03\\r\\n')
+            return ('History\r\n------------\r\n2026-06-10 20:41:10   Online\r\n2026-06-04 14:16:43 DyingGasp\r\n'
+                    'LOS  2026-06-01 01:02:03\r\n')
         if command == 'show username':
-            row = '{}           16    {}   Normal     00:00:00    23:59:59    2099-12-31 23:59:59\\r\\nEnable\\r\\n'
-            return ('cli user global configuration\\r\\n---------------------------\\r\\nsuspend mode: none\\r\\n'
-                    'name     sessions  pri\\r\\nstatus\\r\\n---------------------------\\r\\n'
+            row = '{}           16    {}   Normal     00:00:00    23:59:59    2099-12-31 23:59:59\r\nEnable\r\n'
+            return ('cli user global configuration\r\n---------------------------\r\nsuspend mode: none\r\n'
+                    'name     sessions  pri\r\nstatus\r\n---------------------------\r\n'
                     + row.format('zte', 1) + row.format('uji', 15) + row.format('zte', 1))
         if command.startswith('show log '):
-            return ('Max 100\\r\\nCurrent 3\\r\\n% catatan\\r\\n\\r\\n  satu ' + command.split()[-1]
-                    + '\\r\\ndua\\r\\ntiga\\r\\n')
+            return ('Max 100\r\nCurrent 3\r\n% catatan\r\n\r\n  satu ' + command.split()[-1]
+                    + '\r\ndua\r\ntiga\r\n')
+        if command.startswith('show interface optical-module-info '):
+            return ('Optical module information:\r\n  Vendor-Name : HG GENUINE      Vendor-Pn : MXPD-243MS\r\n'
+                    '  RxPower : -20.5(dbm)      TxPower : 4.2(dbm)\r\n  RxPower-Upper : -8(dbm)\r\n'
+                    '  Temperature : 35.1(c)   Supply-Vol : 3.3(v)\r\n  Vendor-Sn : N/A\r\n')
+        if command == 'show fan':
+            return ('FanControlType : temp\r\nTemperatureThreshold : 25 33 39 45\r\n'
+                    'FanSpeedLevelPercent : 20% 40% 60% 80%\r\nEnvironment Temperature : 31\r\n'
+                    ' 1   2   4300\r\n 2   2   4350\r\n')
+        if command.startswith('show interface '):
+            return ('  120 seconds input rate :   1200 Bps\r\n  120 seconds output rate:   3 Mbps\r\n'
+                    '  Bandwidth utilization: input 1.5%, output 2%\r\n  Input:\r\n    Packets : 1  Bytes : 111\r\n'
+                    '  Output:\r\n    Packets : 2  Bytes : 222\r\n')
         return ''
 
     class Olt(socketserver.BaseRequestHandler):
@@ -1269,6 +1281,40 @@ def telnet_tests(db, env):
             assert port == PY or headers.get('x-nms-engine') == 'rust', path
             got.append(json.loads(data))
         assert got[0] == got[1], (path, got)
+        body = got[0]
+        filled = body.get('events') or body.get('users') or body.get('communities') or body.get('lines')
+        assert filled, (path, body)
+    setup(base)
+    old_model = db.execute('SELECT model FROM olts WHERE id = ?', (olt,)).fetchone()[0]
+    saved = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in ('olt_pon_ports', 'olt_uplinks')}
+    db.execute('DELETE FROM olt_uplinks')
+    for number, name in ((2, 'xgei_1/3/2'), (1, 'gei_1/3/1')):
+        db.execute('INSERT INTO olt_uplinks (olt_id, port_number, port_name) VALUES (?, ?, ?)', (olt, number, name))
+    port_id = db.execute("INSERT INTO olt_pon_ports (olt_id, port_number, port_name) VALUES (?, 3, 'gpon-olt_1/2/3')",
+                         (olt,)).lastrowid
+    for model in ('C320', 'C300'):
+        db.execute('UPDATE olts SET model = ? WHERE id = ?', (model, olt))
+        db.commit()
+        for path in (f'/api/olt/{olt}/fan-config', f'/api/olt/{olt}/uplinks/live-traffic',
+                     f'/api/olt/{olt}/pon-port/{port_id}/optical'):
+            got = []
+            for port in (PY, RS):
+                status, headers, data = request(port, 'GET', path, cookie)
+                assert status == 200, (port, path, data[:300])
+                assert port == PY or headers.get('x-nms-engine') == 'rust', path
+                body = json.loads(data)
+                body.pop('ts', None)
+                got.append(body)
+            assert got[0] == got[1], (path, got)
+            text = json.dumps(got[0])
+            assert any(mark in text for mark in ('"temps": [25, 33, 39, 45]', '"in_rate_str": "1200 Bps"',
+                                                 '"vendor": "HG GENUINE"')), (path, got[0])
+    db.execute('UPDATE olts SET model = ? WHERE id = ?', (old_model, olt))
+    for table, rows in saved.items():
+        db.execute(f'DELETE FROM {table}')
+        for row in rows:
+            db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
     # Bug Python: '#' di sandi WiFi dikira prompt sehingga konfigurasi terpotong. Rust utuh.
     setup(base)
     state['mng'], state['key'] = True, 'abc#def'

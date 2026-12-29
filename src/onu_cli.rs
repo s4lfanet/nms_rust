@@ -497,7 +497,7 @@ fn optical(conn: &Connection, cli: &Cli, olt: i64, port: i64) -> Sql<Option<Valu
 }
 
 /// fan_config.parse_show_fan; None bila bukan format C300/C320.
-fn show_fan(text: &str) -> Option<Value> {
+pub(crate) fn show_fan(text: &str) -> Option<Value> {
     let first = |pattern: &str| {
         let found = Regex::new(&format!(r"(?m)^\s*{pattern}")).ok()?;
         Some(found.captures(text)?[1].to_string())

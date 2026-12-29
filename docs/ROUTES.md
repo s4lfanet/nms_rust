@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-317 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+322 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,13 +330,13 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (22/33)
+## routes_olt_ports (26/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/olt/<int:olt_id>/chassis` | ya |
-| POST | `/api/olt/<int:olt_id>/onu-type/<int:type_id>/delete` | - |
-| POST | `/api/olt/<int:olt_id>/onu-type/add` | - |
+| POST | `/api/olt/<int:olt_id>/onu-type/<int:type_id>/delete` | ya |
+| POST | `/api/olt/<int:olt_id>/onu-type/add` | ya |
 | GET | `/api/olt/<int:olt_id>/onu-types` | - |
 | GET | `/api/olt/<int:olt_id>/onu-types-full` | ya |
 | POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | ya |
@@ -346,8 +346,8 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/pon-stats/<int:slot>` | - |
 | GET | `/api/olt/<int:olt_id>/pon-structure` | ya |
 | GET | `/api/olt/<int:olt_id>/rack` | - |
-| POST | `/api/olt/<int:olt_id>/sla/<int:profile_id>/delete` | - |
-| POST | `/api/olt/<int:olt_id>/sla/add` | - |
+| POST | `/api/olt/<int:olt_id>/sla/<int:profile_id>/delete` | ya |
+| POST | `/api/olt/<int:olt_id>/sla/add` | ya |
 | GET | `/api/olt/<int:olt_id>/speed-profiles` | ya |
 | GET | `/api/olt/<int:olt_id>/speed-profiles-full` | - |
 | POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | ya |
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | ya |
 
-## routes_olt_settings (25/39)
+## routes_olt_settings (26/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -394,7 +394,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/cli-users` | ya |
 | POST | `/api/olt/<int:olt_id>/discover-slots` | - |
 | GET | `/api/olt/<int:olt_id>/fan-config` | ya |
-| PUT | `/api/olt/<int:olt_id>/fan-config` | - |
+| PUT | `/api/olt/<int:olt_id>/fan-config` | ya |
 | DELETE | `/api/olt/<int:olt_id>/image` | ya |
 | GET | `/api/olt/<int:olt_id>/image` | ya |
 | POST | `/api/olt/<int:olt_id>/image` | - |

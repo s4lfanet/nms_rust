@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-247 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+253 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (55/59)
+## routes_ftth (56/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -211,7 +211,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/photos/<kind>/<int:node_id>` | ya |
 | POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
 | DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | ya |
-| GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | - |
+| GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | ya |
 | GET | `/api/ftth/pon` | ya |
 | POST | `/api/ftth/pon` | ya |
 | DELETE | `/api/ftth/pon/<int:pon_id>` | ya |
@@ -258,7 +258,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | - |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | - |
 
-## routes_incidents (5/7)
+## routes_incidents (6/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -266,7 +266,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/incidents/<int:inc_id>` | ya |
 | POST | `/api/incidents/<int:inc_id>/notes` | ya |
 | POST | `/api/incidents/<int:inc_id>/photos` | - |
-| GET | `/api/incidents/<int:inc_id>/photos/<name>` | - |
+| GET | `/api/incidents/<int:inc_id>/photos/<name>` | ya |
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | - |
 
-## routes_olt_settings (6/39)
+## routes_olt_settings (9/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -378,7 +378,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt-images/reprocess` | - |
 | GET | `/api/olt-models` | ya |
 | DELETE | `/api/olt-models/<key>/image` | - |
-| GET | `/api/olt-models/<key>/image` | - |
+| GET | `/api/olt-models/<key>/image` | ya |
 | POST | `/api/olt-models/image` | - |
 | DELETE | `/api/olt/<int:olt_id>` | - |
 | GET | `/api/olt/<int:olt_id>` | ya |
@@ -387,7 +387,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/backup-config` | - |
 | POST | `/api/olt/<int:olt_id>/backup-save` | - |
 | DELETE | `/api/olt/<int:olt_id>/backup/<int:backup_id>` | ya |
-| GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | - |
+| GET | `/api/olt/<int:olt_id>/backup/<int:backup_id>/download` | ya |
 | GET | `/api/olt/<int:olt_id>/backups` | ya |
 | DELETE | `/api/olt/<int:olt_id>/cli-users` | - |
 | GET | `/api/olt/<int:olt_id>/cli-users` | - |
@@ -396,7 +396,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/fan-config` | - |
 | PUT | `/api/olt/<int:olt_id>/fan-config` | - |
 | DELETE | `/api/olt/<int:olt_id>/image` | - |
-| GET | `/api/olt/<int:olt_id>/image` | - |
+| GET | `/api/olt/<int:olt_id>/image` | ya |
 | POST | `/api/olt/<int:olt_id>/image` | - |
 | POST | `/api/olt/<int:olt_id>/migrate-batch` | - |
 | GET | `/api/olt/<int:olt_id>/olt-logs` | - |
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (18/29)
+## routes_system (19/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -574,7 +574,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/system/update/check` | - |
 | PUT | `/api/traps/settings` | ya |
 | GET | `/api/traps/status` | - |
-| GET | `/api/ws-token` | - |
+| GET | `/api/ws-token` | ya |
 
 ## routes_tech_areas (7/7)
 

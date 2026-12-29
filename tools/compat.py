@@ -1158,6 +1158,88 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def whatsapp_tests(db, env):
+    """WhatsApp Native ke gateway tiruan di port 3000: permintaan dan jawaban sama."""
+    import threading
+    state = {'calls': [], 'status': 200}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, body):
+            data = json.dumps(body).encode()
+            self.send_response(state['status'])
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            state['calls'].append(('GET', self.path, None))
+            self.reply({'qr': 'abc', 'connected': False, 'b': 1, 'a': [1.5, None]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            state['calls'].append(('POST', self.path, body))
+            self.reply({'error': 'x' * 300})
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 3000), Fake)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    saved = db.execute("SELECT * FROM bot_config WHERE bot_type = 'whatsapp_native'").fetchall()
+    total = 0
+
+    def both(method, action):
+        nonlocal total
+        got = []
+        for port in (PY, RS):
+            state['calls'].clear()
+            status, headers, data = request(port, method, f'/api/bot-config/whatsapp-native/{action}', cookie,
+                                            headers={'X-Requested-With': 'x'})
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (action, data)
+            got.append((status, json.loads(data), list(state['calls'])))
+        assert got[0] == got[1], (action, got)
+        total += 1
+
+    def config(enabled, phone):
+        db.execute("DELETE FROM bot_config WHERE bot_type = 'whatsapp_native'")
+        db.execute("INSERT INTO bot_config (bot_type, enabled, phone_number) VALUES ('whatsapp_native', ?, ?)",
+                   (enabled, phone))
+        db.commit()
+
+    for enabled, phone in ((0, '62811'), (1, ''), (1, '62811')):
+        config(enabled, phone)
+        both('POST', 'test')
+    both('GET', 'status')
+    both('GET', 'qr')
+    for code in (200, 202, 500):
+        state['status'] = code
+        for action in ('test', 'logout', 'reconnect'):
+            if (action, code) != ('test', 500):
+                both('POST', action)
+                continue
+            # Bug Python: `_urllib.error` tidak ada, jadi penolakan gateway berakhir 500.
+            # Rust mengembalikan pesan yang memang dimaksudkan.
+            state['calls'].clear()
+            status, headers, data = request(RS, 'POST', '/api/bot-config/whatsapp-native/test', cookie,
+                                            headers={'X-Requested-With': 'x'})
+            body = json.loads(data)
+            assert status == 200 and headers.get('x-nms-engine') == 'rust', data
+            assert body['message'].startswith('Gateway error: 500 — {') and not body['success'], body
+            assert len(state['calls']) == 1, state['calls']
+    web.shutdown()
+    web.server_close()
+    db.execute("DELETE FROM bot_config WHERE bot_type = 'whatsapp_native'")
+    for row in saved:
+        db.execute(f"INSERT INTO bot_config VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama WhatsApp Native ({total} permintaan)')
+
+
 def chassis_tests(db, env):
     """Rak OLT: kartu, port PON, uplink, dan kipas dari database."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3713,6 +3795,7 @@ def main():
         image_pin_tests(db, env)
         genieacs_tests(db, env)
         chassis_tests(db, env)
+        whatsapp_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

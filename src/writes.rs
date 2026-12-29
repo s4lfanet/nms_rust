@@ -9,8 +9,8 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, files, ftth_write, genieacs, olt, router_ops, settings_write, snmp, web,
-    App,
+    db, dd, extras, field, files, ftth_write, genieacs, olt, router_ops, settings_write, snmp, wa,
+    web, App,
 };
 use axum::{
     body::Body,
@@ -42,6 +42,7 @@ pub enum Write {
     AddWindow,
     Files(files::Files),
     Genie(genieacs::GenieOp),
+    Wa(wa::WaOp),
     Router(router_ops::RouterOp),
     Extra(extras::Extra),
     Ftth(ftth_write::FtthWrite),
@@ -78,6 +79,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .map(Extra)
             .or_else(|| files::route(method, path).map(Files))
             .or_else(|| genieacs::route(method.as_str(), path).map(Genie))
+            .or_else(|| wa::route(method.as_str(), path).map(Wa))
             .or_else(|| router_ops::route(method.as_str(), path).map(Router))
             .or_else(|| ftth_write::route(method, path).map(Ftth))
             .or_else(|| acs::route(method, path).map(Acs))
@@ -100,6 +102,7 @@ pub async fn handle(
     // Reset kolom tidak membaca body; jangan syaratkan JSON seperti POST lain.
     let method = match &write {
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
+        Write::Wa(_) => &Method::DELETE,
         Write::Extra(extras::Extra::ResetColumns)
         | Write::Files(files::Files::Unpin(_))
         | Write::Router(router_ops::RouterOp::Test(_) | router_ops::RouterOp::Ping(_)) => {
@@ -118,6 +121,7 @@ pub async fn handle(
             Write::Extra(extra) => extras::run(conn, me, extra, &data, &agent),
             Write::Files(write) => files::run(conn, &cfg, me, write, &data),
             Write::Genie(op) => genieacs::run(conn, &cfg, me, &op, &data),
+            Write::Wa(op) => wa::run(conn, me, op),
             Write::Router(op) => router_ops::run(conn, &cfg, me, &op, &data),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
             Write::Acs(write) => acs::run(conn, &cfg, me, write, &data),
@@ -505,8 +509,8 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Files(_) | Genie(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_)
-        | Snmp(_) => return Ok(None),
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -682,7 +686,7 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Files(_) | Genie(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_)
-        | Snmp(_) => None,
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => None,
     })
 }

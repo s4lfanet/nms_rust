@@ -40,6 +40,7 @@ mod settings_write;
 mod snmp;
 mod snmp_read;
 mod trace;
+mod wa;
 mod web;
 mod writes;
 

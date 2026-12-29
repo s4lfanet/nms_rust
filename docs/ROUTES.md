@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-271 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+276 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -628,15 +628,15 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/user/<int:uid>` | ya |
 | GET | `/api/users` | ya |
 
-## routes_whatsapp (0/8)
+## routes_whatsapp (5/8)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/bot-config/whatsapp-native/gateway` | - |
-| POST | `/api/bot-config/whatsapp-native/logout` | - |
-| GET | `/api/bot-config/whatsapp-native/qr` | - |
-| POST | `/api/bot-config/whatsapp-native/reconnect` | - |
+| POST | `/api/bot-config/whatsapp-native/logout` | ya |
+| GET | `/api/bot-config/whatsapp-native/qr` | ya |
+| POST | `/api/bot-config/whatsapp-native/reconnect` | ya |
 | POST | `/api/bot-config/whatsapp-native/start` | - |
-| GET | `/api/bot-config/whatsapp-native/status` | - |
+| GET | `/api/bot-config/whatsapp-native/status` | ya |
 | POST | `/api/bot-config/whatsapp-native/stop` | - |
-| POST | `/api/bot-config/whatsapp-native/test` | - |
+| POST | `/api/bot-config/whatsapp-native/test` | ya |

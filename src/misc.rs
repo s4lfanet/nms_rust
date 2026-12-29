@@ -31,6 +31,7 @@ pub enum MiscPage {
     MacMatch(Option<String>),
     Diagnosis(i64),
     Chassis(i64),
+    WaRead(&'static str),
     GenieFaults,
     GenieTasks(i64),
     GenieStale(Option<i64>),
@@ -61,6 +62,8 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         }
         ["genieacs", "faults"] => MiscPage::GenieFaults,
         ["onu", id, "tr069", "tasks"] => MiscPage::GenieTasks(number(id)?),
+        ["bot-config", "whatsapp-native", "status"] => MiscPage::WaRead("/status"),
+        ["bot-config", "whatsapp-native", "qr"] => MiscPage::WaRead("/qr"),
         ["olt", id, "chassis"] => MiscPage::Chassis(number(id)?),
         ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
         ["onu", id, "link-state"] => MiscPage::LinkState(number(id)?),
@@ -546,6 +549,10 @@ pub fn render(
             None => return Ok(None),
         },
         MiscPage::GenieTasks(onu) => match crate::genieacs::tasks(conn, cfg, *onu)? {
+            Some(body) => body,
+            None => return Ok(None),
+        },
+        MiscPage::WaRead(path) => match crate::wa::read(path) {
             Some(body) => body,
             None => return Ok(None),
         },

@@ -1219,6 +1219,8 @@ def telnet_tests(db, env):
             return '  Temperature : 41(C)\r\n  Supply Voltage : 3.3(V)\r\n  Bias current: 12\r\n  Rx optical level: -14\r\n'
         if command.startswith('show mac gpon-onu '):
             return 'Mac address      Vlan  Type     Port\r\n---------\r\naabb.ccdd.eeff   100   Dynamic  gpon-onu_1/2/3:1  vport1\r\nTotal 1\r\n'
+        if command == 'show running-config':
+            return 'Building configuration...\r\nhostname OLT-UJI\r\n!\r\ninterface gpon-olt_1/2/3\r\n  name uji#sandi\r\n!\r\nend\r\n'
         return ''
 
     class Olt(socketserver.BaseRequestHandler):
@@ -1381,6 +1383,30 @@ def telnet_tests(db, env):
         assert got[0][0]['success'] and len(got[0][2]) == 4 and got[0][2][-1] == 'write', got[0]
         assert secret not in got[1][0]['log'] and secret not in got[1][1][3], got[1]
     state['commands'].clear()  # pemeriksaan di akhir hanya menerima perintah `show`
+    # Simpan konfigurasi dan backup ke database: perintah, jawaban, dan baris sama.
+    setup(base)
+    for what, commands in (('write-config', ['write']), ('backup-save', ['write memory', 'show running-config'])):
+        got = []
+        for port in (PY, RS):
+            state['commands'].clear()
+            status, headers, data = request(port, 'POST', f'/api/olt/{olt}/{what}', cookie,
+                                            headers={'X-Requested-With': 'x'})
+            assert status == 200, (port, what, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (what, data[:300])
+            answer_body = json.loads(data)
+            stored = None
+            if what == 'backup-save':
+                number = answer_body.pop('backup_id')
+                stored = tuple(db.execute('SELECT olt_id, config_text, config_size, backup_type, status, error_message'
+                                          ' FROM olt_config_backups WHERE id = ?', (number,)).fetchone())
+                db.execute('DELETE FROM olt_config_backups WHERE id = ?', (number,))
+            note = tuple(db.execute('SELECT action, category, target, detail FROM action_logs ORDER BY id DESC LIMIT 1').fetchone())
+            db.commit()
+            got.append((answer_body, stored, note))
+            assert [c for c in state['commands'] if c in commands] == commands, state['commands']
+        assert got[0] == got[1], (what, got)
+        assert got[0][0]['success'], got[0]
+    state['commands'].clear()
     # Nilai tidak lengkap: diserahkan ke Python (pelengkap SNMP).
     setup(base)
     state['down'] = False

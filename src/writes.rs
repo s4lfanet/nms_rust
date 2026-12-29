@@ -109,6 +109,7 @@ pub async fn handle(
     let method = match &write {
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
         Write::Wa(_) | Write::OnuStatus(_) => &Method::DELETE,
+        Write::OltCmd(op) if op.bodyless() => &Method::DELETE,
         // Isi JSON pada DELETE ini wajib dibaca.
         Write::OltCmd(op) if op.is_delete() => &Method::POST,
         Write::Extra(extras::Extra::ResetColumns)

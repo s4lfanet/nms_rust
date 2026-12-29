@@ -7,6 +7,8 @@ pub struct Config {
     /// NMS_DATA_DIR (tempat instance/backups).
     pub data: PathBuf,
     pub sync_log: PathBuf,
+    /// Folder `static` Flask (logo). Di server NMS sama dengan data_dir/static.
+    pub assets: PathBuf,
     pub pollers: String,
     /// Untuk mengirim perubahan ke WebSocket Python (ws_bridge.py).
     pub internal_key: Option<String>,
@@ -55,6 +57,7 @@ impl Config {
         };
         let listen = get("NMS_RUST_LISTEN").unwrap_or_else(|| "127.0.0.1:5080".into());
         Ok(Config {
+            assets: get("NMS_STATIC_DIR").map_or_else(|| data_dir.join("static"), PathBuf::from),
             sync_log: get("SYNC_LOG_PATH")
                 .map_or_else(|| "/var/log/salfanet-sync.log".into(), PathBuf::from),
             data: data_dir.clone(),

@@ -1012,6 +1012,29 @@ def file_route_tests(db, env, source):
     shutil.rmtree(folder)
     print('OK sama log berkas dan hapus backup')
 
+    uploads = source / 'static' / 'uploads'
+    assert not list(uploads.glob('company-logo.*')) and not (uploads / 'pwa').exists(), 'sudah ada logo'
+
+    def reset(port):
+        (uploads / 'pwa').mkdir(parents=True)
+        (uploads / 'pwa' / 'icon-192.png').write_bytes(b'x')
+        (uploads / 'company-logo.png').write_bytes(b'x')
+        db.execute("DELETE FROM system_config WHERE key = 'nms_logo_url'")
+        db.execute("INSERT INTO system_config (key, value) VALUES ('nms_logo_url', '/static/uploads/company-logo.png')")
+        db.commit()
+        mark = last_log(db)
+        status, headers, data = request(port, 'DELETE', '/api/profile/logo', cookie, None, {'X-Requested-With': 'uji'})
+        if port == RS:
+            assert headers.get('x-nms-engine') == 'rust', (status, data[:300])
+        left = db.execute("SELECT count(*) FROM system_config WHERE key = 'nms_logo_url'").fetchone()[0]
+        return (status, json.loads(data), left, (uploads / 'company-logo.png').exists(),
+                (uploads / 'pwa').exists(), log_rows(db, mark))
+
+    python, rust = reset(PY), reset(RS)
+    assert python == rust, ('logo', python, rust)
+    assert rust[2:5] == (0, False, False), rust
+    print('OK sama reset logo')
+
 
 def report_tests(db, env):
     """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
@@ -2958,7 +2981,7 @@ def main():
     (data / 'instance').mkdir()
     env = dict(os.environ, NMS_DATA_DIR=str(data), SESSION_COOKIE_SECURE='0',
                FLASK_ENV='development', NMS_RUST_LISTEN=f'127.0.0.1:{RS}',
-               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_INSTANCE_DIR=str(source / 'instance'))
+               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_STATIC_DIR=str(source / 'static'), NMS_INSTANCE_DIR=str(source / 'instance'))
     env.pop('DATABASE_URL', None)
     env.pop('SECRET_KEY', None)
     procs = []

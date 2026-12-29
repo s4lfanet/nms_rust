@@ -24,9 +24,13 @@ pub enum SettingsWrite {
     Trap,
     Flow,
     Syslog,
+    MikrotikAdd,
+    Mikrotik(i64),
+    MikrotikDelete(i64),
 }
 
 mod collectors;
+mod mikrotik;
 
 pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
@@ -47,6 +51,9 @@ pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
         ("PUT", ["traps", "settings"]) => SettingsWrite::Trap,
         ("PUT", ["flow", "settings"]) => SettingsWrite::Flow,
         ("POST", ["syslog", "settings"]) => SettingsWrite::Syslog,
+        ("POST", ["mikrotik"]) => SettingsWrite::MikrotikAdd,
+        ("PUT", ["mikrotik", id]) => SettingsWrite::Mikrotik(number(id)?),
+        ("DELETE", ["mikrotik", id]) => SettingsWrite::MikrotikDelete(number(id)?),
         _ => return None,
     })
 }
@@ -550,6 +557,9 @@ pub fn run(
         SettingsWrite::Trap | SettingsWrite::Flow | SettingsWrite::Syslog => {
             me.has("settings_ip_olts")
         }
+        SettingsWrite::MikrotikAdd
+        | SettingsWrite::Mikrotik(_)
+        | SettingsWrite::MikrotikDelete(_) => me.has("settings_ip_olts"),
         _ => me.super_admin,
     };
     if !allowed {
@@ -567,6 +577,9 @@ pub fn run(
         SettingsWrite::Trap => collectors::trap(&tx, cfg, data)?,
         SettingsWrite::Flow => collectors::flow(&tx, data)?,
         SettingsWrite::Syslog => collectors::syslog(&tx, data)?,
+        SettingsWrite::MikrotikAdd => mikrotik::create(&tx, cfg, data)?,
+        SettingsWrite::Mikrotik(id) => mikrotik::update(&tx, cfg, *id, data)?,
+        SettingsWrite::MikrotikDelete(id) => mikrotik::delete(&tx, cfg, *id)?,
     };
     if reply.is_some() {
         tx.commit()?;

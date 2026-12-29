@@ -199,13 +199,21 @@ fn verify_logs(conn: &Connection) -> Sql<Value> {
 }
 
 fn mikrotik(conn: &Connection, cfg: &Config) -> Sql<Value> {
+    Ok(json!({"success": true, "devices": mikrotik_rows(conn, cfg, None)?}))
+}
+
+pub fn mikrotik_device(conn: &Connection, cfg: &Config, id: i64) -> Sql<Option<Value>> {
+    Ok(mikrotik_rows(conn, cfg, Some(id))?.pop().map(Value::Object))
+}
+
+fn mikrotik_rows(conn: &Connection, cfg: &Config, id: Option<i64>) -> Sql<Vec<Row>> {
     let mut list = rows(
         conn,
         "SELECT id, name, host, api_mode, api_port, api_ssl, api_user, api_password, enabled,
                 ping_enabled, ping_batch, ping_source, cpu_load, mem_used_pct, temperature,
                 ros_uptime, ros_version, board, health_at, last_ok, last_error, last_polled_at
-         FROM mikrotik_devices ORDER BY name",
-        [],
+         FROM mikrotik_devices WHERE ?1 IS NULL OR id = ?1 ORDER BY name",
+        [id],
     )?;
     for row in &mut list {
         let password = row.remove("api_password").unwrap_or_default();
@@ -221,7 +229,7 @@ fn mikrotik(conn: &Connection, cfg: &Config) -> Sql<Value> {
         utc(row, "health_at", "Z");
         utc(row, "last_polled_at", "Z");
     }
-    Ok(json!({"success": true, "devices": list}))
+    Ok(list)
 }
 
 const LINK: &str = "SELECT onu_id, link_state, pppoe_user, pppoe_ip, session_up, session_uptime,

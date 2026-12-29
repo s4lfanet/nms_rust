@@ -47,7 +47,7 @@ server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
 | `NMS_INSTANCE_DIR` | `NMS_DATA_DIR/instance` | folder `instance` Flask (foto OLT) |
 | `NMS_RUST_LISTEN` | `127.0.0.1:5080` | alamat server Rust |
 | `NMS_PYTHON_BACKEND` | `127.0.0.1:5000` | alamat NMS Python |
-| `NMS_RUST_POLLERS` | kosong (mati) | pemantau latar belakang versi Rust: `downdetector`, `rxhistory`, `pppoe` |
+| `NMS_RUST_POLLERS` | kosong (mati) | pemantau latar belakang versi Rust: `downdetector`, `rxhistory`, `pppoe`, `rxanomaly` |
 
 ## Pemantau latar belakang
 
@@ -63,6 +63,9 @@ perlu NMS Python yang sudah punya sakelarnya. Sekali jalan: `salfanet-nms --rx-m
 Pemantau PPPoE MikroTik (`pppoe`) juga begitu: sesi aktif, kesehatan router, ping, dan update peta
 dijalankan Rust, sedangkan log keamanan router tetap dibaca Python. Ping dari server memakai
 `/usr/bin/ping`. Sekali jalan: `salfanet-nms --pppoe-cycle`.
+
+Deteksi anomali redaman (`rxanomaly`) sama caranya; alertnya tetap dikirim Python.
+Sekali jalan: `salfanet-nms --rx-anomaly`.
 
 Untuk mencoba satu putaran saja (menulis hasil ke database):
 

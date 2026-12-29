@@ -1994,6 +1994,70 @@ def pppoe_poller_tests(db, env, source, binary):
     closed.close()
 
 
+def rx_anomaly_tests(db, env, source, binary):
+    """Deteksi anomali redaman: baris anomali Rust sama dengan Python."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    stamp = lambda t: t.strftime('%Y-%m-%d %H:%M:%S.000000')
+    db.execute('PRAGMA foreign_keys = OFF')
+    for n in ('onus', 'onu_rx_samples', 'onu_rx_hourly', 'onu_anomaly'):
+        db.execute(f'DELETE FROM {n}')
+    db.execute("DELETE FROM system_config WHERE key LIKE 'rx_anomaly%' OR key = 'job_beat_rx-anomaly'")
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    # id: (status, redaman sekarang, pakai onu_rx, sudah punya baris terbuka)
+    cases = {1: ('online', -26.0, True, False), 2: ('online', -20.3, True, False),
+             3: ('online', -20.2, True, True), 4: ('online', -22.0, True, True),
+             5: ('online', -27.0, False, True), 6: ('offline', -26.0, True, True),
+             7: ('online', -28.0, False, False), 8: ('online', None, True, True)}
+    for onu, (status, current, both, opened) in cases.items():
+        db.execute('INSERT INTO onus (id, olt_id, onu_id, serial_number, name, status) VALUES (?, ?, ?, ?, ?, ?)',
+                   (onu, olt, onu, f'ZTEG{onu:08d}', f'uji{onu}', status))
+        for hour in range(3, 130):
+            value = -20.0 - (hour % 5) * 0.137 - onu * 0.01
+            db.execute('INSERT INTO onu_rx_hourly (onu_id, olt_id, hour, rx_avg, onu_rx_avg, samples)'
+                       ' VALUES (?, ?, ?, ?, ?, 4)',
+                       (onu, olt, stamp((now - timedelta(hours=hour)).replace(minute=0, second=0)),
+                        value - 1, value if both else None))
+        for i, minutes in enumerate((5, 10, 15) if current is not None else ()):
+            db.execute('INSERT INTO onu_rx_samples (onu_id, olt_id, rx_dbm, onu_rx_dbm, polled_at)'
+                       ' VALUES (?, ?, ?, ?, ?)', (onu, olt, current - 1 - i * 0.005,
+                                               current - i * 0.005 if both else None,
+                                               stamp(now - timedelta(minutes=minutes))))
+        if opened:
+            db.execute("INSERT INTO onu_anomaly (onu_id, olt_id, metric, baseline, mad, current, delta,"
+                       " detected_at) VALUES (?, ?, 'onu_rx', -20, 0, -26, 6, ?)",
+                       (onu, olt, stamp(now - timedelta(days=1))))
+    db.execute("INSERT INTO onu_anomaly (onu_id, olt_id, metric, baseline, current, delta, detected_at,"
+               " resolved_at) VALUES (2, ?, 'rx', -20, -26, 6, ?, ?)",
+               (olt, stamp(now - timedelta(days=200)), stamp(now - timedelta(days=100))))
+    db.commit()
+    start = db.execute('SELECT * FROM onu_anomaly').fetchall()
+
+    def results():
+        rows = db.execute('SELECT onu_id, olt_id, metric, baseline, mad, current, delta, resolved_at IS NULL,'
+                          ' updated_at IS NULL, notified_at IS NULL FROM onu_anomaly ORDER BY onu_id, id').fetchall()
+        beat = db.execute("SELECT count(*) FROM system_config WHERE key = 'job_beat_rx-anomaly'").fetchone()[0]
+        return rows, beat
+
+    python_run = [sys.executable, '-c', 'from app import app\nimport rx_anomaly\nrx_anomaly.run_cycle(app)']
+    outcomes = []
+    for command, cwd in ((python_run, source), ([str(binary), '--rx-anomaly'], None)):
+        db.execute('DELETE FROM onu_anomaly')
+        for row in start:
+            db.execute(f"INSERT INTO onu_anomaly VALUES ({', '.join('?' * len(row))})", row)
+        db.execute("DELETE FROM system_config WHERE key = 'job_beat_rx-anomaly'")
+        db.commit()
+        done = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, (done.stdout[-500:], done.stderr[-1500:])
+        outcomes.append(results())
+    (python, rust) = outcomes
+    assert python == rust, ('python', [r for r in python[0] if r not in rust[0]], 'rust',
+                            [r for r in rust[0] if r not in python[0]], python[1], rust[1])
+    opened = [r for r in python[0] if r[7]]
+    assert python[1] == 1 and {r[0] for r in opened} >= {1, 7} and {r[2] for r in opened} == {'onu_rx', 'rx'} \
+        and any(not r[7] for r in python[0]), python
+    print('OK deteksi anomali redaman:', len(python[0]), 'baris sama,', len(opened), 'masih terbuka')
+
+
 def write_tests(db, env):
     """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
     from cryptography.fernet import Fernet
@@ -2923,6 +2987,7 @@ def main():
                 p.wait()
         db = sqlite3.connect(data / 'instance' / 'nms.db')
         pppoe_poller_tests(db, env, source, binary)
+        rx_anomaly_tests(db, env, source, binary)
         db.close()
     except Exception:
         print((data / 'python.log').read_text()[-3000:])

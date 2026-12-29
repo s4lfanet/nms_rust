@@ -188,6 +188,18 @@ async fn main() {
         }
         return;
     }
+    if std::env::args().any(|a| a == "--rx-anomaly") {
+        match poll::anomaly_once(&cfg) {
+            Ok((opened, resolved)) => {
+                println!("anomali redaman: {opened} dibuka, {resolved} ditutup")
+            }
+            Err(e) => {
+                eprintln!("anomali redaman gagal: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let listener = match tokio::net::TcpListener::bind(cfg.listen).await {
         Ok(l) => l,
         Err(e) => {

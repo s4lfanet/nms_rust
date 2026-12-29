@@ -1800,6 +1800,200 @@ def rx_history_tests(db, env, source, binary):
     restore(original)
 
 
+def pppoe_poller_tests(db, env, source, binary):
+    """Pemantau PPPoE: Rust dan Python menulis status jalur, riwayat, dan data router yang sama.
+    Dijalankan setelah server Python berhenti supaya pemantaunya tidak ikut menulis."""
+    import socket
+    import struct
+    import threading
+
+    phase = {'n': 0}
+    broadcasts = []
+
+    def sessions():
+        row = lambda name, ip, up, caller: {'name': name, 'address': ip, 'uptime': up, 'caller-id': caller}
+        full = [row('budi@uji', '10.0.0.1', '1d2h3m4s', 'AA:00:00:00:00:01'),
+                row('sari@uji-1', '10.0.0.2', '05:00:00', 'AA:00:00:00:00:02'),
+                row('tanpanama', '10.0.0.3', '10m', 'DE:AD:BE:EF:00:03'),
+                row('mati@uji', '10.0.0.4', '1w', 'AA:00:00:00:00:04')]
+        if phase['n'] == 1:  # budi putus-nyambung, sari hilang
+            full[0]['uptime'] = '30s'
+            del full[1]
+        if phase['n'] == 3:  # semua sesi budi hilang
+            del full[0]
+        return full
+
+    def ping(address):
+        if address == '10.0.0.4':
+            return [{'seq': '0', 'status': 'timeout', 'sent': '1', 'received': '0', 'packet-loss': '100'}]
+        rtt = '300ms' if address == '10.0.0.3' else '4ms500us'
+        return [{'seq': '0', 'time': rtt, 'sent': '1', 'received': '1', 'packet-loss': '0', 'avg-rtt': rtt}]
+
+    def answer(path, args):
+        if path == 'ppp/active':
+            return sessions()
+        if path == 'system/resource':
+            return [{'cpu-load': '17', 'free-memory': '250000', 'total-memory': '1000000',
+                     'uptime': '3d4h', 'version': '7.15 (stable)', 'board-name': 'CCR-uji'}]
+        if path == 'system/health':
+            return [{'name': 'cpu-temperature', 'value': '48'}, {'name': 'voltage', 'value': '24.1'}]
+        return ping(args['address'])
+
+    def serve(conn):
+        stream = conn.makefile('rb')
+
+        def length():
+            head = stream.read(1)
+            if not head:
+                raise ConnectionError
+            n = head[0]
+            return ((n & 0x3f) << 8) | stream.read(1)[0] if n >= 0x80 else n
+
+        def send(words):
+            for word in [*words, '']:
+                raw = word.encode()
+                conn.sendall((bytes([len(raw)]) if len(raw) < 128 else struct.pack('>H', len(raw) | 0x8000)) + raw)
+
+        try:
+            while True:
+                words = []
+                while n := length():
+                    words.append(stream.read(n).decode())
+                args = dict(w[1:].split('=', 1) for w in words[1:] if w.startswith('='))
+                if words[0] != '/login':
+                    path = words[0].strip('/').removesuffix('/print')
+                    for row in answer(path, args):
+                        send(['!re', *(f'={k}={v}' for k, v in row.items())])
+                send(['!done'])
+        except (ConnectionError, OSError):
+            conn.close()
+
+    server = socket.create_server(('127.0.0.1', 0))
+
+    def accept():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            threading.Thread(target=serve, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def reply(self, data):
+            body = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header('content-type', 'application/json')
+            self.send_header('content-length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):  # REST router
+            rows = answer(self.path.removeprefix('/rest/'), {})
+            self.reply(rows[0] if self.path.endswith('resource') else rows)
+
+        def do_POST(self):
+            asked = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            if self.path == '/broadcast':
+                broadcasts.append((self.headers['x-internal-key'], asked['event'], asked['data']['onu_id'],
+                                   asked['data']['link_state']))
+                self.reply({})
+            else:
+                self.reply(answer(self.path.removeprefix('/rest/'), asked))
+
+        def log_message(self, *args):
+            pass
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Web)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    env = dict(env, NMS_WS_BACKEND=f'127.0.0.1:{web.server_address[1]}', INTERNAL_API_KEY='-'.join(('kunci', 'uji')))
+
+    def add(table, **values):
+        for _, name, kind, notnull, default, _pk in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if notnull and default is None and name != 'id' and name not in values:
+                values[name] = 0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    encrypted = subprocess.run(
+        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\n"
+         "with app.app_context(): print('HASIL=' + encrypt_field('sandi-' + 'uji'))"],
+        cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
+
+    db.execute('PRAGMA foreign_keys = OFF')
+    for n in ('onus', 'onu_link_states', 'pppoe_session_events', 'mikrotik_devices'):
+        db.execute(f'DELETE FROM {n}')
+    db.execute("INSERT OR REPLACE INTO system_config(key, value) VALUES ('mt_sec_enabled', '0')")
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    for i, (name, pppoe, serial) in enumerate((
+            ('Budi', 'budi@uji', 'ZTEG00000001'), ('sari@uji', '', 'ZTEG00000002'), ('NA', '', 'DEADBEEF0003'),
+            ('mati', 'mati@uji', 'ZTEG00000004'), ('lain@uji', '', 'ZTEG00000005'), ('NA', '', 'ZTEG00000006'),
+            ('', 'hilang@uji', 'ZTEG00000007')), 1):
+        add('onus', id=i, olt_id=olt, name=name, pppoe=pppoe, serial_number=serial, onu_id=i)
+    add('onu_link_states', onu_id=6, link_state='no_session', session_up=0, pppoe_user='', fail_count=0)
+    tables = ('onus', 'onu_link_states', 'pppoe_session_events', 'mikrotik_devices')
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def results():
+        return (db.execute('SELECT id, name, pppoe FROM onus ORDER BY id').fetchall(),
+                db.execute('SELECT onu_id, mikrotik_id, pppoe_user, pppoe_ip, session_up, session_uptime,'
+                           ' caller_id, rtt_ms, loss_pct, fail_count, link_state, checked_at IS NULL,'
+                           ' ping_checked_at IS NULL FROM onu_link_states ORDER BY onu_id').fetchall(),
+                db.execute('SELECT onu_id, mikrotik_id, pppoe_user, event, ip, caller_id, prev_uptime'
+                           ' FROM pppoe_session_events ORDER BY id').fetchall(),
+                db.execute('SELECT last_ok, cpu_load, mem_used_pct, ros_uptime, ros_version, board,'
+                           ' temperature, last_ok_at IS NULL, last_error = "" FROM mikrotik_devices'
+                           ' ORDER BY id').fetchall())
+
+    python_cycle = [sys.executable, '-c', 'from app import app\nimport link_state_poller as p\n'
+                    'from models import MikrotikDevice\nwith app.app_context():\n'
+                    ' users, ok = set(), set()\n'
+                    ' for d in MikrotikDevice.query.filter_by(enabled=True).all():\n'
+                    '  u = p.poll_device(d)\n'
+                    '  if u is not None: users |= u; ok.add(d.id)\n'
+                    ' p.reconcile_no_session(users, ok)']
+    closed = socket.socket()
+    closed.bind(('127.0.0.1', 0))
+    for mode, port in (('api', server.getsockname()[1]), ('rest', web.server_address[1])):
+        db.execute('DELETE FROM mikrotik_devices')
+        for i, to in enumerate((port, closed.getsockname()[1]), 1):
+            add('mikrotik_devices', id=i, name=f'R{i}', host='127.0.0.1', api_mode=mode, api_port=to, api_ssl=0,
+                api_user='admin', api_password=encrypted, enabled=1, ping_enabled=1, ping_batch=25,
+                ping_source='mikrotik', last_error='', ros_uptime='', ros_version='', board='')
+        db.commit()
+        start = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+        outcomes = []
+        for command, cwd in ((python_cycle, source), ([str(binary), '--pppoe-cycle'], None)):
+            restore(start)
+            rounds = []
+            for n in range(4):
+                phase['n'] = n
+                done = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+                assert done.returncode == 0, (mode, done.stdout[-500:], done.stderr[-1500:])
+                rounds.append(results())
+            outcomes.append(rounds)
+        for number, (a, b) in enumerate(zip(*outcomes), 1):
+            for part, x, y in zip(('onu', 'jalur', 'riwayat', 'router'), a, b):
+                assert sorted(x, key=repr) == sorted(y, key=repr), (
+                    mode, number, part, 'python', [r for r in x if r not in y], 'rust', [r for r in y if r not in x])
+        kinds = {r[3] for r in outcomes[0][-1][2]}
+        states = {r[10] for rounds in outcomes[0] for r in rounds[1]}
+        assert kinds == {'up', 'down', 'reconnect'} and {'ok', 'slow', 'down', 'no_session'} <= states, (kinds, states)
+        print('OK pemantau PPPoE', mode, ':', len(outcomes[0][-1][1]), 'jalur,', len(outcomes[0][-1][2]),
+              'riwayat sama setelah 4 putaran')
+    assert broadcasts and {b[:2] for b in broadcasts} >= {('-'.join(('kunci', 'uji')), 'onu_link_state')}, broadcasts[:3]
+    server.close()
+    web.shutdown()
+    closed.close()
+
+
 def write_tests(db, env):
     """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
     from cryptography.fernet import Fernet
@@ -2719,6 +2913,17 @@ def main():
             rs, _, rb = request(RS, method, path)
             assert (ps, pb) == (rs, rb), (method, path, ps, rs)
             print('OK diteruskan', method, path, rs)
+
+        for p in reversed(procs):
+            p.terminate()
+            try:
+                p.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        db = sqlite3.connect(data / 'instance' / 'nms.db')
+        pppoe_poller_tests(db, env, source, binary)
+        db.close()
     except Exception:
         print((data / 'python.log').read_text()[-3000:])
         raise

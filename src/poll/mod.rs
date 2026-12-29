@@ -1,6 +1,6 @@
 //! Pemantau latar belakang versi Rust. Bawaannya MATI: selama NMS Python
 //! masih menjalankan pemantau yang sama, menyalakannya berarti bekerja dobel.
-//! Nyalakan dengan NMS_RUST_POLLERS=downdetector.
+//! Nyalakan dengan NMS_RUST_POLLERS=downdetector di backend/.env.
 
 mod dd;
 mod net;

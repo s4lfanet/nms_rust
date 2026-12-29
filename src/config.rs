@@ -3,6 +3,8 @@
 use std::{collections::HashMap, net::SocketAddr, path::PathBuf};
 
 pub struct Config {
+    /// Pemantau yang diambil alih dari Python (NMS_RUST_POLLERS, env atau .env).
+    pub pollers: String,
     pub listen: SocketAddr,
     /// host:port NMS Python yang melayani rute yang belum dipindah.
     pub backend: String,
@@ -47,6 +49,7 @@ impl Config {
         };
         let listen = get("NMS_RUST_LISTEN").unwrap_or_else(|| "127.0.0.1:5080".into());
         Ok(Config {
+            pollers: get("NMS_RUST_POLLERS").unwrap_or_default(),
             listen: listen
                 .parse()
                 .map_err(|e| format!("NMS_RUST_LISTEN {listen}: {e}"))?,

@@ -1099,6 +1099,65 @@ def mikrotik_write_tests(db, env):
     print(f'OK sama simpan MikroTik ({len(python)} permintaan)')
 
 
+def security_settings_tests(db, env, source):
+    """Pengaturan keamanan MikroTik, penyedia info IP, dan daftar model OLT."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    where = "FROM system_config WHERE key LIKE 'mt!_%' ESCAPE '!'"
+    before = db.execute(f'SELECT key, value, updated_at {where}').fetchall()
+    images = source / 'instance' / 'olt_model_images'
+    made = not images.exists()
+    images.mkdir(parents=True, exist_ok=True)
+    photo = images / 'uji--model-x.png'
+    photo.write_bytes(b'x')
+
+    def both(path, native=True):
+        answers = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', path, cookie)
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (path, status, data[:400])
+            answers.append((status, json.loads(data)))
+        assert answers[0] == answers[1], (path, answers)
+
+    bodies = [{'mt_sec_interval': 5, 'mt_sec_enabled': False, 'mt_sec_bf_threshold': 8},
+              {'mt_sec_interval': 30},
+              {'mt_sec_whitelist': '10.1.2.3/24, 192.168.1.1;10.1.2.9/24\n172.16.0.0/12',
+               'mt_sec_fw_lists': 'a b,a  c/d nms-x'},
+              {'mt_sec_whitelist': '', 'mt_sec_fw_lists': None, 'lain': 1}]
+
+    def run(port):
+        db.execute(f'DELETE {where}')
+        db.commit()
+        mark = last_log(db)
+        out = []
+        for body, native in [(b, True) for b in bodies] + [({'mt_sec_interval': '45'}, False)]:
+            status, headers, data = request(port, 'PUT', '/api/mikrotik/security/settings', cookie, body,
+                                            {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (body, status, data[:400])
+            out.append((status, json.loads(data), db.execute(f'SELECT key, value {where} ORDER BY key').fetchall()))
+        return out, log_rows(db, mark)
+
+    both('/api/ip-lookup/settings')
+    both('/api/olt-models')
+    both('/api/mikrotik/security/settings')
+    (python, python_log), (rust, rust_log) = run(PY), run(RS)
+    for a, b in zip(python, rust):
+        assert a == b, ('keamanan', a, b)
+    assert python_log == rust_log, ('log', python_log, rust_log)
+    both('/api/mikrotik/security/settings')
+    db.execute(f'DELETE {where}')
+    db.executemany('INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?)', before)
+    db.commit()
+    photo.unlink()
+    if made:
+        images.rmdir()
+    print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
+
+
 def report_tests(db, env):
     """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3109,6 +3168,7 @@ def main():
         misc_write_tests(db, env)
         file_route_tests(db, env, source)
         mikrotik_write_tests(db, env)
+        security_settings_tests(db, env, source)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

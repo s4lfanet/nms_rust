@@ -27,10 +27,12 @@ pub enum SettingsWrite {
     MikrotikAdd,
     Mikrotik(i64),
     MikrotikDelete(i64),
+    MikrotikSecurity,
 }
 
 mod collectors;
 mod mikrotik;
+pub(crate) mod security;
 
 pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
@@ -54,6 +56,7 @@ pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
         ("POST", ["mikrotik"]) => SettingsWrite::MikrotikAdd,
         ("PUT", ["mikrotik", id]) => SettingsWrite::Mikrotik(number(id)?),
         ("DELETE", ["mikrotik", id]) => SettingsWrite::MikrotikDelete(number(id)?),
+        ("PUT", ["mikrotik", "security", "settings"]) => SettingsWrite::MikrotikSecurity,
         _ => return None,
     })
 }
@@ -559,7 +562,8 @@ pub fn run(
         }
         SettingsWrite::MikrotikAdd
         | SettingsWrite::Mikrotik(_)
-        | SettingsWrite::MikrotikDelete(_) => me.has("settings_ip_olts"),
+        | SettingsWrite::MikrotikDelete(_)
+        | SettingsWrite::MikrotikSecurity => me.has("settings_ip_olts"),
         _ => me.super_admin,
     };
     if !allowed {
@@ -580,6 +584,7 @@ pub fn run(
         SettingsWrite::MikrotikAdd => mikrotik::create(&tx, cfg, data)?,
         SettingsWrite::Mikrotik(id) => mikrotik::update(&tx, cfg, *id, data)?,
         SettingsWrite::MikrotikDelete(id) => mikrotik::delete(&tx, cfg, *id)?,
+        SettingsWrite::MikrotikSecurity => security::save(&tx, data)?,
     };
     if reply.is_some() {
         tx.commit()?;

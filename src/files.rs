@@ -69,7 +69,7 @@ pub fn route(method: &Method, path: &str) -> Option<Files> {
 }
 
 /// Hapus <nama>.png/jpg/webp. None = ada yang gagal dihapus (Python).
-fn remove_images(dir: &Path, stem: &str) -> Option<()> {
+pub(crate) fn remove_images(dir: &Path, stem: &str) -> Option<()> {
     for ext in ["png", "jpg", "webp"] {
         match std::fs::remove_file(dir.join(format!("{stem}.{ext}"))) {
             Ok(()) => {}

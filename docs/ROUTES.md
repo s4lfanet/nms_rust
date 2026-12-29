@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-270 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+271 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,11 +330,11 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (4/33)
+## routes_olt_ports (5/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/olt/<int:olt_id>/chassis` | - |
+| GET | `/api/olt/<int:olt_id>/chassis` | ya |
 | POST | `/api/olt/<int:olt_id>/onu-type/<int:type_id>/delete` | - |
 | POST | `/api/olt/<int:olt_id>/onu-type/add` | - |
 | GET | `/api/olt/<int:olt_id>/onu-types` | - |

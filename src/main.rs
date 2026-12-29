@@ -7,6 +7,7 @@ mod admin;
 mod alerts;
 mod api;
 mod auth;
+mod chassis;
 mod config;
 mod db;
 mod dd;

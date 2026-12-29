@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-309 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+314 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,7 +330,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (14/33)
+## routes_olt_ports (19/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -339,9 +339,9 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/onu-type/add` | - |
 | GET | `/api/olt/<int:olt_id>/onu-types` | - |
 | GET | `/api/olt/<int:olt_id>/onu-types-full` | ya |
-| POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | - |
+| POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/edit` | ya |
 | GET | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/optical` | ya |
-| POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/toggle` | - |
+| POST | `/api/olt/<int:olt_id>/pon-port/<int:port_id>/toggle` | ya |
 | GET | `/api/olt/<int:olt_id>/pon-ports` | - |
 | GET | `/api/olt/<int:olt_id>/pon-stats/<int:slot>` | - |
 | GET | `/api/olt/<int:olt_id>/pon-structure` | ya |
@@ -352,10 +352,10 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/olt/<int:olt_id>/speed-profiles-full` | - |
 | POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/tcont/add` | ya |
-| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/configure` | - |
-| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/description` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/configure` | ya |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/description` | ya |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/ip` | - |
-| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/toggle` | - |
+| POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/toggle` | ya |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/vlan/remove` | - |
 | POST | `/api/olt/<int:olt_id>/uplink/refresh` | - |

@@ -5,6 +5,7 @@ Pakai: tools/compat.py <folder nms-ztec320> <biner salfanet-nms>
 """
 import base64
 import http.client
+import http.server
 import hashlib
 import json
 import os
@@ -1587,6 +1588,166 @@ def dd_tests(db):
     print(f'OK sama Down Detector ({len(reads) * 2 + len(writes)} permintaan)')
 
 
+def dd_poller_tests(db, env, source, binary):
+    """Satu putaran pemantau Down Detector: Rust dan Python menulis status yang sama."""
+    import socket
+    import struct
+    import threading
+
+    def reply(address):
+        if address == 'mati.test':
+            return [['=seq=0', '=status=timeout', '=sent=1', '=received=0', '=packet-loss=100'],
+                    ['=seq=1', '=status=timeout', '=sent=2', '=received=0', '=packet-loss=100']]
+        rtt = '2s100ms' if address == 'lambat.test' else '3ms250us'
+        return [['=seq=0', f'=time={rtt}', '=sent=1', '=received=1', '=packet-loss=0', f'=avg-rtt={rtt}'],
+                ['=seq=1', f'=time={rtt}', '=sent=2', '=received=2', '=packet-loss=0', f'=avg-rtt={rtt}']]
+
+    def serve(conn):
+        stream = conn.makefile('rb')
+
+        def read():
+            sentence = []
+            while True:
+                head = stream.read(1)
+                if not head:
+                    return None
+                n = head[0]
+                if n >= 0x80:
+                    n = ((n & 0x3f) << 8) | stream.read(1)[0]
+                if not n:
+                    return sentence
+                sentence.append(stream.read(n).decode())
+
+        def send(*sentences):
+            for words in sentences:
+                for word in [*words, '']:
+                    raw = word.encode()
+                    conn.sendall((bytes([len(raw)]) if len(raw) < 128 else struct.pack('>H', len(raw) | 0x8000)) + raw)
+
+        while True:
+            try:
+                words = read()
+            except ConnectionResetError:
+                break
+            if words is None:
+                break
+            args = dict(w[1:].split('=', 1) for w in words[1:])
+            if words[0] == '/login':
+                if args['name'] == 'salah':
+                    send(['!trap', '=message=invalid user name or password'], ['!done'])
+                else:
+                    assert args['password'] == 'sandi-' + 'uji', 'sandi router tidak terbuka'
+                    send(['!done'])
+            elif words[0] == '/ping':
+                send(*[['!re', *row] for row in reply(args['address'])], ['!done'])
+            else:  # pemantau link Python ikut tersambung ke router tiruan
+                send(['!done'])
+        conn.close()
+
+    server = socket.create_server(('127.0.0.1', 0))
+    port = server.getsockname()[1]
+
+    def accept():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            threading.Thread(target=serve, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+
+    class Rest(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            assert self.path == '/rest/ping' and self.headers['authorization'].startswith('Basic ')
+            rows = [dict(w[1:].split('=', 1) for w in row) for row in reply(asked['address'])]
+            body = json.dumps(rows).encode()
+            self.send_response(200)
+            self.send_header('content-type', 'application/json')
+            self.send_header('content-length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    rest = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Rest)
+    threading.Thread(target=rest.serve_forever, daemon=True).start()
+    closed = socket.socket()
+    closed.bind(('127.0.0.1', 0))
+    dead_port = closed.getsockname()[1]
+
+    tables = ('dd_targets', 'dd_checks', 'dd_state', 'dns_resolvers', 'dns_domains', 'dns_checks',
+              'mikrotik_devices', 'system_config')
+    original = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def restore(state):
+        for n, saved in state.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in saved:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def add(table, **values):
+        for _, name, kind, notnull, default, _pk in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if notnull and default is None and name != 'id' and name not in values:
+                values[name] = 0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    # Sandi router dienkripsi oleh Python supaya Rust harus membukanya.
+    encrypted = subprocess.run(
+        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\nimport downdetector\n"
+         "with app.app_context():\n downdetector.ensure_seed()\n"
+         " print('HASIL=' + encrypt_field('sandi-' + 'uji'))"],
+        cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
+    db.execute("INSERT OR REPLACE INTO system_config(key, value) VALUES ('dd_enabled', '0')")
+    for n in ('dd_checks', 'dd_state', 'dns_checks', 'mikrotik_devices'):
+        db.execute(f'DELETE FROM {n}')
+    db.execute('UPDATE dd_targets SET enabled = 0')
+    db.execute('UPDATE dns_resolvers SET enabled = 0')
+    for i, (host, web) in enumerate((('cepat.test', 0), ('lambat.test', 0), ('mati.test', 0),
+                                      ('localhost', 1), ('tidak-ada.invalid', 1))):
+        add('dd_targets', id=8900 + i, key=f'uji-{i}', name=host, host=host, category='custom',
+            check_http=web, check_icmp=0 if web else 1, enabled=1, builtin=0, sort=200 + i)
+    for i, (user, to) in enumerate((('admin', port), ('salah', port), ('admin', dead_port))):
+        add('mikrotik_devices', id=8900 + i, name=f'R{i}', host='127.0.0.1', api_mode='api', api_port=to,
+            api_ssl=0, api_user=user, api_password=encrypted, enabled=1)
+    add('mikrotik_devices', id=8903, name='R3', host='127.0.0.1', api_mode='rest',
+        api_port=rest.server_address[1], api_ssl=0, api_user='admin', api_password=encrypted, enabled=1)
+    db.commit()
+    start = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def results():
+        checks = db.execute('SELECT target_id, source, ok, latency_ms IS NULL, detail FROM dd_checks').fetchall()
+        states = db.execute('SELECT target_id, source, status, fails, since IS NULL, detail,'
+                            ' since = updated_at FROM dd_state').fetchall()
+        fixed = lambda text: 'router tidak terjangkau' if (text or '').startswith('router tidak') else text
+        return (sorted((*r[:4], fixed(r[4])) for r in checks),
+                sorted((*r[:5], fixed(r[5]), r[6]) for r in states))
+
+    python_cycle = [sys.executable, '-c', 'from app import app\nimport downdetector\n'
+                    'with app.app_context(): downdetector.run_cycle(app)']
+    outcomes = []
+    for command, cwd in ((python_cycle, source), ([str(binary), '--dd-cycle'], None)):
+        restore(start)
+        rounds = []
+        for _ in range(4):  # ambang gagal 3: degraded lalu down
+            subprocess.run(command, cwd=cwd, env=env, capture_output=True, check=True, timeout=120)
+            rounds.append(results())
+        outcomes.append(rounds)
+    for number, (a, b) in enumerate(zip(*outcomes), 1):
+        assert a == b, ('putaran', number, a, b)
+    last = outcomes[0][-1][1]
+    assert {'up', 'slow', 'down', 'unknown'} <= {r[2] for r in last}, last
+    print('OK pemantau down detector:', len(outcomes[0][-1][0]), 'hasil cek sama setelah 4 putaran')
+    server.close()
+    rest.shutdown()
+    closed.close()
+    restore(original)
+
+
 def write_tests(db, env):
     """Simpan/ubah/hapus: jawaban, isi tabel, dan log harus sama di Python dan Rust."""
     from cryptography.fernet import Fernet
@@ -2490,6 +2651,7 @@ def main():
         settings_write_tests(db)
         acs_tests(db)
         dd_tests(db)
+        dd_poller_tests(db, env, source, binary)
         verify_chain(source, env)
 
         db.execute('DELETE FROM users')
@@ -2510,8 +2672,16 @@ def main():
     finally:
         for p in procs:
             p.terminate()
-        for p in procs:
-            p.wait(timeout=20)
+        for p in reversed(procs):  # Rust dulu: harus berhenti bersih
+            try:
+                p.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                if p is not procs[0]:
+                    raise
+                # Python menunggu utas pemantaunya sendiri selesai.
+                print('catatan: server Python dihentikan paksa')
+                p.kill()
+                p.wait()
         log.close()
         shutil.rmtree(data, ignore_errors=True)
 

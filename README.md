@@ -47,6 +47,18 @@ server Rust di-restart. Bila `REDIS_URL` diisi, login tetap ditangani Python.
 | `NMS_INSTANCE_DIR` | `NMS_DATA_DIR/instance` | folder `instance` Flask (foto OLT) |
 | `NMS_RUST_LISTEN` | `127.0.0.1:5080` | alamat server Rust |
 | `NMS_PYTHON_BACKEND` | `127.0.0.1:5000` | alamat NMS Python |
+| `NMS_RUST_POLLERS` | kosong (mati) | pemantau latar belakang versi Rust: `downdetector` |
+
+## Pemantau latar belakang
+
+Semua pemantau masih dijalankan Python. Versi Rust Down Detector + DNS Monitor sudah ada
+tetapi **mati**, karena Python belum punya sakelar untuk mematikan pemantaunya; kalau keduanya
+jalan, pengecekan dan riwayatnya dobel. Jangan isi `NMS_RUST_POLLERS` di server yang Python-nya
+masih memantau.
+
+Untuk mencoba satu putaran saja (menulis hasil ke database):
+
+    NMS_DATA_DIR=/opt/salfanet-nms/backend ./salfanet-nms --dd-cycle
 
 ## Uji
 

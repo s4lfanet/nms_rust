@@ -24,6 +24,7 @@ mod onu_view;
 mod onus;
 mod pages;
 mod password;
+mod poll;
 mod proxy;
 mod reads;
 mod reports;
@@ -154,6 +155,17 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    // Satu putaran pemantau lalu keluar, untuk memeriksa hasil di server.
+    if std::env::args().any(|a| a == "--dd-cycle") {
+        match poll::once(&cfg) {
+            Ok((web, dns)) => println!("down detector: {web} cek HTTPS, {dns} query DNS"),
+            Err(e) => {
+                eprintln!("down detector gagal: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let listener = match tokio::net::TcpListener::bind(cfg.listen).await {
         Ok(l) => l,
         Err(e) => {
@@ -167,8 +179,10 @@ async fn main() {
         cfg.listen,
         cfg.backend
     );
+    let cfg = Arc::new(cfg);
+    poll::start(&cfg, &std::env::var("NMS_RUST_POLLERS").unwrap_or_default());
     let app = Arc::new(App {
-        cfg: Arc::new(cfg),
+        cfg,
         client: proxy::client(),
         limiter: limit::Limiter::default(),
     });

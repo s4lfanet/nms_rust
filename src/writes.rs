@@ -99,6 +99,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("POST", ["olt", "test-connection"]) => TestOlt(None),
         ("POST", ["olt", id, "test-connection"]) => TestOlt(Some(number(id)?)),
         ("POST", ["onu", id, "update-field"]) => Onu(number(id)?, onu_action::OnuCmd::Field),
+        ("POST", ["onu", id, "update"]) => Onu(number(id)?, onu_action::OnuCmd::Update),
         ("PUT", ["technician-areas", "scope"]) => AreaScope,
         ("POST", ["technician-areas", "bulk"]) => AddAreas,
         ("DELETE", ["technician-areas", id]) => DeleteArea(number(id)?),

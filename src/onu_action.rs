@@ -11,7 +11,7 @@ use crate::{
     telnet::Telnet,
 };
 use regex::Regex;
-use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
+use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -28,6 +28,8 @@ pub enum OnuCmd {
     /// POST /api/onu/<id>/delete (hapus lalu sync OLT).
     Remove,
     Traffic,
+    /// POST /api/onu/<id>/update (form edit dan ubah teknisi/ODP).
+    Update,
 }
 
 struct Onu {
@@ -407,6 +409,211 @@ fn field(
     ))
 }
 
+/// Nilai satu kolom form edit; None = biar Python yang menangani.
+fn column(key: &str, value: &Value) -> Option<SqlValue> {
+    let text = |v: &str| (!v.chars().any(char::is_control)).then(|| v.to_string());
+    let blank = matches!(value, Value::Null) || value.as_str() == Some("");
+    Some(match key {
+        "name" | "description" => SqlValue::Text(text(value.as_str()?)?),
+        "actual_type" | "serial_number" => SqlValue::Text(text(value.as_str()?.trim())?),
+        "pppoe" if value.is_null() => SqlValue::Null,
+        "pppoe" => SqlValue::Text(text(value.as_str()?)?),
+        "technician_id" if blank => SqlValue::Null,
+        "technician_id" => SqlValue::Integer(integer(value).filter(|v| *v > 0)?),
+        "latitude" | "longitude" if blank => SqlValue::Null,
+        "latitude" | "longitude" => {
+            let number = match value {
+                Value::String(s) => coordinate(s.trim())?,
+                other => other.as_f64()?,
+            };
+            // Angka 0 dianggap kosong oleh Python.
+            if value.is_number() && number == 0.0 {
+                return None;
+            }
+            SqlValue::Real(number)
+        }
+        "map_locked" => SqlValue::Integer(i64::from(value.as_bool()?)),
+        _ => return None,
+    })
+}
+
+fn integer(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(s) => s.trim().parse().ok(),
+        other => other.as_i64(),
+    }
+}
+
+/// Seperti Python: database disimpan, lalu nama/deskripsi dikirim ke OLT ZTE;
+/// kegagalan OLT tidak menggagalkan penyimpanan. `onu_type` tetap di Python.
+fn update(
+    conn: &Connection,
+    cfg: &Config,
+    me: &Me,
+    id: i64,
+    onu: &Onu,
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
+    let mut columns: Vec<(&str, SqlValue)> = Vec::new();
+    let mut port = None;
+    let mut fields = Vec::new();
+    for (key, value) in data {
+        let permission = match key.as_str() {
+            "name" | "actual_type" => "edit_onu_name",
+            "description" => "edit_onu_description",
+            "pppoe" | "serial_number" | "onu_id" | "technician_id" | "latitude" | "longitude"
+            | "map_locked" | "odp_port_id" => "configure_onu",
+            "onu_type" => return Ok(None),
+            // Python mengabaikan kunci lain.
+            _ => {
+                fields.push(format!("'{key}'"));
+                continue;
+            }
+        };
+        if !me.has(permission) {
+            return Ok(None);
+        }
+        fields.push(format!("'{key}'"));
+        match key.as_str() {
+            "odp_port_id" => {
+                let blank = value.is_null() || value.as_str() == Some("");
+                port = match integer(value) {
+                    _ if blank => Some(None),
+                    Some(n) => Some((n != 0).then_some(n)),
+                    None => return Ok(None),
+                };
+            }
+            "onu_id" => match integer(value) {
+                Some(n) if (1..=128).contains(&n) => columns.push(("onu_id", SqlValue::Integer(n))),
+                Some(_) => {}
+                None => return Ok(None),
+            },
+            name => {
+                let Some(value) = column(name, value) else {
+                    return Ok(None);
+                };
+                let name = match name {
+                    "name" => "name",
+                    "description" => "description",
+                    "actual_type" => "actual_type",
+                    "serial_number" => "serial_number",
+                    "pppoe" => "pppoe",
+                    "technician_id" => "technician_id",
+                    "latitude" => "latitude",
+                    "longitude" => "longitude",
+                    _ => "map_locked",
+                };
+                columns.push((name, value));
+            }
+        }
+    }
+    if onu.vendor == "hioso" && data.contains_key("name") {
+        return Ok(None);
+    }
+    let given = |key: &str| data.get(key).and_then(Value::as_str);
+    let (title, note) = (given("name"), given("description"));
+    let mut commands = Vec::new();
+    if onu.vendor == "zte" && (title.is_some() || note.is_some()) {
+        if onu.epon {
+            commands.push(format!(
+                "property description $${}$${}",
+                title.unwrap_or(&onu.name),
+                note.unwrap_or(&onu.description)
+            ));
+        } else {
+            commands.extend(title.map(|v| format!("name {v}")));
+            commands.extend(note.map(|v| format!("description {v}")));
+        }
+    }
+    // '?' memicu bantuan CLI; biarkan Python.
+    if commands.iter().any(|c| c.contains('?')) {
+        return Ok(None);
+    }
+    let cli = if commands.is_empty() || !onu.has_cli {
+        None
+    } else if cfg.telnet {
+        let Some(cli) = olt_cli(conn, cfg, onu.olt)? else {
+            return Ok(None);
+        };
+        Some(cli)
+    } else {
+        return Ok(None);
+    };
+
+    for (name, value) in &columns {
+        conn.execute(
+            &format!("UPDATE onus SET {name} = ?1 WHERE id = ?2"),
+            params![value, id],
+        )?;
+    }
+    if let Some(port) = port {
+        link_port(conn, id, port)?;
+    }
+    if let (Some(cli), Some(position)) = (cli, position(conn, id)?) {
+        let kind = if onu.epon { "epon" } else { "gpon" };
+        let iface = format!("{kind}-onu_{position}");
+        match cli.login() {
+            Some(mut tn) => {
+                let _ = tn.command("end", 5);
+                if enter(&mut tn, &format!("interface {iface}")).is_ok() {
+                    for command in &commands {
+                        if tn.command(command, 10).is_none() {
+                            break;
+                        }
+                    }
+                }
+                let _ = tn.command("end", 5);
+            }
+            None => eprintln!("Update ONU {id}: CLI tidak tersambung, hanya database disimpan"),
+        }
+    }
+    if !commands.is_empty() && onu.has_cli {
+        write_later(conn, cfg, onu.olt)?;
+    }
+    let (place, name): (Option<String>, Option<String>) = conn.query_row(
+        "SELECT frame || '/' || slot || '/' || port || ':' || onu_id, name FROM onus WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(admin::saved(
+        json!({"success": true}),
+        Note {
+            action: "onu_update",
+            category: "onu",
+            detail: format!(
+                "Updated {} — fields: [{}]",
+                name.unwrap_or_else(|| "None".into()),
+                fields.join(", ")
+            ),
+            target: place.unwrap_or_else(|| id.to_string()),
+        },
+    ))
+}
+
+/// Posisi ONU sesudah disimpan (ONU ID bisa baru saja diubah).
+fn position(conn: &Connection, id: i64) -> Sql<Option<String>> {
+    conn.query_row(
+        "SELECT frame || '/' || slot || '/' || port || ':' || onu_id FROM onus WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+}
+
+/// `_link_odp_port`: lepas port lama, lalu pasang (menggeser penghuni lama).
+fn link_port(conn: &Connection, onu: i64, port: Option<i64>) -> Sql<()> {
+    conn.execute(
+        "UPDATE ftth_odp_port SET onu_id = NULL, status = 'available' WHERE onu_id = ?1",
+        [onu],
+    )?;
+    if let Some(port) = port {
+        conn.execute(
+            "UPDATE ftth_odp_port SET onu_id = ?1, status = 'used' WHERE id = ?2",
+            params![onu, port],
+        )?;
+    }
+    Ok(())
+}
+
 fn remove(conn: &Connection, cli: &Cli, id: i64, onu: &Onu) -> Sql<Option<Reply>> {
     let (Some(iface), Some(mut tn)) = (onu.interface(), cli.login()) else {
         return Ok(None);
@@ -578,6 +785,9 @@ pub fn run(
     }
     if cmd == OnuCmd::Field {
         return field(conn, cfg, me, id, &onu, data);
+    }
+    if cmd == OnuCmd::Update {
+        return update(conn, cfg, me, id, &onu, data);
     }
     let resync =
         cmd == OnuCmd::Action && data.get("action").and_then(Value::as_str) == Some("resync");

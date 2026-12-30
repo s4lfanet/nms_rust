@@ -37,6 +37,7 @@ pub enum MiscPage {
     OltCli(i64, crate::onu_cli::OltRead),
     Syslog(String),
     Rack(i64),
+    LiveDetail(i64),
     WaRead(&'static str),
     GenieFaults,
     GenieTasks(i64),
@@ -104,6 +105,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         }
         ["olt", id, "rack"] => MiscPage::Rack(number(id)?),
         ["olt", id, "chassis"] => MiscPage::Chassis(number(id)?),
+        ["onu", id, "live-detail"] => MiscPage::LiveDetail(number(id)?),
         ["onu", id, "diagnosis"] => MiscPage::Diagnosis(number(id)?),
         ["onu", id, "link-state"] => MiscPage::LinkState(number(id)?),
         ["onu", id, "pppoe-events"] => {
@@ -537,6 +539,7 @@ pub fn render(
             | crate::onu_cli::OltRead::Fan,
         ) => "settings_ip_olts",
         MiscPage::VerifyLogs => "manage_users",
+        MiscPage::LiveDetail(_) => "view_onus",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
@@ -623,6 +626,13 @@ pub fn render(
             Some(body) => body,
             None => return Ok(None),
         },
+        MiscPage::LiveDetail(onu) => {
+            let secrets = access(conn, user, "configure_onu")?.1;
+            match crate::live_detail::page(conn, cfg, *onu, secrets)? {
+                Some(body) => body,
+                None => return Ok(None),
+            }
+        }
         MiscPage::Rack(olt) => match crate::rack::page(conn, cfg, *olt)? {
             Some(body) => body,
             None => return Ok(None),

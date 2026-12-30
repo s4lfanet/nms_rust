@@ -30,7 +30,7 @@ fn take(data: &[u8]) -> Option<(u8, &[u8], &[u8])> {
 }
 
 fn number(body: &[u8]) -> u64 {
-    body.iter().fold(0, |n, b| n << 8 | u64::from(*b))
+    body.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
 }
 
 fn request(community: &str, id: [u8; 4], oid: &[u8]) -> Vec<u8> {
@@ -67,7 +67,7 @@ fn answer(packet: &[u8], id: [u8; 4]) -> Option<(u8, Vec<u8>)> {
     let (_, bind, _) = take(list)?;
     let (_, _, rest) = take(bind)?; // OID
     let (tag, value, _) = take(rest)?;
-    (value.len() <= 8).then(|| (tag, value.to_vec()))
+    Some((tag, value.to_vec()))
 }
 
 fn get(host: &str, port: u16, community: &str, oid: &[u8]) -> Option<(u8, Vec<u8>)> {
@@ -78,7 +78,7 @@ fn get(host: &str, port: u16, community: &str, oid: &[u8]) -> Option<(u8, Vec<u8
     socket.connect((host, port)).ok()?;
     socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let packet = request(community, id, oid);
-    let mut buffer = [0; 1500];
+    let mut buffer = [0; 4096];
     for _ in 0..2 {
         socket.send(&packet).ok()?;
         if let Ok(size) = socket.recv(&mut buffer) {
@@ -94,8 +94,13 @@ pub fn uptime(host: &str, port: u16, community: &str) -> Option<u64> {
     (tag == 0x43).then(|| number(&value))
 }
 
-/// Nilai INTEGER dari OID bertitik.
-pub fn integer(host: &str, port: u16, community: &str, oid: &str) -> Option<i64> {
+/// OCTET STRING dari OID bertitik (dibaca latin-1 seperti pysnmp).
+pub fn string(host: &str, port: u16, community: &str, oid: &str) -> Option<String> {
+    let (tag, value) = get(host, port, community, &encode(oid)?)?;
+    (tag == 0x04).then(|| value.into_iter().map(char::from).collect())
+}
+
+fn encode(oid: &str) -> Option<Vec<u8>> {
     let parts: Vec<u64> = oid
         .split('.')
         .map(|p| p.parse().ok())
@@ -111,7 +116,12 @@ pub fn integer(host: &str, port: u16, community: &str, oid: &str) -> Option<i64>
         }
         body.extend(bytes.iter().rev());
     }
-    let (tag, value) = get(host, port, community, &body)?;
+    Some(body)
+}
+
+/// Nilai INTEGER dari OID bertitik.
+pub fn integer(host: &str, port: u16, community: &str, oid: &str) -> Option<i64> {
+    let (tag, value) = get(host, port, community, &encode(oid)?)?;
     if !matches!(tag, 0x02 | 0x41 | 0x42) {
         return None;
     }

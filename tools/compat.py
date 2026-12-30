@@ -2279,6 +2279,106 @@ def chassis_tests(db, env):
     print(f'OK sama rak OLT ({len(got[0]["chassis"])} slot)')
 
 
+def olt_connection_tests(db, env):
+    """Tes koneksi OLT ke agen SNMP, Telnet, dan web tiruan: jawaban dan kolom status sama."""
+    import socketserver
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt = db.execute('SELECT id FROM olts ORDER BY id LIMIT 1').fetchone()[0]
+    password = '-'.join(('uji', 'cli'))
+    state = {'web': 200}
+    descr = b'ZXAN C320 Software, Version V2.1.0 Copyright ZTE ' * 3
+    agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    agent.bind(('127.0.0.1', 0))
+
+    def serve():
+        def item(data):
+            size, start = data[1], 2
+            if size & 0x80:
+                start = 2 + (size & 0x7f)
+                size = int.from_bytes(data[2:start], 'big')
+            return data[:start + size], data[start:start + size], data[start + size:]
+
+        def tlv(tag, body):
+            size = bytes([len(body)]) if len(body) < 128 else bytes([0x82]) + len(body).to_bytes(2, 'big')
+            return bytes([tag]) + size + body
+
+        while True:
+            try:
+                packet, peer = agent.recvfrom(1500)
+            except OSError:
+                return
+            message = item(packet)[1]
+            version, _, rest = item(message)
+            community, _, rest = item(rest)
+            request_id, _, rest = item(item(rest)[1])
+            rest = item(item(rest)[2])[2]
+            oid = item(item(item(rest)[1])[1])[0]
+            if oid.endswith(bytes([1, 3, 0])):
+                value = tlv(0x43, (500).to_bytes(2, 'big'))
+            else:
+                value = tlv(0x04, descr)
+            pdu = tlv(0xa2, request_id + tlv(2, b'\0') + tlv(2, b'\0') + tlv(0x30, tlv(0x30, oid + value)))
+            agent.sendto(tlv(0x30, version + community + pdu), peer)
+
+    threading.Thread(target=serve, daemon=True).start()
+
+    class Cli(socketserver.BaseRequestHandler):
+        def handle(self):
+            for prompt in (b'Username:', b'Password:', b'ZXAN#'):
+                self.request.sendall(prompt)
+                if not self.request.recv(1024):
+                    return
+            self.request.sendall(b'ZXAN#')
+            self.request.recv(1024)
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(state['web'])
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+
+    socketserver.ThreadingTCPServer.daemon_threads = True
+    cli = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Cli)
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Web)
+    for server in (cli, web):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    columns = 'firmware_version, snmp_status, telnet_status, is_online, connection_status'
+    old = tuple(db.execute(f'SELECT {columns} FROM olts WHERE id = ?', (olt,)).fetchone())
+    ports = {'ip_address': '127.0.0.1', 'snmp_port': agent.getsockname()[1],
+             'telnet_port': cli.server_address[1], 'web_port': web.server_address[1]}
+    login = {'cli_username': 'zte', 'cli_password': password, 'ssh_enabled': False}
+    total = 0
+    for path in (f'/api/olt/{olt}/test-connection', '/api/olt/test-connection'):
+        for code, extra in ((200, login), (401, login), (500, login), (200, {'cli_username': ''})):
+            state['web'] = code
+            got = []
+            for port in (PY, RS):
+                db.execute(f"UPDATE olts SET firmware_version = '', snmp_status = '', telnet_status = '',"
+                           f" is_online = 0, connection_status = '' WHERE id = ?", (olt,))
+                db.commit()
+                status, headers, data = request(port, 'POST', path, cookie, body={**ports, **extra},
+                                                headers={'X-Requested-With': 'x'})
+                assert port == PY or headers.get('x-nms-engine') == 'rust', (path, code, data[:300])
+                row = tuple(db.execute(f'SELECT {columns} FROM olts WHERE id = ?', (olt,)).fetchone())
+                got.append((status, json.loads(data), row))
+            assert got[0] == got[1], (path, code, got)
+            assert got[0][1]['results']['snmp']['ok'], got[0]
+            total += 1
+    agent.close()
+    for server in (cli, web):
+        server.shutdown()
+        server.server_close()
+    db.execute(f"UPDATE olts SET {', '.join(c + ' = ?' for c in columns.split(', '))} WHERE id = ?", (*old, olt))
+    db.commit()
+    print(f'OK sama tes koneksi OLT ({total} permintaan)')
+
+
 def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
@@ -4812,6 +4912,7 @@ def main():
         olt_delete_tests(db, env)
         db_backup_tests(db, env)
         telnet_tests(db, env)
+        olt_connection_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

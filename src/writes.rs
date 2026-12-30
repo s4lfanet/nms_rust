@@ -9,8 +9,8 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, onu_action,
-    onu_scan, onu_status, router_ops, settings_write, snmp, syslog, wa, web, App,
+    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_test,
+    onu_action, onu_scan, onu_status, router_ops, settings_write, snmp, syslog, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -44,6 +44,7 @@ pub enum Write {
     Genie(genieacs::GenieOp),
     Wa(wa::WaOp),
     Olt(olt_admin::OltOp),
+    TestOlt(Option<i64>),
     OnuStatus(i64),
     Onu(i64, onu_action::OnuCmd),
     ClearSyslog,
@@ -77,6 +78,8 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("POST", ["onu", id, "save-config"]) => Onu(number(id)?, onu_action::OnuCmd::SaveConfig),
         ("POST", ["onu", id, "refresh-status"]) => Onu(number(id)?, onu_action::OnuCmd::Refresh),
         ("POST", ["onu", id, "resync-config"]) => Onu(number(id)?, onu_action::OnuCmd::Resync),
+        ("POST", ["olt", "test-connection"]) => TestOlt(None),
+        ("POST", ["olt", id, "test-connection"]) => TestOlt(Some(number(id)?)),
         ("POST", ["onu", id, "update-field"]) => Onu(number(id)?, onu_action::OnuCmd::Field),
         ("PUT", ["technician-areas", "scope"]) => AreaScope,
         ("POST", ["technician-areas", "bulk"]) => AddAreas,
@@ -152,6 +155,7 @@ pub async fn handle(
             Write::ClearSyslog => syslog::clear(&cfg, me, &data),
             Write::Onu(onu, cmd) => onu_action::run(conn, &cfg, me, onu, cmd, &data),
             Write::OltCmd(op) => olt_cmd::run(conn, &cfg, me, op, &data),
+            Write::TestOlt(olt) => olt_test::run(conn, &cfg, me, olt, &data),
             Write::Olt(op) => olt_admin::run(conn, &cfg, me, op, &data),
             Write::Router(op) => router_ops::run(conn, &cfg, me, &op, &data),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
@@ -540,10 +544,9 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | OnuStatus(_) | Onu(..) | ClearSyslog
-        | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
-            return Ok(None)
-        }
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | OnuStatus(_) | Onu(..)
+        | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -719,9 +722,8 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | OnuStatus(_) | Onu(..) | ClearSyslog
-        | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
-            None
-        }
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | OnuStatus(_) | Onu(..)
+        | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => None,
     })
 }

@@ -44,6 +44,9 @@ pub enum GenieOp {
     DelObject(i64),
     AddWan(i64),
     WanBind(i64),
+    /// GET /api/genieacs/bulk/jobs/<id> dan /bulk/options.
+    BulkJob(i64),
+    BulkOptions,
 }
 
 impl GenieOp {
@@ -52,6 +55,8 @@ impl GenieOp {
         matches!(
             self,
             Self::Test
+                | Self::BulkJob(_)
+                | Self::BulkOptions
                 | Self::DeleteFault(_)
                 | Self::Reboot(_)
                 | Self::Refresh(_)
@@ -71,6 +76,13 @@ pub fn route(method: &str, path: &str) -> Option<GenieOp> {
         let id = percent_decode_str(raw).decode_utf8().ok()?;
         let fine = !id.is_empty() && !id.chars().any(char::is_control);
         return fine.then(|| GenieOp::DeleteFault(id.into_owned()));
+    }
+    if method == "GET" {
+        if path == "/api/genieacs/bulk/options" {
+            return Some(GenieOp::BulkOptions);
+        }
+        let id = path.strip_prefix("/api/genieacs/bulk/jobs/")?;
+        return number(id).map(GenieOp::BulkJob);
     }
     if method != "POST" {
         return None;
@@ -618,8 +630,129 @@ fn task(op: &GenieOp, server: &Nbi, device: &str, data: &Map<String, Value>) -> 
             )
         }
         GenieOp::Test | GenieOp::DeleteFault(_) => None,
+        GenieOp::BulkJob(_) | GenieOp::BulkOptions => None,
         GenieOp::AddWan(_) | GenieOp::WanBind(_) => None,
     }
+}
+
+/// acs_bulk.job_dict dengan daftar item. Job tidak ada → Python (404).
+fn bulk_job(conn: &Connection, id: i64) -> Sql<Option<Reply>> {
+    let parsed = |text: Option<String>| -> Value {
+        let text = text
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "{}".into());
+        serde_json::from_str(&text).unwrap_or_else(|_| json!({}))
+    };
+    let time = |text: Option<String>| text.map(|t| crate::omci_wan::iso(&t));
+    let job = conn
+        .query_row(
+            "SELECT action, params, filters, total, done, queued, failed, status, created_by,
+                    created_at, finished_at FROM acs_bulk_jobs WHERE id = ?1",
+            [id],
+            |r| {
+                Ok(json!({
+                    "id": id,
+                    "action": r.get::<_, Option<String>>(0)?,
+                    "params": parsed(r.get(1)?),
+                    "filters": parsed(r.get(2)?),
+                    "total": r.get::<_, Option<i64>>(3)?,
+                    "done": r.get::<_, Option<i64>>(4)?,
+                    "queued": r.get::<_, Option<i64>>(5)?,
+                    "failed": r.get::<_, Option<i64>>(6)?,
+                    "status": r.get::<_, Option<String>>(7)?,
+                    "created_by": r.get::<_, Option<String>>(8)?,
+                    "created_at": time(r.get(9)?),
+                    "finished_at": time(r.get(10)?),
+                }))
+            },
+        )
+        .optional()?;
+    let Some(mut job) = job else {
+        return Ok(None);
+    };
+    let items: Vec<Value> = conn
+        .prepare(
+            "SELECT onu_id, onu_name, status, message FROM acs_bulk_job_items
+             WHERE job_id = ?1 ORDER BY id",
+        )?
+        .query_map([id], |r| {
+            Ok(json!({
+                "onu_id": r.get::<_, Option<i64>>(0)?,
+                "name": r.get::<_, Option<String>>(1)?,
+                "status": r.get::<_, Option<String>>(2)?,
+                "message": r.get::<_, Option<String>>(3)?,
+            }))
+        })?
+        .collect::<Sql<_>>()?;
+    job["items"] = Value::Array(items);
+    Ok(admin::ok(json!({"success": true, "job": job})))
+}
+
+fn bulk_options(conn: &Connection, server: Option<&Nbi>) -> Sql<Option<Reply>> {
+    let named = |sql: &str| -> Sql<Vec<(i64, Option<String>)>> {
+        conn.prepare(sql)?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    };
+    let olts: Vec<Value> = named("SELECT id, name FROM olts ORDER BY name")?
+        .into_iter()
+        .map(|(id, name)| json!({"id": id, "name": name}))
+        .collect();
+    let mut models: Vec<String> = conn
+        .prepare(
+            "SELECT COALESCE(NULLIF(o.actual_type, ''), o.onu_type, '') FROM onus o
+             JOIN genieacs_device_map m ON m.onu_id = o.id",
+        )?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Sql<Vec<_>>>()?
+        .into_iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    models.sort();
+    models.dedup();
+    let mut nodes = Vec::new();
+    for (kind, table) in [
+        ("otb", "ftth_otb"),
+        ("jc", "ftth_jc"),
+        ("odc", "ftth_odc"),
+        ("odp", "ftth_odp"),
+    ] {
+        for (id, name) in named(&format!("SELECT id, name FROM {table} ORDER BY name"))? {
+            nodes.push(json!({"type": kind, "id": id, "name": name}));
+        }
+    }
+    let files: Vec<Value> = match server {
+        None => Vec::new(),
+        Some(server) => {
+            let Some((200, Some(Value::Array(rows)))) = server.get("/files") else {
+                return Ok(None);
+            };
+            let pick = |row: &Value, key: &str| row.get(key).cloned().unwrap_or(json!(""));
+            rows.iter()
+                .map(|file| {
+                    let meta = file.get("metadata").cloned().unwrap_or(Value::Null);
+                    let name = file
+                        .get("_id")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.is_empty())
+                        .map_or_else(|| pick(file, "filename"), |n| json!(n));
+                    json!({
+                        "name": name,
+                        "type": pick(&meta, "fileType"),
+                        "oui": pick(&meta, "oui"),
+                        "product_class": pick(&meta, "productClass"),
+                        "version": pick(&meta, "version"),
+                        "size": file.get("length").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect()
+        }
+    };
+    Ok(admin::ok(json!({
+        "success": true, "olts": olts, "models": models, "nodes": nodes,
+        "files": files, "max": 500,
+    })))
 }
 
 pub fn run(
@@ -632,6 +765,9 @@ pub fn run(
     if !me.has("genieacs_manage") {
         return Ok(None);
     }
+    if let GenieOp::BulkJob(id) = op {
+        return bulk_job(conn, *id);
+    }
     let server = nbi(conn, cfg)?;
     if matches!(server, Server::Unsupported) {
         return Ok(None);
@@ -640,8 +776,12 @@ pub fn run(
         Server::Ready(server) => Some(server),
         _ => None,
     };
+    if *op == GenieOp::BulkOptions {
+        return bulk_options(conn, server.as_ref());
+    }
     let onu = match op {
         GenieOp::Test => return Ok(test(server.as_ref())),
+        GenieOp::BulkJob(_) | GenieOp::BulkOptions => return Ok(None),
         GenieOp::DeleteFault(id) => return Ok(delete_fault(server.as_ref(), id)),
         GenieOp::Reboot(onu)
         | GenieOp::Refresh(onu)

@@ -45,7 +45,7 @@ pub(crate) fn load(conn: &Connection, id: i64) -> Sql<Option<Onu>> {
     .transpose()
 }
 
-fn iso(stored: &str) -> String {
+pub(crate) fn iso(stored: &str) -> String {
     let text = stored.replacen(' ', "T", 1);
     format!("{}Z", text.strip_suffix(".000000").unwrap_or(&text))
 }

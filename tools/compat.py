@@ -8,6 +8,7 @@ import http.client
 import http.server
 import hashlib
 import json
+import re
 import threading
 import socket
 import os
@@ -1599,6 +1600,8 @@ def telnet_tests(db, env):
             return '%Error 1: invalid onu type\r\n'
         if command.startswith('wan-ip 1 mode pppoe') and 'vlan-profile DITOLAK ' in command:
             return '%Error 1: vlan profile not found\r\n'
+        if command.startswith('tcont ') and command.endswith('profile DITOLAK'):
+            return '%Error 1: tcont profile not found\r\n'
         if command == 'name DITOLAK':
             return '%Error 1: invalid name\r\n'
         if command == 'speed 7':
@@ -1642,6 +1645,8 @@ def telnet_tests(db, env):
                     if command == 'configure terminal':
                         depth = 1
                     elif command.startswith(('interface ', 'pon-onu-mng ')) and depth:
+                        depth = 2
+                    elif command == 'pon' and depth:
                         depth = 2
                     if command == 'exit':
                         if not depth or not ('tagged' in state or 'nested' in state):
@@ -2073,6 +2078,67 @@ def telnet_tests(db, env):
             db.commit()
             got.append((json.loads(data), sent, logged))
         assert got[0] == got[1], (change, got)
+        del state['nested']
+    # Template zte_multi (wizard Add ONU): urutan perintah, pesan, dan log sama.
+    def service(**change):
+        return {'enabled': True, 'service_type': 'internet', 'vlan_mode': 'tag', 'vlans': ['300'],
+                'wan_mode': 'webpage', 'wan_ip_mode': 'PPPoE', 'vlan_profile': '', 'username': '',
+                'password': '', 'mvlan': '', 'profile_upload': '', 'profile_download': '', **change}
+
+    secret = '-'.join(('uji', 'rahasia'))
+
+    def ssid(**change):
+        return {'port': 'wifi_0/1', 'name': 'Rumah Uji', 'pass': secret, 'auth': 'wpa2', 'vlan': '',
+                'enabled': True, 'hidden': False, **change}
+
+    def multi(serial, services, **extra):
+        return {'template': 'zte_multi', 'serial': serial, 'traffic_profile': 'DL 20M', 'extra': {
+            'services': json.dumps(services), 'ssids': [], 'lan_vlans': ['', '', '', ''], 'use_veip': '',
+            'enable_tr069': '', 'acs_url': '', 'acs_user': '', 'acs_pass': '', 'tr069_vlan': '',
+            'tr069_vlan_mode': 'tag', 'enable_firewall': '', 'firewall_level': 'low', 'ont_style': 'default',
+            'port_map': [], 'security_web_port': '212', **extra}}
+
+    cases = [
+        multi('ZTEGUJI00101', [service(wan_mode='nat', username='a@isp', password=secret, profile_upload='UP10'),
+                               service(service_type='tr069', vlans=['900']),
+                               service(service_type='bridge', vlans=[], vlan_mode='untag'),
+                               service(service_type='iptv', mvlan='700', profile_download='DL5'),
+                               service(enabled=False)],
+              enable_tr069='true', acs_url='http://10.0.0.1:7547', acs_user='acs', acs_pass=secret,
+              ssids=[ssid(), ssid(port='wifi_0/5', auth='open', hidden=True, vlan='300'),
+                     ssid(port='wifi_0/3', enabled=False), ssid(name='')]),
+        multi('HWTCUJI00102', [service(service_type='tr069', vlan_profile='acs', vlans=['900']),
+                               service(wan_mode='wan', username='b@isp', password=secret, vlan_profile='net'),
+                               service(wan_mode='wan', wan_ip_mode='DHCP', vlan_profile='net'),
+                               service(wan_mode='wan', wan_ip_mode='STATIC', ip_address='10.1.1.2',
+                                       subnet_mask='255.255.255.0', vlan_profile='net', vlan_mode='qinq')],
+              enable_tr069='true', tr069_vlan_mode='untag', lan_vlans=['10', '', '30', '']),
+        multi('ZTEGUJI00103', [service(service_type='bridge', profile_upload='DITOLAK')], lan_vlans=[]),
+    ]
+    for case in cases:
+        state['nested'] = True
+        got = []
+        for port in (PY, RS):
+            state['commands'].clear()
+            status, headers, data = request(port, 'POST', '/api/pre-register', cookie,
+                                            body={**base_register, **case}, headers={'X-Requested-With': 'x'})
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+            time.sleep(1)  # auto-write berjalan di latar belakang
+            sent = [c for c in state['commands'] if c and c not in ('terminal length 0', 'exit', 'op', password, 'write')]
+            logged = tuple(db.execute("SELECT action, category, target, detail FROM action_logs"
+                                      " WHERE action = 'onu_register' ORDER BY id DESC LIMIT 1").fetchone() or ())
+            db.commit()
+            answer_ = json.loads(data)
+            if port == PY and case['extra']['ssids']:
+                # Bug Python: perulangan SSID menimpa variabel `port`, sehingga pesan dan
+                # verifikasi memakai nama port WiFi. Rust memakai port PON yang benar.
+                wrong = re.compile(r'1/2/wifi_0/\d')
+                assert wrong.search(answer_['message']), answer_
+                answer_['message'] = wrong.sub('1/2/3', answer_['message'])
+                sent = [wrong.sub('1/2/3', c) for c in sent]
+            got.append((answer_, sent, logged))
+        assert got[0] == got[1], (case['serial'], got)
+        assert secret not in got[1][0]['message']
         del state['nested']
     state['commands'].clear()
     # Konfirmasi reboot dijawab, dan penolakan OLT tidak disimpan.

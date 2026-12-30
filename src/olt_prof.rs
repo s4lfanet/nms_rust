@@ -349,3 +349,124 @@ pub fn run(
         _ => vlan(conn, cli, olt, op, data, target),
     }
 }
+
+/// (nama, up cir, up pir, down cir, down pir) dari `show onu-profile sla`.
+fn parse_sla(output: &str) -> Vec<[String; 5]> {
+    let Ok(split) = regex::Regex::new(r"(?i)Profile name:\s*") else {
+        return Vec::new();
+    };
+    let value = |line: &str, key: &str| -> Option<String> {
+        let rest = line.split_once(key)?.1.trim_start();
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (!digits.is_empty()).then_some(digits)
+    };
+    split
+        .split(output)
+        .skip(1)
+        .map(|block| {
+            let mut lines = block.trim().split('\n');
+            let name = lines.next().unwrap_or("").trim().to_string();
+            let mut row = [name, "0".into(), "0".into(), "0".into(), "0".into()];
+            for line in lines {
+                let line = line.to_lowercase();
+                let first = if line.contains("upstream") {
+                    1
+                } else if line.contains("downstream") {
+                    3
+                } else {
+                    continue;
+                };
+                if let Some(cir) = value(&line, "cir:") {
+                    row[first] = cir;
+                }
+                if let Some(pir) = value(&line, "pir:") {
+                    row[first + 1] = pir;
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+/// speed-profiles-full: profil SLA EPON dibaca ulang dari OLT, lalu semua
+/// profil dari database. Perintah baca saja; gagal terhubung → Python.
+pub fn sla_list(
+    conn: &rusqlite::Connection,
+    cfg: &crate::config::Config,
+    olt: i64,
+) -> rusqlite::Result<Option<crate::admin::Reply>> {
+    use rusqlite::OptionalExtension;
+    let has_cli: Option<bool> = conn
+        .query_row(
+            "SELECT (COALESCE(telnet_enabled, 0) = 1 OR COALESCE(ssh_enabled, 0) = 1)
+                    AND COALESCE(cli_username, '') != '' FROM olts WHERE id = ?1",
+            [olt],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if has_cli == Some(true) {
+        let cli = if cfg.telnet {
+            crate::onu_cli::olt_cli(conn, cfg, olt)?
+        } else {
+            None
+        };
+        let Some(mut tn) = cli.and_then(|cli| cli.login()) else {
+            return Ok(None);
+        };
+        let output = tn
+            .command("configure terminal", 5)
+            .and_then(|_| tn.command("epon", 5))
+            .and_then(|_| tn.command("show onu-profile sla", 10));
+        let _ = tn.command("end", 5);
+        let Some(output) = output else {
+            return Ok(None);
+        };
+        if output.contains("Profile name") {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM speed_profiles WHERE olt_id = ?1 AND profile_type = 'sla'",
+                [olt],
+            )?;
+            let now = crate::db::now_stored();
+            for [name, up_cir, up_pir, down_cir, down_pir] in parse_sla(&output) {
+                tx.execute(
+                    "INSERT INTO speed_profiles (olt_id, profile_type, name, type_val,
+                        fixed_bandwidth, sir, pir, assured_bandwidth, max_bandwidth, created_at)
+                     VALUES (?1, 'sla', ?2, '', '0', ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![olt, name, up_cir, up_pir, down_cir, down_pir, now],
+                )?;
+            }
+            tx.commit()?;
+        }
+    }
+    let text = |r: &rusqlite::Row, i, fallback: &str| {
+        Ok::<_, rusqlite::Error>(
+            r.get::<_, Option<String>>(i)?
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fallback.into()),
+        )
+    };
+    let list: Vec<serde_json::Value> = conn
+        .prepare(
+            "SELECT id, profile_type, name, type_val, fixed_bandwidth, assured_bandwidth,
+                    max_bandwidth, sir, pir
+             FROM speed_profiles WHERE olt_id = ?1 ORDER BY profile_type, name",
+        )?
+        .query_map([olt], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?,
+                "profile_type": r.get::<_, Option<String>>(1)?,
+                "name": r.get::<_, Option<String>>(2)?,
+                "type_val": text(r, 3, "")?,
+                "fixed_bandwidth": text(r, 4, "0")?,
+                "assured_bandwidth": text(r, 5, "0")?,
+                "max_bandwidth": text(r, 6, "0")?,
+                "sir": text(r, 7, "")?,
+                "pir": text(r, 8, "")?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(crate::admin::ok(
+        serde_json::json!({"success": true, "speed_profiles": list}),
+    ))
+}

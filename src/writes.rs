@@ -9,9 +9,9 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_system,
-    olt_test, onu_action, onu_scan, onu_status, router_ops, settings_write, snmp, syslog,
-    vps_routes, wa, web, App,
+    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_prof,
+    olt_system, olt_test, onu_action, onu_scan, onu_status, router_ops, settings_write, snmp,
+    syslog, vps_routes, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -46,6 +46,7 @@ pub enum Write {
     Wa(wa::WaOp),
     Olt(olt_admin::OltOp),
     TestOlt(Option<i64>),
+    SlaProfiles(i64),
     Vps(vps_routes::VpsOp),
     OltSystem(olt_system::SystemOp),
     OnuStatus(i64),
@@ -80,6 +81,9 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("POST", ["onu", id, "action"]) => Onu(number(id)?, onu_action::OnuCmd::Action),
         ("POST", ["onu", id, "save-config"]) => Onu(number(id)?, onu_action::OnuCmd::SaveConfig),
         ("POST", ["onu", id, "refresh-status"]) => Onu(number(id)?, onu_action::OnuCmd::Refresh),
+        ("POST", ["onu", id, "delete"]) => Onu(number(id)?, onu_action::OnuCmd::Remove),
+        ("GET", ["onu", id, "traffic"]) => Onu(number(id)?, onu_action::OnuCmd::Traffic),
+        ("GET", ["olt", id, "speed-profiles-full"]) => SlaProfiles(number(id)?),
         ("POST", ["onu", id, "resync-config"]) => Onu(number(id)?, onu_action::OnuCmd::Resync),
         ("POST", ["olt", "test-connection"]) => TestOlt(None),
         ("POST", ["olt", id, "test-connection"]) => TestOlt(Some(number(id)?)),
@@ -131,7 +135,8 @@ pub async fn handle(
             _,
             onu_action::OnuCmd::SaveConfig
             | onu_action::OnuCmd::Refresh
-            | onu_action::OnuCmd::Resync,
+            | onu_action::OnuCmd::Resync
+            | onu_action::OnuCmd::Remove,
         ) => &Method::DELETE,
         Write::OltCmd(op) if op.bodyless() => &Method::DELETE,
         // Isi JSON pada DELETE ini wajib dibaca.
@@ -162,10 +167,26 @@ pub async fn handle(
             Write::OnuStatus(onu) => onu_status::get_status(conn, &cfg, me, onu),
             Write::ScanOnu => onu_scan::run(conn, &cfg, me, &data),
             Write::ClearSyslog => syslog::clear(&cfg, me, &data),
+            Write::Onu(onu, cmd @ onu_action::OnuCmd::Remove) => {
+                // OLT dicatat sebelum barisnya hilang, untuk memicu sync.
+                let olt: Option<i64> = conn
+                    .query_row("SELECT olt_id FROM onus WHERE id = ?1", [onu], |r| r.get(0))
+                    .optional()?;
+                let reply = onu_action::run(conn, &cfg, me, onu, cmd, &data)?;
+                let left: i64 =
+                    conn.query_row("SELECT count(*) FROM onus WHERE id = ?1", [onu], |r| {
+                        r.get(0)
+                    })?;
+                if let (Some(olt), 0) = (olt, left) {
+                    let _ = new_olt.set(olt);
+                }
+                Ok(reply)
+            }
             Write::Onu(onu, cmd) => onu_action::run(conn, &cfg, me, onu, cmd, &data),
             Write::OltCmd(op) => olt_cmd::run(conn, &cfg, me, op, &data),
             Write::Vps(op) => vps_routes::run(conn, me, op, &data),
             Write::OltSystem(op) => olt_system::run(conn, &cfg, me, op, &data),
+            Write::SlaProfiles(olt) => olt_prof::sla_list(conn, &cfg, olt),
             Write::TestOlt(olt) => olt_test::run(conn, &cfg, me, olt, &data),
             Write::Olt(olt_admin::OltOp::Create) => {
                 olt_admin::create(conn, &cfg, me, &data, &new_olt)
@@ -582,9 +603,9 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | Vps(_) | OltSystem(_)
-        | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_)
-        | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => return Ok(None),
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_) | Vps(_)
+        | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | OltCmd(_) | Router(_)
+        | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -760,8 +781,8 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | Vps(_) | OltSystem(_)
-        | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_)
-        | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_) | Vps(_)
+        | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | OltCmd(_) | Router(_)
+        | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
     })
 }

@@ -1171,6 +1171,14 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'traffic_on' in state:
+            eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
+            if command.startswith('show interface gpon-onu'):
+                return eol('  Input rate :   1200 Bps', '  Output rate:   3 Mbps', 'Input:', '  Bytes:1000',
+                           'Output:', '  Bytes        :5000')
+            if command == 'show onu-profile sla':
+                return eol('Profile name: SLA-A', '  Upstream   CIR: 1024 PIR: 2048', '  Downstream CIR: 512 PIR: 4096',
+                           'Profile name: SLA-B', '  upstream cir: 7')
         if 'card_on' in state:
             eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
             if command == 'show card':
@@ -2057,6 +2065,52 @@ def telnet_tests(db, env):
             db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
     db.commit()
     print('OK sama kartu OLT dan konfigurasi sistem')
+    setup(base)
+    state['traffic_on'] = True
+    profiles = [tuple(r) for r in db.execute('SELECT * FROM speed_profiles')]
+    # Bacaan pertama Rust memakai baris rate. Python sudah punya bacaan lama dari
+    # sync detail, jadi keduanya dibandingkan pada bacaan berikutnya (byte tetap).
+    first = json.loads(request(RS, 'GET', f'/api/onu/{onu}/traffic', cookie)[2])['traffic']
+    assert first == {'downstream_kbps': '3.0 Mbps', 'upstream_kbps': '9.6 Kbps'}, first
+    request(PY, 'GET', f'/api/onu/{onu}/traffic', cookie)
+    time.sleep(1)
+    for path in (f'/api/onu/{onu}/traffic', f'/api/olt/{olt}/speed-profiles-full'):
+        got = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', path, cookie)
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path, data[:300])
+            body = json.loads(data)
+            for item in body.get('speed_profiles', []):
+                item.pop('id')
+            got.append(body)
+        assert got[0] == got[1], (path, got)
+    assert got[0]['speed_profiles'] and any(p['name'] == 'SLA-A' for p in got[0]['speed_profiles']), got[0]
+    del state['traffic_on']
+    state['commands'].clear()
+    db.execute('DELETE FROM speed_profiles')
+    for row in profiles:
+        db.execute(f'INSERT INTO speed_profiles VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+    # Sync sesudah hapus bisa mengubah ONU lain, jadi seluruh tabel dipulihkan.
+    keep = [tuple(r) for r in db.execute('SELECT * FROM onus')]
+    mark = db.execute('SELECT COALESCE(max(id), 0) FROM action_logs').fetchone()[0]
+    status, headers, data = request(RS, 'POST', f'/api/onu/{onu}/delete', cookie, headers={'X-Requested-With': 'x'})
+    assert status == 200 and headers.get('x-nms-engine') == 'rust' and json.loads(data)['success'], data[:300]
+    assert not db.execute('SELECT 1 FROM onus WHERE id = ?', (onu,)).fetchone()
+    assert db.execute("SELECT 1 FROM action_logs WHERE id > ? AND action = 'onu_delete'", (mark,)).fetchone()
+    for _ in range(100):
+        time.sleep(0.2)
+        row = db.execute('SELECT status FROM olt_sync_status WHERE olt_id = ?', (olt,)).fetchone()
+        db.commit()
+        if row and row[0] != 'running':
+            break
+    time.sleep(2)
+    db.execute('DELETE FROM onus')
+    for row in keep:
+        db.execute(f'INSERT INTO onus VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+    state['commands'].clear()
+    print('OK trafik ONU, profil SLA, dan hapus ONU')
     olt_server.shutdown()
     olt_server.server_close()
     db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in columns)} WHERE id = ?', (*old_olt, olt))

@@ -35,6 +35,7 @@ mod olt_prof;
 mod olt_system;
 mod olt_test;
 mod olt_type;
+mod omci_wan;
 mod onu_action;
 mod onu_cli;
 mod onu_live;

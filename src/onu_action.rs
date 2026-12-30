@@ -272,7 +272,7 @@ fn save_config(cli: &Cli) -> Option<Reply> {
 }
 
 /// `write` di latar belakang, seperti `_auto_write_config`.
-fn write_later(conn: &Connection, cfg: &Config, olt: i64) -> Sql<()> {
+pub(crate) fn write_later(conn: &Connection, cfg: &Config, olt: i64) -> Sql<()> {
     if let Some(cli) = olt_cli(conn, cfg, olt)? {
         thread::spawn(move || {
             if let Some(mut tn) = cli.login() {

@@ -34,7 +34,7 @@ fn related(output: &str) -> bool {
 }
 
 /// Sambung baris konfigurasi yang terpotong lebar terminal.
-fn join_wrapped(text: &str) -> String {
+pub(crate) fn join_wrapped(text: &str) -> String {
     const STARTS: [&str; 28] = [
         "vlan port ",
         "interface eth ",

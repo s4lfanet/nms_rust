@@ -600,7 +600,7 @@ fn position(conn: &Connection, id: i64) -> Sql<Option<String>> {
 }
 
 /// `_link_odp_port`: lepas port lama, lalu pasang (menggeser penghuni lama).
-fn link_port(conn: &Connection, onu: i64, port: Option<i64>) -> Sql<()> {
+pub(crate) fn link_port(conn: &Connection, onu: i64, port: Option<i64>) -> Sql<()> {
     conn.execute(
         "UPDATE ftth_odp_port SET onu_id = NULL, status = 'available' WHERE onu_id = ?1",
         [onu],

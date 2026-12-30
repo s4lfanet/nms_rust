@@ -49,6 +49,7 @@ mod onus;
 mod pages;
 mod password;
 mod poll;
+mod pre_register;
 mod proxy;
 mod rack;
 mod reads;

@@ -1595,6 +1595,8 @@ def telnet_tests(db, env):
             return '%Error 1: onu type is used\r\n'
         if command == 'reboot' and state.get('confirm'):
             return 'Confirm to reboot? [yes/no]:\r\n'
+        if command.startswith('onu ') and ' type DITOLAK ' in command:
+            return '%Error 1: invalid onu type\r\n'
         if command == 'name DITOLAK':
             return '%Error 1: invalid name\r\n'
         if command == 'speed 7':
@@ -2045,6 +2047,29 @@ def telnet_tests(db, env):
     db.execute('DELETE FROM ftth_odp_port WHERE id = ?', (odp,))
     db.execute(edit_restore, (*edit_start, onu))
     db.commit()
+    state['commands'].clear()
+    # Registrasi template bridge: perintah, jawaban, dan log sama.
+    base_register = {'olt_id': olt, 'frame': 1, 'slot': 2, 'port': 3, 'onu_id': 99, 'serial': 'ZTEGUJI00099',
+                     'vlan': 200, 'tcont_profile': 'UJI 10M', 'name': 'rumah uji', 'description': 'blok a',
+                     'template': 'bridge', 'extra': {}, 'configure': True, 'pon_port': '1/2/3',
+                     'is_epon': False, 'register_mode': 'cli'}
+    for change in ({}, {'name': '', 'description': '', 'onu_type': 'DITOLAK'},
+                   {'is_epon': True, 'serial': 'AA:BB:CC:00:11:22', 'sla_profile': 'SLA10'}):
+        got = []
+        state['nested'] = True  # exit dari mode tidak memutus sesi
+        for port in (PY, RS):
+            state['commands'].clear()
+            status, headers, data = request(port, 'POST', '/api/pre-register', cookie,
+                                            body={**base_register, **change}, headers={'X-Requested-With': 'x'})
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+            time.sleep(1)  # auto-write berjalan di latar belakang
+            sent = [c for c in state['commands'] if c and c not in ('terminal length 0', 'exit', 'op', password, 'write')]
+            logged = tuple(db.execute("SELECT action, category, target, detail FROM action_logs"
+                                      " WHERE action = 'onu_register' ORDER BY id DESC LIMIT 1").fetchone() or ())
+            db.commit()
+            got.append((json.loads(data), sent, logged))
+        assert got[0] == got[1], (change, got)
+        del state['nested']
     state['commands'].clear()
     # Konfirmasi reboot dijawab, dan penolakan OLT tidak disimpan.
     db.execute(restore, (*start, onu))

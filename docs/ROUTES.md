@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-339 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+348 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -89,14 +89,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/v1/tokens` | ya |
 | POST | `/api/v1/tokens/<int:token_id>/revoke` | ya |
 
-## routes_auth (3/4)
+## routes_auth (4/4)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | POST | `/api/auth/login` | ya |
 | POST | `/api/auth/logout` | ya |
 | GET | `/api/auth/me` | ya |
-| GET | `/logout` | - |
+| GET | `/logout` | ya |
 
 ## routes_auto_provision (4/4)
 
@@ -270,7 +270,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
 
-## routes_mikrotik (18/25)
+## routes_mikrotik (22/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -294,10 +294,10 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/onu/<int:onu_id>/link-state` | ya |
 | POST | `/api/onu/<int:onu_id>/ping` | ya |
 | GET | `/api/onu/<int:onu_id>/pppoe-events` | ya |
-| GET | `/api/vps-routes` | - |
-| POST | `/api/vps-routes` | - |
-| DELETE | `/api/vps-routes/<int:rid>` | - |
-| POST | `/api/vps-routes/<int:rid>/apply` | - |
+| GET | `/api/vps-routes` | ya |
+| POST | `/api/vps-routes` | ya |
+| DELETE | `/api/vps-routes/<int:rid>` | ya |
+| POST | `/api/vps-routes/<int:rid>/apply` | ya |
 | POST | `/api/vps-routes/test` | ya |
 
 ## routes_notifications (20/25)
@@ -466,16 +466,16 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/provision/unified` | - |
 | POST | `/api/scan-unconfigured` | ya |
 
-## routes_public (1/7)
+## routes_public (5/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/public/branding` | ya |
 | GET | `/api/public/health` | - |
-| GET | `/branding/apple-touch-icon.png` | - |
-| GET | `/branding/favicon.ico` | - |
-| GET | `/branding/favicon.png` | - |
-| GET | `/favicon.ico` | - |
+| GET | `/branding/apple-touch-icon.png` | ya |
+| GET | `/branding/favicon.ico` | ya |
+| GET | `/branding/favicon.png` | ya |
+| GET | `/favicon.ico` | ya |
 | GET | `/manifest.webmanifest` | - |
 
 ## routes_reports (0/5)

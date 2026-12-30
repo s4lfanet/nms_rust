@@ -7,6 +7,7 @@ mod admin;
 mod alerts;
 mod api;
 mod auth;
+mod branding;
 mod chassis;
 mod config;
 mod db;
@@ -57,6 +58,7 @@ mod snmp_read;
 mod syslog;
 mod telnet;
 mod trace;
+mod vps_routes;
 mod wa;
 mod web;
 mod writes;
@@ -101,6 +103,11 @@ async fn handle(
             let body = serde_json::json!({"engine": "rust", "version": env!("CARGO_PKG_VERSION")});
             return web::json(StatusCode::OK, &body, req.headers(), None);
         }
+        (&Method::GET, "/logout") => {
+            if let Some(res) = branding::logout(&app.cfg) {
+                return res;
+            }
+        }
         (&Method::GET, "/api/auth/me") => {
             if let Some(res) = auth::me(&app, req.headers()).await {
                 return res;
@@ -115,6 +122,11 @@ async fn handle(
             return auth::login(&app, req, ip).await;
         }
         _ => {}
+    }
+    if req.method() == Method::GET {
+        if let Some(res) = branding::icon(&app.cfg, &path) {
+            return res;
+        }
     }
     if let Some(wanted) = download::route(req.method(), &path) {
         if let Some(res) = download::handle(&app, wanted, req.headers(), ip).await {

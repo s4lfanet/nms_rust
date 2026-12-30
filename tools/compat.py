@@ -1171,6 +1171,19 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'epon_on' in state:
+            eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
+            if command.startswith('show running-config interface epon-olt'):
+                return eol('interface epon-olt_1/2/3', '  onu 1 type F601 mac 543e.6496.f469', '!')
+            if command.startswith('show running-config interface epon-onu'):
+                return eol('interface epon-onu_1/2/3:1', '  property description Budi$$Rumah$$x',
+                           '  service-port 1 vport 1 user-vlan 30 vlan 3', '!')
+            if command.startswith('show pon power attenuation'):
+                return eol(' up      Rx :-18.5(dbm)      Tx:2.1(dbm)', ' down    Tx :4.2(dbm)        Rx:-19.2(dbm)')
+            if command.startswith('show interface epon-onu'):
+                return eol('Input:', '  Bytes: 10', '  input rate : 5 Bps', 'Output:', '  Bytes: 20')
+            if command == 'show epon onu state':
+                return eol('epon-onu_1/2/3:1   PowerOff')
         if 'detail_on' in state:
             eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
             if command.startswith('show gpon onu detail-info'):
@@ -1857,6 +1870,35 @@ def telnet_tests(db, env):
     assert got[0] == got[1], got
     assert py_detail['wan_services']['service1']['ip'] == '172.16.8.2' and py_detail['tr069_entries'], py_detail
     db.execute(f'UPDATE onus SET {", ".join(c + " = ?" for c in fields.split(", "))} WHERE id = ?', (*kept_onu, onu))
+    db.commit()
+    # Refresh status, resync config, dan aksi resync: jawaban dan isi baris sama.
+    onu_cols = [r[1] for r in db.execute('PRAGMA table_info(onus)')]
+    watched = [c for c in onu_cols if c not in ('id', 'updated_at', 'last_seen', 'last_online', 'last_offline')]
+    whole = tuple(db.execute('SELECT * FROM onus WHERE id = ?', (onu,)).fetchone())
+    for path, body_in, card in (('refresh-status', None, None), ('resync-config', None, None),
+                                ('action', {'action': 'resync'}, None), ('refresh-status', None, 'epon'),
+                                ('resync-config', None, 'epon')):
+        if card:
+            state['epon_on'] = True
+        got = []
+        for port in (PY, RS):
+            db.execute("UPDATE onus SET name = '', description = '', status = 'los', distance = 0, rx_power = NULL,"
+                       " onu_rx_power = NULL, tx_power = NULL, wifi_config = ?, card = ? WHERE id = ?",
+                       (stored, card or 'GTGO', onu))
+            db.commit()
+            status, headers, data = request(port, 'POST', f'/api/onu/{onu}/{path}', cookie, body=body_in,
+                                            headers={'X-Requested-With': 'x'})
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (path, card, port, status, data[:300])
+            row = dict(zip(onu_cols, db.execute('SELECT * FROM onus WHERE id = ?', (onu,)).fetchone()))
+            row = {c: row[c] for c in watched}
+            row['wifi_config'] = json.loads(row['wifi_config'] or '{}')
+            db.commit()
+            got.append((json.loads(data), row))
+        assert got[0][0] == got[1][0], (path, card, got[0][0], got[1][0])
+        diff = {c: (got[0][1][c], got[1][1][c]) for c in watched if got[0][1][c] != got[1][1][c]}
+        assert not diff, (path, card, diff)
+        state.pop('epon_on', None)
+    db.execute(f"INSERT OR REPLACE INTO onus ({', '.join(onu_cols)}) VALUES ({', '.join('?' * len(onu_cols))})", whole)
     db.commit()
     del state['detail_on']
     state['commands'].clear()

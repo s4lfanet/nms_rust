@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-356 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+358 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -434,7 +434,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | ya |
 
-## routes_onu (19/27)
+## routes_onu (21/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -458,8 +458,8 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/onu/<int:onu_id>/traffic` | ya |
 | POST | `/api/onu/<int:onu_id>/update` | - |
 | POST | `/api/onu/<int:onu_id>/update-field` | ya |
-| DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
-| POST | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |
+| DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | ya |
+| POST | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | ya |
 | GET | `/api/onu/lookup/<int:olt_id>/<int:frame>/<int:port>/<int:onu_num>` | ya |
 | GET | `/api/onu/next-id` | ya |
 | POST | `/api/pre-register` | - |

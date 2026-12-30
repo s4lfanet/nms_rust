@@ -1160,6 +1160,74 @@ def security_settings_tests(db, env, source):
     print('OK sama pengaturan keamanan MikroTik, info IP, model OLT')
 
 
+def wan_tests(db, onu, cookie, state):
+    """Perintah CLI WAN service Rust harus sama persis dengan Python."""
+    xhr = {'X-Requested-With': 'x'}
+    base = {'vlan': 100, 'download_profile': 'DL', 'upload_profile': 'UL', 'status': 'enable'}
+    cases = [
+        ('POST', dict(base)),
+        ('POST', dict(base, mode='PPPoE NAT', pppoe_username='u1', pppoe_password='-'.join(('uji', 'ppp')))),
+        ('POST', dict(base, mode='Wan-IP', ping_response=True, traceroute_response=True)),
+        ('POST', dict(base, mode='Wan-IP', wan_ip_mode='static', wan_ip='10.0.0.2', wan_netmask='255.255.255.0',
+                      wan_gateway='10.0.0.1', wan_dns1='1.1.1.1', vlan_profile='V')),
+        ('POST', dict(base, status='disable')),
+        ('DELETE', None),
+    ]
+    state['nested'] = True
+    old = db.execute('SELECT serial_number, card FROM onus WHERE id = ?', (onu,)).fetchone()
+    for serial, card in (('ZTEG00000001', 'gpon'), ('FHTT00000001', 'gpon'), ('ZTEG00000001', 'epon')):
+        db.execute('UPDATE onus SET serial_number = ?, card = ? WHERE id = ?', (serial, card, onu))
+        db.commit()
+        for method, body in cases:
+            got = []
+            for port in (PY, RS):
+                # Python gagal (500) saat baris pemilik belum ada (autoflush di set_owner),
+                # jadi perbandingan memakai baris yang sudah ada.
+                db.execute('DELETE FROM onu_config_owner')
+                db.execute("INSERT INTO onu_config_owner (onu_id, domain, method, changed_at)"
+                           " VALUES (?, 'wan', 'omci', '2026-01-01 00:00:00.000000')", (onu,))
+                db.commit()
+                state['commands'].clear()
+                status, headers, data = request(port, method, f'/api/onu/{onu}/wan-service/2', cookie,
+                                                body=body, headers=xhr)
+                assert port == PY or headers.get('x-nms-engine') == 'rust', (status, data[:300])
+                sent = [c for c in state['commands'] if c not in ('terminal length 0', 'exit')]
+                owner = db.execute("SELECT method FROM onu_config_owner WHERE onu_id = ? AND domain = 'wan'",
+                                   (onu,)).fetchone()
+                db.commit()
+                got.append((status, json.loads(data), sent, owner and owner[0]))
+            assert got[0] == got[1], (serial, card, method, body, got)
+            assert not db.execute('SELECT 1 FROM onu_config_lock').fetchone()
+    db.execute('DELETE FROM onu_config_owner')
+    db.commit()
+    status, _, data = request(RS, 'DELETE', f'/api/onu/{onu}/wan-service/2', cookie, headers=xhr)
+    assert status == 200 and json.loads(data)['success'], data[:300]
+    assert db.execute("SELECT method FROM onu_config_owner WHERE onu_id = ?", (onu,)).fetchone()[0] == 'omci'
+    db.execute('DELETE FROM onu_config_owner')
+    db.commit()
+    # Terkunci dan milik ACS: jawaban 409 harus sama.
+    db.execute("INSERT INTO onu_config_lock (onu_id, method, operation, holder, acquired_at, expires_at)"
+               " VALUES (?, 'omci', 'POST 1', 'x', '2026-01-01 00:00:00.000000', '2099-01-01 00:00:00.000000')", (onu,))
+    db.commit()
+    for owner in (None, 'acs'):
+        if owner:
+            db.execute("INSERT INTO onu_config_owner (onu_id, domain, method, changed_at)"
+                       " VALUES (?, 'wan', 'acs', '2026-01-01 00:00:00.000000')", (onu,))
+            db.commit()
+        got = []
+        for port in (PY, RS):
+            status, _, data = request(port, 'DELETE', f'/api/onu/{onu}/wan-service/2', cookie, headers=xhr)
+            got.append((status, json.loads(data)))
+        assert got[0] == got[1] and got[0][0] == 409, got
+    db.execute('DELETE FROM onu_config_lock')
+    db.execute('DELETE FROM onu_config_owner')
+    db.execute('UPDATE onus SET serial_number = ?, card = ? WHERE id = ?', (*old, onu))
+    db.commit()
+    state['commands'].clear()
+    del state['nested']
+    print('OK sama WAN service')
+
+
 def telnet_tests(db, env):
     """Running-config ONU lewat OLT Telnet tiruan: hasil Python dan Rust sama."""
     import socketserver
@@ -1394,10 +1462,10 @@ def telnet_tests(db, env):
                     # di sana `exit` hanya naik satu tingkat.
                     if command == 'configure terminal':
                         depth = 1
-                    elif command.startswith('interface ') and depth:
+                    elif command.startswith(('interface ', 'pon-onu-mng ')) and depth:
                         depth = 2
                     if command == 'exit':
-                        if not depth or 'tagged' not in state:
+                        if not depth or not ('tagged' in state or 'nested' in state):
                             return
                         depth -= 1
                     self.request.sendall((command + '\r\n' + answer(command) + 'ZXAN#').encode())
@@ -2111,6 +2179,7 @@ def telnet_tests(db, env):
     db.commit()
     state['commands'].clear()
     print('OK trafik ONU, profil SLA, dan hapus ONU')
+    wan_tests(db, onu, cookie, state)
     olt_server.shutdown()
     olt_server.server_close()
     db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in columns)} WHERE id = ?', (*old_olt, olt))

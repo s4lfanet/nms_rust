@@ -5,6 +5,7 @@
 use crate::{
     admin::{self, Me, Note, Reply},
     config::Config,
+    live_detail::{self, Sync},
     olt_admin,
     onu_cli::{olt_cli, Cli},
     telnet::Telnet,
@@ -18,6 +19,8 @@ pub enum OnuCmd {
     Action,
     SaveConfig,
     Field,
+    Refresh,
+    Resync,
 }
 
 struct Onu {
@@ -410,6 +413,22 @@ pub fn run(
     };
     if cmd == OnuCmd::Field {
         return field(conn, cfg, me, id, &onu, data);
+    }
+    let resync =
+        cmd == OnuCmd::Action && data.get("action").and_then(Value::as_str) == Some("resync");
+    let sync = match cmd {
+        OnuCmd::Refresh => Some(Sync::Refresh),
+        OnuCmd::Resync => Some(Sync::Config),
+        _ if resync => Some(Sync::Action),
+        _ => None,
+    };
+    if let Some(sync) = sync {
+        if onu.vendor != "zte" || !onu.has_cli {
+            return Ok(None);
+        }
+        let label = onu.label();
+        let target = (label.as_str(), onu.name.as_str(), onu.serial.as_str());
+        return live_detail::sync(conn, cfg, me, id, sync, target);
     }
     if !cfg.telnet || onu.vendor != "zte" {
         return Ok(None);

@@ -51,8 +51,8 @@ fn request(community: &str, id: [u8; 4], oid: &[u8]) -> Vec<u8> {
     tlv(0x30, &message)
 }
 
-/// Nilai TimeTicks dari jawaban dengan nomor permintaan yang sama.
-fn answer(packet: &[u8], id: [u8; 4]) -> Option<u64> {
+/// (tag, isi) nilai dari jawaban dengan nomor permintaan yang sama.
+fn answer(packet: &[u8], id: [u8; 4]) -> Option<(u8, Vec<u8>)> {
     let (_, message, _) = take(packet)?;
     let (_, _, rest) = take(message)?; // versi
     let (_, _, rest) = take(rest)?; // community
@@ -67,19 +67,17 @@ fn answer(packet: &[u8], id: [u8; 4]) -> Option<u64> {
     let (_, bind, _) = take(list)?;
     let (_, _, rest) = take(bind)?; // OID
     let (tag, value, _) = take(rest)?;
-    (tag == 0x43 && value.len() <= 8).then(|| number(value))
+    (value.len() <= 8).then(|| (tag, value.to_vec()))
 }
 
-/// sysUpTime dalam perseratus detik; tidak terjawab → `None`.
-pub fn uptime(host: &str, port: u16, community: &str) -> Option<u64> {
-    const SYS_UPTIME: [u8; 8] = [0x2b, 6, 1, 2, 1, 1, 3, 0];
+fn get(host: &str, port: u16, community: &str, oid: &[u8]) -> Option<(u8, Vec<u8>)> {
     let mut id = [0; 4];
     getrandom::getrandom(&mut id).ok()?;
     id[0] = id[0] & 0x3f | 0x40; // positif dan tanpa nol di depan
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect((host, port)).ok()?;
     socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    let packet = request(community, id, &SYS_UPTIME);
+    let packet = request(community, id, oid);
     let mut buffer = [0; 1500];
     for _ in 0..2 {
         socket.send(&packet).ok()?;
@@ -88,4 +86,39 @@ pub fn uptime(host: &str, port: u16, community: &str) -> Option<u64> {
         }
     }
     None
+}
+
+/// sysUpTime dalam perseratus detik; tidak terjawab → `None`.
+pub fn uptime(host: &str, port: u16, community: &str) -> Option<u64> {
+    let (tag, value) = get(host, port, community, &[0x2b, 6, 1, 2, 1, 1, 3, 0])?;
+    (tag == 0x43).then(|| number(&value))
+}
+
+/// Nilai INTEGER dari OID bertitik.
+pub fn integer(host: &str, port: u16, community: &str, oid: &str) -> Option<i64> {
+    let parts: Vec<u64> = oid
+        .split('.')
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let (first, rest) = parts.split_at_checked(2)?;
+    let mut body = vec![(first[0] * 40 + first[1]) as u8];
+    for part in rest {
+        let mut bytes = vec![(part & 0x7f) as u8];
+        let mut left = part >> 7;
+        while left > 0 {
+            bytes.push((left & 0x7f) as u8 | 0x80);
+            left >>= 7;
+        }
+        body.extend(bytes.iter().rev());
+    }
+    let (tag, value) = get(host, port, community, &body)?;
+    if !matches!(tag, 0x02 | 0x41 | 0x42) {
+        return None;
+    }
+    let start = if tag == 0x02 && value.first().is_some_and(|b| b & 0x80 != 0) {
+        -1
+    } else {
+        0
+    };
+    Some(value.iter().fold(start, |n: i64, b| n << 8 | i64::from(*b)))
 }

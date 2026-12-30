@@ -3,8 +3,10 @@
 //! Telnet (Python mencoba SNMP), atau pembacaan gagal → `None` (Python).
 
 use crate::{
+    admin::{self, Me, Note, Reply},
     config::Config,
     onu_cli::{target, Target},
+    snmp_get,
     telnet::Telnet,
 };
 use regex::{Captures, Regex};
@@ -797,7 +799,187 @@ fn section(config: &str, iface: &str) -> String {
     found
 }
 
-fn collect(tn: &mut Telnet, place: &str, id: i64) -> Option<Obj> {
+/// Cadangan SNMP (community `public`) seperti Python; gagal → dibiarkan kosong.
+fn signal_from_snmp(host: &str, place: &str, id: i64, out: &mut Obj) {
+    let pon: Option<i64> = place.rsplit('/').next().and_then(|p| p.parse().ok());
+    let Some(pon) = pon else {
+        return;
+    };
+    let index = 268_500_992 + pon * 256;
+    let read = |column: u8| {
+        let oid = format!("1.3.6.1.4.1.3902.1012.3.50.12.1.1.{column}.{index}.{id}.1");
+        snmp_get::integer(host, 161, "public", &oid)
+    };
+    let Some((onu_rx, tx, olt_rx)) = (|| Some((read(10)?, read(11)?, read(18)?)))() else {
+        return;
+    };
+    for (key, raw) in [
+        ("rx_power", olt_rx),
+        ("onu_rx_power", onu_rx),
+        ("tx_power", tx),
+    ] {
+        if raw != 0 && raw != 65535 && !out.contains_key(key) {
+            let value = ((raw as f64 / 500.0 - 30.0) * 100.0).round() / 100.0;
+            out.insert(key.into(), json!(value));
+        }
+    }
+}
+
+fn epon_state(output: &str, id: i64) -> Option<String> {
+    let pattern = Regex::new(r"^epon-onu_\d+/\d+/\d+:\d+\s+(\S+)").ok()?;
+    let status = output
+        .split('\n')
+        .map(str::trim)
+        .filter(|l| l.contains(&id.to_string()))
+        .find_map(|l| Some(pattern.captures(l)?[1].to_lowercase()))?;
+    let has = |word: &str| status.contains(word);
+    Some(if has("online") {
+        "ready".into()
+    } else if has("power") || has("off") {
+        "offline".into()
+    } else if has("los") {
+        "los".into()
+    } else if has("dying") {
+        "dyinggasp".into()
+    } else {
+        status
+    })
+}
+
+fn epon_traffic(output: &str, out: &mut Obj) -> Option<()> {
+    if output.is_empty() || output.contains("Error") {
+        return Some(());
+    }
+    let rate = Regex::new(r"(\d+)\s*Bps").ok()?;
+    let (mut input, mut sent) = (false, false);
+    for line in output.split('\n').map(str::trim) {
+        let lower = line.to_lowercase();
+        if lower == "input:" {
+            (input, sent) = (true, false);
+        } else if lower == "output:" {
+            (input, sent) = (false, true);
+        } else if line.starts_with("Bytes") && line.contains(':') {
+            let value = line
+                .split_once(':')
+                .and_then(|(_, v)| v.split_whitespace().next()?.parse::<i64>().ok());
+            if let Some(value) = value {
+                if input {
+                    out.insert("input_bytes".into(), value.into());
+                } else if sent {
+                    out.insert("output_bytes".into(), value.into());
+                }
+            }
+        } else if line.contains(':') {
+            let key = if lower.contains("input rate") {
+                "input_rate_bps"
+            } else if lower.contains("output rate") {
+                "output_rate_bps"
+            } else {
+                continue;
+            };
+            if let Some(found) = rate.captures(line) {
+                out.insert(key.into(), found[1].parse::<i64>().ok()?.into());
+            }
+        }
+    }
+    Some(())
+}
+
+/// ONU EPON: running-config, redaman, statistik interface, dan status.
+fn collect_epon(tn: &mut Telnet, place: &str, id: i64) -> Option<Obj> {
+    let iface = format!("epon-onu_{place}:{id}");
+    let mut out = Obj::new();
+    let command = format!("show running-config interface {iface}");
+    let config = tn.command(&command, 12)?;
+    out.insert("raw_config".into(), config.trim().into());
+    out.insert("running_config_raw".into(), config.trim().into());
+
+    let command = format!("show running-config interface epon-olt_{place}");
+    let olt_config = tn.command(&command, 8)?;
+    if !olt_config.contains("%Error") {
+        let pattern = Regex::new(r"^onu\s+(\d+)\s+type\s+(\S+)\s+mac\s+(\S+)").ok()?;
+        let kind = olt_config.split('\n').map(str::trim).find_map(|line| {
+            let m = pattern.captures(line)?;
+            (m[1].parse() == Ok(id)).then(|| m[2].to_string())
+        });
+        if let Some(kind) = kind {
+            out.insert("onu_type".into(), kind.into());
+        }
+    }
+
+    let mut services = Vec::new();
+    let mut wan: Vec<Obj> = Vec::new();
+    for line in config.split('\n').map(str::trim) {
+        if line.starts_with("property description") {
+            let raw = line.split_once("description").map_or("", |p| p.1);
+            let parts: Vec<&str> = raw
+                .split("$$")
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect();
+            if let Some(name) = parts.first() {
+                out.insert("name".into(), (*name).into());
+            }
+            if let Some(description) = parts.get(1) {
+                out.insert("description".into(), (*description).into());
+            }
+        } else if line.starts_with("name ") && text(&out, "name").is_empty() {
+            out.insert("name".into(), line[5..].trim().into());
+        } else if line.starts_with("description ") && text(&out, "description").is_empty() {
+            out.insert("description".into(), line[12..].trim().into());
+        } else if line.starts_with("service-port ") {
+            services.push(line.to_string());
+            if wan.len() < 4 {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                let mut service = Obj::new();
+                for i in 0..parts.len().saturating_sub(1) {
+                    let name = match parts[i] {
+                        "vport" => "vport",
+                        "user-vlan" => "user_vlan",
+                        "vlan" if i == 0 || parts[i - 1] != "user-vlan" => "vlan",
+                        _ => continue,
+                    };
+                    service.insert(name.into(), parts[i + 1].into());
+                }
+                wan.push(service);
+            }
+        }
+    }
+    wan.resize_with(4, Obj::new);
+
+    let command = format!("show pon power attenuation {iface}");
+    attenuation(&tn.command(&command, 10)?, &mut out)?;
+    epon_traffic(
+        &tn.command(&format!("show interface {iface}"), 10)?,
+        &mut out,
+    )?;
+    if let Some(state) = epon_state(&tn.command("show epon onu state", 15)?, id) {
+        out.insert("state".into(), state.into());
+    }
+    let _ = tn.write("exit");
+
+    let numbered: Obj = wan
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| (format!("service{}", i + 1), Value::Object(s)))
+        .collect();
+    out.insert("services".into(), services.into());
+    out.insert("wan_services".into(), numbered.into());
+    for key in [
+        "tcont_profiles",
+        "gemports",
+        "wifi_entries",
+        "eth_entries",
+        "veip_entries",
+        "tr069_entries",
+        "remote_access",
+    ] {
+        out.insert(key.into(), json!([]));
+    }
+    Some(out)
+}
+
+fn collect(tn: &mut Telnet, host: &str, place: &str, id: i64) -> Option<Obj> {
     let iface = format!("gpon-onu_{place}:{id}");
     let olt_iface = format!("gpon-olt_{place}");
     let mut out = Obj::new();
@@ -825,7 +1007,7 @@ fn collect(tn: &mut Telnet, place: &str, id: i64) -> Option<Obj> {
         attenuation(&output, &mut out)?;
     }
     if missing(&out) {
-        return None;
+        signal_from_snmp(host, place, id, &mut out);
     }
 
     let command = format!("show running-config interface {iface}");
@@ -1027,7 +1209,13 @@ fn save(conn: &Connection, onu: i64, detail: &Obj) -> Sql<()> {
             params![short, onu],
         )?;
     }
-    if let Some(entries) = detail.get("wifi_entries").and_then(Value::as_array) {
+    save_wifi(&tx, onu, detail)?;
+    tx.commit()
+}
+
+fn save_wifi(tx: &Connection, onu: i64, detail: &Obj) -> Sql<()> {
+    let found = detail.get("wifi_entries").and_then(Value::as_array);
+    if let Some(entries) = found.filter(|e| !e.is_empty()) {
         let stored: Option<String> = tx
             .query_row("SELECT wifi_config FROM onus WHERE id = ?1", [onu], |r| {
                 r.get(0)
@@ -1041,7 +1229,7 @@ fn save(conn: &Connection, onu: i64, detail: &Obj) -> Sql<()> {
             )?;
         }
     }
-    tx.commit()
+    Ok(())
 }
 
 /// Ganti nilai kunci password/psk/secret dengan `***`.
@@ -1065,7 +1253,8 @@ fn mask(value: &mut Value) {
     }
 }
 
-pub fn page(conn: &Connection, cfg: &Config, onu: i64, secrets: bool) -> Sql<Option<Value>> {
+/// Baca detail satu ONU; gating Telnet/vendor atau pembacaan gagal → `None`.
+fn fetch(conn: &Connection, cfg: &Config, onu: i64) -> Sql<Option<Obj>> {
     if !cfg.telnet {
         return Ok(None);
     }
@@ -1081,12 +1270,22 @@ pub fn page(conn: &Connection, cfg: &Config, onu: i64, secrets: bool) -> Sql<Opt
     else {
         return Ok(None);
     };
-    if epon || user.is_empty() {
+    if user.is_empty() {
         return Ok(None);
     }
-    let Some(detail) = Telnet::login(&host, port, &user, &password)
-        .and_then(|mut tn| collect(&mut tn, &place, id))
-    else {
+    Ok(
+        Telnet::login(&host, port, &user, &password).and_then(|mut tn| {
+            if epon {
+                collect_epon(&mut tn, &place, id)
+            } else {
+                collect(&mut tn, &host, &place, id)
+            }
+        }),
+    )
+}
+
+pub fn page(conn: &Connection, cfg: &Config, onu: i64, secrets: bool) -> Sql<Option<Value>> {
+    let Some(detail) = fetch(conn, cfg, onu)? else {
         return Ok(None);
     };
     save(conn, onu, &detail)?;
@@ -1106,4 +1305,107 @@ pub fn page(conn: &Connection, cfg: &Config, onu: i64, secrets: bool) -> Sql<Opt
         "history": history,
         "wan_services_json": wan,
     })))
+}
+
+/// Tombol refresh status, resync config, dan aksi `resync`.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sync {
+    Refresh,
+    Config,
+    Action,
+}
+
+fn store(conn: &Connection, onu: i64, detail: &Obj, sync: Sync) -> Sql<()> {
+    let tx = conn.unchecked_transaction()?;
+    let set = |column: &str, value: &dyn rusqlite::ToSql| {
+        tx.execute(
+            &format!("UPDATE onus SET {column} = ?1 WHERE id = ?2"),
+            params![value, onu],
+        )
+    };
+    if sync != Sync::Refresh {
+        for column in ["name", "description"] {
+            if !text(detail, column).is_empty() {
+                tx.execute(
+                    &format!(
+                        "UPDATE onus SET {column} = ?1 WHERE id = ?2 AND COALESCE({column}, '') = ''"
+                    ),
+                    params![text(detail, column), onu],
+                )?;
+            }
+        }
+        if !text(detail, "serial").is_empty() {
+            set("serial_number", &text(detail, "serial"))?;
+        }
+    }
+    if let Some(meters) = detail.get("distance_m").and_then(Value::as_i64) {
+        set("distance", &meters)?;
+    }
+    let state = text(detail, "state").to_lowercase();
+    let status = match state.as_str() {
+        "" => None,
+        "ready" => Some("online"),
+        "online" => Some("online"),
+        "offline" | "los" | "dyinggasp" => Some(state.as_str()),
+        other => (sync != Sync::Refresh).then_some(other),
+    };
+    if let Some(status) = status {
+        set("status", &status)?;
+    }
+    if sync != Sync::Config {
+        for column in ["rx_power", "onu_rx_power", "tx_power"] {
+            if let Some(value) = detail.get(column).and_then(Value::as_f64) {
+                set(column, &value)?;
+            }
+        }
+    } else {
+        save_wifi(&tx, onu, detail)?;
+    }
+    tx.commit()
+}
+
+pub fn sync(
+    conn: &Connection,
+    cfg: &Config,
+    me: &Me,
+    onu: i64,
+    sync: Sync,
+    target: (&str, &str, &str),
+) -> Sql<Option<Reply>> {
+    let permission = match sync {
+        Sync::Refresh => "view_onus",
+        Sync::Config => "configure_onu",
+        Sync::Action => "",
+    };
+    if !permission.is_empty() && !me.has(permission) {
+        return Ok(None);
+    }
+    let Some(detail) = fetch(conn, cfg, onu)? else {
+        return Ok(None);
+    };
+    store(conn, onu, &detail, sync)?;
+    let message = "Config resynced from OLT";
+    Ok(match sync {
+        Sync::Refresh => {
+            let mut data = Value::Object(detail);
+            // Python mengirim sandi apa adanya; di sini disamarkan.
+            if !me.has("configure_onu") {
+                mask(&mut data);
+            }
+            admin::ok(json!({"success": true, "data": data}))
+        }
+        Sync::Config => admin::ok(json!({"success": true, "message": message})),
+        Sync::Action => {
+            let (label, name, serial) = target;
+            admin::saved(
+                json!({"success": true, "message": message}),
+                Note {
+                    action: "onu_resync",
+                    category: "onu",
+                    detail: format!("resync on {name} ({serial}) — {message}"),
+                    target: label.into(),
+                },
+            )
+        }
+    })
 }

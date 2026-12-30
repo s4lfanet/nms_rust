@@ -75,6 +75,8 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("POST", ["scan-unconfigured"]) => ScanOnu,
         ("POST", ["onu", id, "action"]) => Onu(number(id)?, onu_action::OnuCmd::Action),
         ("POST", ["onu", id, "save-config"]) => Onu(number(id)?, onu_action::OnuCmd::SaveConfig),
+        ("POST", ["onu", id, "refresh-status"]) => Onu(number(id)?, onu_action::OnuCmd::Refresh),
+        ("POST", ["onu", id, "resync-config"]) => Onu(number(id)?, onu_action::OnuCmd::Resync),
         ("POST", ["onu", id, "update-field"]) => Onu(number(id)?, onu_action::OnuCmd::Field),
         ("PUT", ["technician-areas", "scope"]) => AreaScope,
         ("POST", ["technician-areas", "bulk"]) => AddAreas,
@@ -117,7 +119,12 @@ pub async fn handle(
     let method = match &write {
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
         Write::Wa(_) | Write::OnuStatus(_) => &Method::DELETE,
-        Write::Onu(_, onu_action::OnuCmd::SaveConfig) => &Method::DELETE,
+        Write::Onu(
+            _,
+            onu_action::OnuCmd::SaveConfig
+            | onu_action::OnuCmd::Refresh
+            | onu_action::OnuCmd::Resync,
+        ) => &Method::DELETE,
         Write::OltCmd(op) if op.bodyless() => &Method::DELETE,
         // Isi JSON pada DELETE ini wajib dibaca.
         Write::OltCmd(op) if op.is_delete() => &Method::POST,

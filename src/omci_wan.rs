@@ -12,19 +12,18 @@ use std::thread::sleep;
 use std::time::Duration;
 use time::OffsetDateTime;
 
-const DOMAIN: &str = "wan";
 const LOCK_SECONDS: i64 = 180;
 const SILENT: &str = "OLT tidak menjawab — periksa ONU dan konfigurasi OLT sebelum mengulang";
 
-struct Onu {
-    olt: i64,
+pub(crate) struct Onu {
+    pub(crate) olt: i64,
     /// `frame/slot/port:id`
-    place: String,
-    epon: bool,
-    serial: String,
+    pub(crate) place: String,
+    pub(crate) epon: bool,
+    pub(crate) serial: String,
 }
 
-fn load(conn: &Connection, id: i64) -> Sql<Option<Onu>> {
+pub(crate) fn load(conn: &Connection, id: i64) -> Sql<Option<Onu>> {
     conn.query_row(
         "SELECT olt_id, frame || '/' || slot || '/' || port || ':' || onu_id,
                 lower(COALESCE(card, '')), upper(COALESCE(serial_number, ''))
@@ -51,16 +50,21 @@ fn iso(stored: &str) -> String {
     format!("{}Z", text.strip_suffix(".000000").unwrap_or(&text))
 }
 
-fn answer(ok: bool, message: impl Into<String>) -> Option<Reply> {
+pub(crate) fn answer(ok: bool, message: impl Into<String>) -> Option<Reply> {
     admin::ok(json!({"success": ok, "message": message.into()}))
 }
 
 /// Respons 409 bila domain terakhir diubah lewat ACS dan belum dikonfirmasi.
-fn owner_conflict(conn: &Connection, onu: i64, data: &Map<String, Value>) -> Sql<Option<Reply>> {
+pub(crate) fn owner_conflict(
+    conn: &Connection,
+    onu: i64,
+    domain: &str,
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
     let owner: Option<String> = conn
         .query_row(
             "SELECT method FROM onu_config_owner WHERE onu_id = ?1 AND domain = ?2",
-            params![onu, DOMAIN],
+            params![onu, domain],
             |r| r.get(0),
         )
         .optional()?;
@@ -68,15 +72,15 @@ fn owner_conflict(conn: &Connection, onu: i64, data: &Map<String, Value>) -> Sql
     Ok(match owner {
         Some(owner) if owner != "omci" && !confirmed => admin::status(
             StatusCode::CONFLICT,
-            json!({"success": false, "error_code": "owner_conflict", "domain": DOMAIN, "owner": owner,
-                   "message": format!("Konfigurasi {DOMAIN} ONU ini terakhir diubah lewat Native ACS. \
+            json!({"success": false, "error_code": "owner_conflict", "domain": domain, "owner": owner,
+                   "message": format!("Konfigurasi {domain} ONU ini terakhir diubah lewat Native ACS. \
                        Mengubah lewat metode lain bisa saling menimpa — konfirmasi untuk lanjut.")}),
         ),
         _ => None,
     })
 }
 
-enum Lock {
+pub(crate) enum Lock {
     Held,
     Busy(Option<Reply>),
     /// Kunci ACS: Python yang tahu cara menyelesaikannya.
@@ -86,7 +90,7 @@ enum Lock {
 /// method, operation, holder, ref, acquired_at, expires_at
 type LockRow = (String, String, Option<String>, Option<i64>, String, String);
 
-fn acquire(conn: &Connection, onu: i64, me: &Me, operation: &str) -> Sql<Lock> {
+pub(crate) fn acquire(conn: &Connection, onu: i64, me: &Me, operation: &str) -> Sql<Lock> {
     let now = OffsetDateTime::now_utc();
     let stored = crate::db::timestamps(now).0;
     let expires = crate::db::timestamps(now + time::Duration::seconds(LOCK_SECONDS)).0;
@@ -133,25 +137,25 @@ fn acquire(conn: &Connection, onu: i64, me: &Me, operation: &str) -> Sql<Lock> {
     Ok(if taken == 1 { Lock::Held } else { Lock::Python })
 }
 
-fn set_owner(conn: &Connection, onu: i64, me: &Me) -> Sql<()> {
+pub(crate) fn set_owner(conn: &Connection, onu: i64, domain: &str, me: &Me) -> Sql<()> {
     conn.execute(
         "INSERT INTO onu_config_owner (onu_id, domain, method, changed_at, changed_by)
          VALUES (?1, ?2, 'omci', ?3, ?4)
          ON CONFLICT(onu_id, domain) DO UPDATE SET
             method = excluded.method, changed_at = excluded.changed_at,
             changed_by = excluded.changed_by",
-        params![onu, DOMAIN, crate::db::now_stored(), me.username],
+        params![onu, domain, crate::db::now_stored(), me.username],
     )?;
     Ok(())
 }
 
 /// Sesi CLI: keluaran berisi galat dikembalikan, OLT diam menghentikan semuanya.
-struct Session {
-    tn: Telnet,
+pub(crate) struct Session {
+    pub(crate) tn: Telnet,
 }
 
 impl Session {
-    fn run(&mut self, command: &str) -> Result<Option<String>, String> {
+    pub(crate) fn run(&mut self, command: &str) -> Result<Option<String>, String> {
         let output = self.tn.command(command, 10).ok_or(SILENT)?;
         let low = output.to_lowercase();
         let refused = [
@@ -205,7 +209,7 @@ impl Session {
     }
 }
 
-fn text(data: &Map<String, Value>, key: &str, fallback: &str) -> String {
+pub(crate) fn text(data: &Map<String, Value>, key: &str, fallback: &str) -> String {
     match data.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -213,7 +217,7 @@ fn text(data: &Map<String, Value>, key: &str, fallback: &str) -> String {
     }
 }
 
-fn truthy(data: &Map<String, Value>, key: &str) -> bool {
+pub(crate) fn truthy(data: &Map<String, Value>, key: &str) -> bool {
     match data.get(key) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) => !s.is_empty(),
@@ -427,7 +431,7 @@ pub fn run(
     let Some(cli) = olt_cli(conn, cfg, onu.olt)? else {
         return Ok(None);
     };
-    if let Some(conflict) = owner_conflict(conn, id, data)? {
+    if let Some(conflict) = owner_conflict(conn, id, "wan", data)? {
         return Ok(Some(conflict));
     }
     let operation = format!("{} {index}", if delete { "DELETE" } else { "POST" });
@@ -455,7 +459,7 @@ pub fn run(
     )?;
     Ok(match outcome {
         Ok(Ok(message)) => {
-            set_owner(conn, id, me)?;
+            set_owner(conn, id, "wan", me)?;
             answer(true, message)
         }
         Ok(Err(message)) | Err(message) => answer(false, message),

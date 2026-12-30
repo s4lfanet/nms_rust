@@ -10,8 +10,8 @@ use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
     db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_prof,
-    olt_system, olt_test, omci_wan, onu_action, onu_scan, onu_status, router_ops, settings_write,
-    snmp, syslog, vps_routes, wa, web, App,
+    olt_system, olt_test, omci_section, omci_wan, onu_action, onu_scan, onu_status, router_ops,
+    settings_write, snmp, syslog, vps_routes, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -49,6 +49,7 @@ pub enum Write {
     SlaProfiles(i64),
     /// (onu, indeks service, hapus)
     OmciWan(i64, i64, bool),
+    OmciSection(i64),
     Vps(vps_routes::VpsOp),
     OltSystem(olt_system::SystemOp),
     OnuStatus(i64),
@@ -86,6 +87,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         (verb @ ("POST" | "DELETE"), ["onu", id, "wan-service", index]) => {
             OmciWan(number(id)?, number(index)?, verb == "DELETE")
         }
+        ("POST", ["onu", id, "section-config"]) => OmciSection(number(id)?),
         ("POST", ["onu", id, "delete"]) => Onu(number(id)?, onu_action::OnuCmd::Remove),
         ("GET", ["onu", id, "traffic"]) => Onu(number(id)?, onu_action::OnuCmd::Traffic),
         ("GET", ["olt", id, "speed-profiles-full"]) => SlaProfiles(number(id)?),
@@ -198,6 +200,7 @@ pub async fn handle(
             Write::OmciWan(onu, index, delete) => {
                 omci_wan::run(conn, &cfg, me, onu, index, delete, &data)
             }
+            Write::OmciSection(onu) => omci_section::run(conn, &cfg, me, onu, &data),
             Write::TestOlt(olt) => olt_test::run(conn, &cfg, me, olt, &data),
             Write::Olt(olt_admin::OltOp::Create) => {
                 olt_admin::create(conn, &cfg, me, &data, &new_olt)
@@ -615,10 +618,9 @@ fn run(
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
-        | OmciWan(..) | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu
-        | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
-            return Ok(None)
-        }
+        | OmciWan(..) | OmciSection(_) | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..)
+        | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -795,7 +797,8 @@ fn run(
             done()
         }
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
-        | OmciWan(..) | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu
-        | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
+        | OmciWan(..) | OmciSection(_) | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..)
+        | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => None,
     })
 }

@@ -1228,6 +1228,59 @@ def wan_tests(db, onu, cookie, state):
     print('OK sama WAN service')
 
 
+def section_tests(db, onu, cookie, state):
+    """section-config: perintah CLI, jawaban, dan wifi_config harus sama dengan Python."""
+    secret = '-'.join(('uji', 'wifi'))
+    wifi = {'ssid_num': 1, 'ssid_name': 'Rumah Uji', 'ssid_auth_type': 'wpa2-psk', 'ssid_password': secret,
+            'wifiMode': 'Access', 'wifiStatus': 'enable', 'vlan': 100, 'priority': 3}
+    cases = [
+        {'section': 'wifi', 'data': wifi},
+        {'section': 'wifi', 'index': 1, 'data': {'ssid_name': 'Tamu', 'ssid_auth_type': 'open',
+                                                 'wifiMode': 'Hybrid', 'vlan': '200', 'priority': '0'}},
+        {'section': 'wifi', 'data': {'ssid_num': 1, 'wifiStatus': 'disable', 'wifiMode': 'Trunk'}},
+        {'section': 'wifi', 'action': 'delete', 'data': {'ssid_num': 1}},
+        {'section': 'lan', 'index': 2, 'data': {'lanMode': 'Hybrid', 'lanStatus': 'disable', 'access_vlan': '10'}},
+        {'section': 'lan', 'data': {}},
+        {'section': 'veip', 'data': {'mode': 'Trunk'}},
+        {'section': 'tr069', 'data': {'acs_url': 'http://acs.uji:7547', 'username': 'u',
+                                      'password': secret, 'vlan': '100', 'priority': 2}},
+        {'section': 'tr069', 'data': {'vlan': 'untag'}},
+        {'section': 'tr069', 'data': {'tr069Status': 'disable'}},
+        {'section': 'acl', 'index': 2, 'data': {'mode': 'allow', 'service_list': 'http, ssh,telnet'}},
+        {'section': 'acl', 'action': 'delete', 'index': 2},
+    ]
+    state['nested'] = True
+    old = db.execute('SELECT wifi_config FROM onus WHERE id = ?', (onu,)).fetchone()[0]
+    for body in cases:
+        got = []
+        for port in (PY, RS):
+            db.execute('DELETE FROM onu_config_owner')
+            db.execute('UPDATE onus SET wifi_config = NULL WHERE id = ?', (onu,))
+            for domain in ('wifi', 'lan'):
+                db.execute("INSERT INTO onu_config_owner (onu_id, domain, method, changed_at)"
+                           " VALUES (?, ?, 'omci', '2026-01-01 00:00:00.000000')", (onu, domain))
+            db.commit()
+            state['commands'].clear()
+            status, headers, data = request(port, 'POST', f'/api/onu/{onu}/section-config', cookie,
+                                            body=body, headers={'X-Requested-With': 'x'})
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (status, data[:300])
+            sent = [c for c in state['commands'] if c not in ('terminal length 0', 'exit')]
+            stored = db.execute('SELECT wifi_config FROM onus WHERE id = ?', (onu,)).fetchone()[0]
+            db.commit()
+            got.append((status, json.loads(data), sent, stored and json.loads(stored)))
+            time.sleep(0.3)
+        assert got[0] == got[1], (body, got)
+        assert got[0][1]['success'], got[0]
+        assert not db.execute('SELECT 1 FROM onu_config_lock').fetchone()
+    time.sleep(2)  # sync ringan Python selesai
+    db.execute('DELETE FROM onu_config_owner')
+    db.execute('UPDATE onus SET wifi_config = ? WHERE id = ?', (old, onu))
+    db.commit()
+    del state['nested']
+    state['commands'].clear()
+    print('OK sama section-config')
+
+
 def telnet_tests(db, env):
     """Running-config ONU lewat OLT Telnet tiruan: hasil Python dan Rust sama."""
     import socketserver
@@ -2180,6 +2233,7 @@ def telnet_tests(db, env):
     state['commands'].clear()
     print('OK trafik ONU, profil SLA, dan hapus ONU')
     wan_tests(db, onu, cookie, state)
+    section_tests(db, onu, cookie, state)
     olt_server.shutdown()
     olt_server.server_close()
     db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in columns)} WHERE id = ?', (*old_olt, olt))

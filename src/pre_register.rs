@@ -1,11 +1,11 @@
-//! POST /api/pre-register untuk template bridge lewat CLI, urutan perintahnya
-//! sama dengan telnet_client.register_and_configure. Template lain, mode SNMP,
+//! POST /api/pre-register untuk template bridge dan PPPoE lewat CLI, urutan
+//! perintahnya sama dengan telnet_client. Template lain, mode SNMP,
 //! dan isian yang tidak lazim tetap dijawab Python. Sesudah perintah
 //! pendaftaran dikirim tidak ada fallback.
 
 use crate::admin::{self, Me, Note, Reply};
 use crate::config::Config;
-use crate::onu_cli::olt_cli;
+use crate::onu_cli::{olt_cli, Cli};
 use crate::telnet::Telnet;
 use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
@@ -44,17 +44,25 @@ struct Request {
     name: String,
     description: String,
     sla: String,
+    pppoe: Option<Pppoe>,
+}
+
+struct Pppoe {
+    user: String,
+    password: String,
+    profile: String,
 }
 
 fn parse(data: &Map<String, Value>) -> Option<Request> {
     let is = |key: &str, wanted: &str| data.get(key).is_none_or(|v| v.as_str() == Some(wanted));
-    if !is("template", "bridge")
+    let wan = data.get("template").and_then(Value::as_str) == Some("pppoe");
+    if (!wan && !is("template", "bridge"))
         || data
             .get("register_mode")
             .is_some_and(|v| v.as_str() != Some("cli"))
         || data
             .get("configure")
-            .is_some_and(|v| v != &Value::Bool(true))
+            .is_some_and(|v| v != &Value::Bool(true) && !(wan && v.is_boolean()))
         || data
             .get("dry_run")
             .is_some_and(|v| v != &Value::Bool(false))
@@ -66,10 +74,15 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
         None => &empty,
         Some(value) => value.as_object()?,
     };
-    if extra
-        .keys()
-        .any(|k| k != "sla_profile" && k != "traffic_profile")
-    {
+    let pppoe_keys = [
+        "pppoe_user",
+        "pppoe_pass",
+        "vlan_profile",
+        "_show_pppoe_pass",
+    ];
+    if extra.keys().any(|k| {
+        k != "sla_profile" && k != "traffic_profile" && !(wan && pppoe_keys.contains(&k.as_str()))
+    }) {
         return None;
     }
     // Profil traffic tidak dipakai template bridge, tetapi tetap divalidasi.
@@ -98,6 +111,24 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
         kind = "ALL-EPON".into();
     }
     let tcont = text(data, "tcont_profile", 32)?;
+    let pppoe = if wan {
+        // Template GPON; EPON tetap di Python.
+        if epon {
+            return None;
+        }
+        text(extra, "_show_pppoe_pass", 64)?;
+        let profile = match extra.get("vlan_profile") {
+            None => "pppoe".to_string(),
+            Some(_) => text(extra, "vlan_profile", 64).filter(|v| !v.is_empty())?,
+        };
+        Some(Pppoe {
+            user: text(extra, "pppoe_user", 64)?,
+            password: text(extra, "pppoe_pass", 64)?,
+            profile,
+        })
+    } else {
+        None
+    };
     Some(Request {
         olt: data.get("olt_id")?.as_i64()?,
         frame: number(data, "frame", 1)?,
@@ -116,6 +147,7 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
         name: text(data, "name", 64)?,
         description: text(data, "description", 128)?,
         sla,
+        pppoe,
     })
 }
 
@@ -149,8 +181,14 @@ fn epon_mac(serial: &str) -> String {
 
 const SILENT: &str = "OLT tidak menjawab";
 
+enum Step<'a> {
+    Done(String),
+    /// Sudah terdaftar; template masih harus diterapkan.
+    Configure(&'a Pppoe),
+}
+
 /// Ok(None) = OLT tidak menjawab sebelum ada yang diubah (aman diteruskan).
-fn register(tn: &mut Telnet, r: &Request) -> Result<Option<String>, String> {
+fn register<'a>(tn: &mut Telnet, r: &'a Request) -> Result<Option<Step<'a>>, String> {
     let kind = if r.epon { "epon" } else { "gpon" };
     let pon = format!("{}/{}/{}", r.frame, r.slot, r.port);
     let place = format!("{pon}:{}", r.number);
@@ -186,6 +224,9 @@ fn register(tn: &mut Telnet, r: &Request) -> Result<Option<String>, String> {
         return Err(format!("Registration failed: {why}"));
     }
     let partial = || format!("{SILENT}; ONU {place} terdaftar tetapi konfigurasinya belum lengkap");
+    if let Some(wan) = &r.pppoe {
+        return Ok(Some(Step::Configure(wan)));
+    }
     tn.command("exit", 15).ok_or_else(partial)?;
     sleep(Duration::from_secs(2));
     if check(tn, &format!("interface {kind}-onu_{place}"))
@@ -193,9 +234,9 @@ fn register(tn: &mut Telnet, r: &Request) -> Result<Option<String>, String> {
         .is_some()
     {
         let _ = tn.command("end", 5);
-        return Ok(Some(format!(
+        return Ok(Some(Step::Done(format!(
             "ONU {place} registered (config skipped - ONU not ready)"
-        )));
+        ))));
     }
     let vlan = r.vlan;
     let service = format!("service-port 1 vport 1 user-vlan {vlan} vlan {vlan}");
@@ -209,9 +250,9 @@ fn register(tn: &mut Telnet, r: &Request) -> Result<Option<String>, String> {
         }
         check(tn, &service).ok_or_else(partial)?;
         tn.command("end", 15).ok_or_else(partial)?;
-        return Ok(Some(format!(
+        return Ok(Some(Step::Done(format!(
             "ONU {place} registered with basic bridge service (VLAN {vlan})"
-        )));
+        ))));
     }
     for (keyword, value) in [("name", &r.name), ("description", &r.description)] {
         if !value.is_empty() {
@@ -235,7 +276,114 @@ fn register(tn: &mut Telnet, r: &Request) -> Result<Option<String>, String> {
     check(tn, "gemport 1 tcont 1").ok_or_else(partial)?;
     check(tn, &service).ok_or_else(partial)?;
     tn.command("end", 15).ok_or_else(partial)?;
-    Ok(Some(format!("ONU {place} registered and configured")))
+    Ok(Some(Step::Done(format!(
+        "ONU {place} registered and configured"
+    ))))
+}
+
+/// Sisa template PPPoE sesudah `onu N type .. sn ..` diterima. `Ok(false)` =
+/// interface ONU belum siap. Err = keterangan kegagalan (perlu dibatalkan).
+fn pppoe(tn: &mut Telnet, r: &Request, wan: &Pppoe) -> Result<bool, String> {
+    let place = format!("{}/{}/{}:{}", r.frame, r.slot, r.port, r.number);
+    let onu = format!("gpon-onu_{place}");
+    let silent = || SILENT.to_string();
+    tn.command("exit", 15).ok_or_else(silent)?;
+    sleep(Duration::from_secs(2));
+    if check(tn, &format!("interface {onu}"))
+        .ok_or_else(silent)?
+        .is_some()
+    {
+        let _ = tn.command("end", 5);
+        return Ok(false);
+    }
+    let vlan = r.vlan;
+    let mut last: Option<String> = None;
+    let mut required = |tn: &mut Telnet, line: &str| -> Result<(), String> {
+        if let Some(why) = check(tn, line).ok_or_else(silent)? {
+            last = Some(why);
+        }
+        Ok(())
+    };
+    if !r.name.is_empty() {
+        required(tn, &format!("name {}", r.name))?;
+    }
+    if !r.description.is_empty() {
+        required(tn, &format!("description {}", r.description))?;
+    }
+    let label = format!("VLAN{vlan:04}");
+    let tcont = &r.tcont;
+    let mut done = false;
+    if tcont != "default" {
+        for line in [
+            format!("tcont 1 name {label} profile {tcont}"),
+            format!("tcont 1 profile {tcont}"),
+        ] {
+            if check(tn, &line).ok_or_else(silent)?.is_none() {
+                done = true;
+                break;
+            }
+        }
+    }
+    if !done {
+        let named = format!("tcont 1 name {label} profile default");
+        if check(tn, &named).ok_or_else(silent)?.is_some() {
+            required(tn, "tcont 1 profile default")?;
+        }
+    }
+    required(tn, "gemport 1 tcont 1")?;
+    required(
+        tn,
+        &format!("service-port 1 vport 1 user-vlan {vlan} vlan {vlan}"),
+    )?;
+    tn.command("exit", 15).ok_or_else(silent)?;
+    tn.command(&format!("pon-onu-mng {onu}"), 15)
+        .ok_or_else(silent)?;
+    required(tn, &format!("service INTERNET gemport 1 vlan {vlan}"))?;
+    for port in 1..=4 {
+        let line = format!("vlan port eth_0/{port} mode hybrid def-vlan {vlan}");
+        check(tn, &line).ok_or_else(silent)?;
+    }
+    let account = if wan.user.is_empty() {
+        String::new()
+    } else {
+        format!(" username {} password {}", wan.user, wan.password)
+    };
+    let line = format!(
+        "wan-ip 1 mode pppoe{account} vlan-profile {} host 1",
+        wan.profile
+    );
+    required(tn, &line)?;
+    tn.command("end", 15).ok_or_else(silent)?;
+    match last {
+        Some(why) if wan.password.is_empty() => Err(why),
+        Some(why) => Err(why.replace(&wan.password, "***")),
+        None => Ok(true),
+    }
+}
+
+/// `_rollback_registration`: hapus ONU yang baru didaftarkan, koneksi baru.
+fn rollback(cli: &Cli, r: &Request) -> String {
+    let pon = format!("gpon-olt_{}/{}/{}", r.frame, r.slot, r.port);
+    let manual = format!("hapus manual: interface {pon} → no onu {}", r.number);
+    let Some(mut tn) = cli.login() else {
+        return format!("registrasi di OLT TIDAK dapat dibatalkan (koneksi gagal); {manual}");
+    };
+    let outcome = (|| {
+        tn.command("end", 15)?;
+        tn.command("configure terminal", 15)?;
+        let mut refused = check(&mut tn, &format!("interface {pon}"))?;
+        if refused.is_none() {
+            refused = check(&mut tn, &format!("no onu {}", r.number))?;
+        }
+        tn.command("end", 15)?;
+        Some(refused)
+    })();
+    let _ = tn.write("exit");
+    match outcome {
+        Some(None) => "registrasi dibatalkan otomatis di OLT, aman untuk register ulang".into(),
+        Some(Some(why)) => format!("registrasi di OLT gagal dibatalkan ({why}); {manual}"),
+        None => format!("registrasi di OLT TIDAK dapat dibatalkan ({SILENT}); {manual}"),
+    }
 }
 
 /// `_verify_onu_registered`: status ONU menurut OLT, bila terbaca.
@@ -310,20 +458,41 @@ pub fn run(
     let Some(mut tn) = cli.login() else {
         return Ok(None);
     };
-    let outcome = register(&mut tn, &r);
-    let _ = tn.write("exit");
-    let mut message = match outcome {
-        Ok(Some(message)) => message,
-        Ok(None) => return Ok(None),
-        Err(why) => return Ok(admin::ok(json!({"success": false, "message": why}))),
-    };
-    if message.ends_with("registered and configured") {
+    let failed = |why: String| Ok(admin::ok(json!({"success": false, "message": why})));
+    let found = || {
         sleep(Duration::from_secs(2));
-        match cli.login().and_then(|mut tn| state(&mut tn, &r)) {
-            Some(found) => message = format!("{message} (state={found})"),
-            None => message.push_str(" — verification pending"),
+        cli.login().and_then(|mut tn| state(&mut tn, &r))
+    };
+    let message = match register(&mut tn, &r) {
+        Ok(None) => return Ok(None),
+        Err(why) => return failed(why),
+        Ok(Some(Step::Done(mut message))) => {
+            let _ = tn.write("exit");
+            if message.ends_with("registered and configured") {
+                match found() {
+                    Some(found) => message = format!("{message} (state={found})"),
+                    None => message.push_str(" — verification pending"),
+                }
+            }
+            message
         }
-    }
+        Ok(Some(Step::Configure(wan))) => {
+            let place = format!("ONU {}/{}/{}:{}", r.frame, r.slot, r.port, r.number);
+            let outcome = pppoe(&mut tn, &r, wan);
+            let _ = tn.write("exit");
+            match outcome {
+                Ok(false) => format!("{place} registered (config skipped)"),
+                Ok(true) => match found() {
+                    Some(found) => format!("{place} registered (pppoe, state={found})"),
+                    None => format!("{place} registered (pppoe) — verification pending"),
+                },
+                Err(why) => {
+                    let undone = rollback(&cli, &r);
+                    return failed(format!("CLI error: {why} — {undone}"));
+                }
+            }
+        }
+    };
     attach(conn, &r, data)?;
     crate::onu_action::write_later(conn, cfg, r.olt)?;
     let prefix = if r.epon { "epon-onu" } else { "gpon-onu" };

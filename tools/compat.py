@@ -2429,6 +2429,83 @@ def olt_create_tests(db, env):
     print(f'OK sama tambah OLT ({total} permintaan)')
 
 
+def vps_route_tests(db, env):
+    """Rute VPS tanpa helper terpasang: daftar, usulan, pasang ulang, dan hapus sama."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    states = [tuple(r) for r in db.execute('SELECT id, pppoe_ip, mikrotik_id FROM onu_link_states')]
+    onus = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 5')]
+    db.execute('DELETE FROM vps_routes')
+    added = []
+    for onu, ip in zip(onus, ('10.20.1.2', '10.20.9.9', '192.168.7.4', '8.8.8.8', 'aneh')):
+        if not db.execute('SELECT 1 FROM onu_link_states WHERE onu_id = ?', (onu,)).fetchone():
+            db.execute("INSERT INTO onu_link_states (onu_id, link_state, fail_count) VALUES (?, 'ok', 0)", (onu,))
+            added.append(onu)
+        db.execute('UPDATE onu_link_states SET pppoe_ip = ? WHERE onu_id = ?', (ip, onu))
+
+    def seed():
+        db.execute('DELETE FROM vps_routes')
+        db.execute("INSERT INTO vps_routes (id, cidr, gateway, note, enabled, status, last_error, applied_at)"
+                   " VALUES (1, '10.20.0.0/16', '192.168.1.1', 'uji', 1, 'ok', '', '2026-01-02 03:04:05.000000')")
+        db.commit()
+
+    total = 0
+    for method, path, body in (('GET', '/api/vps-routes', None), ('POST', '/api/vps-routes/1/apply', None),
+                               ('DELETE', '/api/vps-routes/1', None)):
+        got = []
+        for port in (PY, RS):
+            seed()
+            mark = db.execute('SELECT COALESCE(max(id), 0) FROM action_logs').fetchone()[0]
+            status, headers, data = request(port, method, path, cookie, body=body,
+                                            headers={'X-Requested-With': 'x'})
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (path, data[:300])
+            rows = [tuple(r) for r in db.execute('SELECT id, cidr, status, last_error, applied_at FROM vps_routes')]
+            log = [tuple(r) for r in db.execute(
+                "SELECT action, category, target, detail FROM action_logs WHERE id > ? AND action LIKE 'vps%'",
+                (mark,))]
+            got.append((status, json.loads(data), rows, log))
+        assert got[0] == got[1], (path, got)
+        total += 1
+    db.execute('DELETE FROM vps_routes')
+    for onu in added:
+        db.execute('DELETE FROM onu_link_states WHERE onu_id = ?', (onu,))
+    for row in states:
+        db.execute('UPDATE onu_link_states SET pppoe_ip = ?, mikrotik_id = ? WHERE id = ?', (row[1], row[2], row[0]))
+    db.commit()
+    print(f'OK sama rute VPS ({total} permintaan)')
+
+
+def branding_tests(db, env):
+    """Favicon dari logo dan GET /logout sama."""
+    import pathlib
+    static = pathlib.Path(env.get('NMS_STATIC_DIR') or pathlib.Path(env.get('NMS_DATA_DIR', '.')) / 'static')
+    icons = static / 'uploads' / 'pwa'
+    total = 0
+    if not icons.exists():
+        icons.mkdir(parents=True)
+        for name in ('icon-192.png', 'favicon-32.png', 'favicon.ico', 'apple-touch-icon.png'):
+            (icons / name).write_bytes(name.encode())
+        for path in ('/favicon.ico', '/branding/favicon.ico', '/branding/favicon.png',
+                     '/branding/apple-touch-icon.png'):
+            status, headers, data = request(RS, 'GET', path)
+            name = {'/branding/favicon.png': 'favicon-32.png',
+                    '/branding/apple-touch-icon.png': 'apple-touch-icon.png'}.get(path, 'favicon.ico')
+            data = data if isinstance(data, bytes) else data.encode()
+            assert status == 200 and headers.get('x-nms-engine') == 'rust' and data == name.encode(), (path, data)
+            total += 1
+        for file in icons.iterdir():
+            file.unlink()
+        icons.rmdir()
+    for port in (PY, RS):
+        status, headers, _ = request(port, 'GET', '/logout')
+        assert status == 302 and headers.get('location', '').endswith('/login'), (port, status, headers)
+    assert headers.get('x-nms-engine') == 'rust'
+    total += 1
+    print(f'OK favicon dan logout ({total} permintaan)')
+
+
 def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
@@ -4964,6 +5041,8 @@ def main():
         telnet_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
+        vps_route_tests(db, env)
+        branding_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

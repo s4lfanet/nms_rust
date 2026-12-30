@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-353 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+356 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -330,7 +330,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/uptime/olt/<int:olt_id>` | ya |
 | GET | `/api/uptime/onu/<int:onu_id>` | ya |
 
-## routes_olt_ports (30/33)
+## routes_olt_ports (31/33)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -349,7 +349,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/sla/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/sla/add` | ya |
 | GET | `/api/olt/<int:olt_id>/speed-profiles` | ya |
-| GET | `/api/olt/<int:olt_id>/speed-profiles-full` | - |
+| GET | `/api/olt/<int:olt_id>/speed-profiles-full` | ya |
 | POST | `/api/olt/<int:olt_id>/tcont/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/tcont/add` | ya |
 | POST | `/api/olt/<int:olt_id>/uplink/<int:uplink_id>/configure` | ya |
@@ -434,13 +434,13 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | ya |
 
-## routes_onu (17/27)
+## routes_onu (19/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/onu-types` | ya |
 | POST | `/api/onu/<int:onu_id>/action` | ya |
-| POST | `/api/onu/<int:onu_id>/delete` | - |
+| POST | `/api/onu/<int:onu_id>/delete` | ya |
 | GET | `/api/onu/<int:onu_id>/detail` | ya |
 | POST | `/api/onu/<int:onu_id>/get-status` | ya |
 | GET | `/api/onu/<int:onu_id>/history` | ya |
@@ -455,7 +455,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/onu/<int:onu_id>/rx-history` | ya |
 | POST | `/api/onu/<int:onu_id>/save-config` | ya |
 | POST | `/api/onu/<int:onu_id>/section-config` | - |
-| GET | `/api/onu/<int:onu_id>/traffic` | - |
+| GET | `/api/onu/<int:onu_id>/traffic` | ya |
 | POST | `/api/onu/<int:onu_id>/update` | - |
 | POST | `/api/onu/<int:onu_id>/update-field` | ya |
 | DELETE | `/api/onu/<int:onu_id>/wan-service/<int:svc_idx>` | - |

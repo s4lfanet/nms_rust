@@ -10,8 +10,12 @@ use crate::{
     onu_cli::{olt_cli, Cli},
     telnet::Telnet,
 };
+use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 use std::{thread, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,6 +25,9 @@ pub enum OnuCmd {
     Field,
     Refresh,
     Resync,
+    /// POST /api/onu/<id>/delete (hapus lalu sync OLT).
+    Remove,
+    Traffic,
 }
 
 struct Onu {
@@ -400,6 +407,161 @@ fn field(
     ))
 }
 
+fn remove(conn: &Connection, cli: &Cli, id: i64, onu: &Onu) -> Sql<Option<Reply>> {
+    let (Some(iface), Some(mut tn)) = (onu.interface(), cli.login()) else {
+        return Ok(None);
+    };
+    let outcome = deregister(&mut tn, onu, &iface);
+    leave(&mut tn);
+    // Berbeda dari Python: bila OLT menolak, baris di database dipertahankan.
+    if let Err(why) = outcome {
+        return Ok(answer(false, why));
+    }
+    let olt_name: Option<String> =
+        conn.query_row("SELECT name FROM olts WHERE id = ?1", [onu.olt], |r| {
+            r.get(0)
+        })?;
+    olt_admin::delete_onu_row(conn, id, onu.olt)?;
+    Ok(admin::saved(
+        json!({"success": true, "message": "ONU deleted. Auto-syncing OLT..."}),
+        Note {
+            action: "onu_delete",
+            category: "onu",
+            detail: format!(
+                "Deleted {} ({}) from {}",
+                onu.name,
+                onu.serial,
+                olt_name.unwrap_or_default()
+            ),
+            target: onu.place.clone().unwrap_or_else(|| id.to_string()),
+        },
+    ))
+}
+
+/// Bacaan sebelumnya per ONU: (waktu, byte masuk, byte keluar).
+type Reading = (Instant, u64, u64);
+static TRAFFIC: LazyLock<Mutex<HashMap<i64, Reading>>> = LazyLock::new(Mutex::default);
+
+fn speed(bps: f64) -> String {
+    if bps >= 1e9 {
+        format!("{:.1} Gbps", bps / 1e9)
+    } else if bps >= 1e6 {
+        format!("{:.1} Mbps", bps / 1e6)
+    } else if bps >= 1e3 {
+        format!("{:.1} Kbps", bps / 1e3)
+    } else {
+        format!("{bps:.0} bps")
+    }
+}
+
+/// Total byte masuk dan keluar dari `show interface`.
+fn totals(output: &str) -> Option<(u64, u64)> {
+    let (mut input, mut out, mut side) = (None, None, None);
+    for line in output.lines().map(str::trim) {
+        if line.contains("Input:") && !line.contains("Total") {
+            side = Some(true);
+        } else if line.contains("Output:") {
+            side = Some(false);
+        } else if line.starts_with("Bytes") {
+            let value = line
+                .split_once(':')
+                .and_then(|(_, v)| v.split_whitespace().next()?.parse::<u64>().ok());
+            match (value, side) {
+                (Some(v), Some(true)) => input = Some(v),
+                (Some(v), Some(false)) => out = Some(v),
+                _ => {}
+            }
+        }
+    }
+    Some((input?, out?))
+}
+
+/// Laju dari baris "input/output rate" untuk bacaan pertama. (unggah, unduh)
+fn rates(output: &str) -> (Option<String>, Option<String>) {
+    let (mut up, mut down) = (None, None);
+    let find = |pattern: &str, line: &str| -> Option<String> {
+        let found = Regex::new(pattern).ok()?.captures(line)?;
+        let value: f64 = found[1].parse().ok()?;
+        let factor = match &found[2] {
+            "gbps" => 1e9,
+            "mbps" => 1e6,
+            "kbps" => 1e3,
+            // Pada ZTE "Bps" berarti byte per detik.
+            _ => 8.0,
+        };
+        Some(speed(value * factor))
+    };
+    for line in output.lines() {
+        let line = line.trim().to_lowercase();
+        if line.contains("input rate") && line.contains("bps") {
+            up = find(r"input\s+rate\s*:\s*([\d.]+)\s*(bps|kbps|mbps|gbps)", &line).or(up);
+        } else if line.contains("output rate") && line.contains("bps") {
+            down = find(
+                r"output\s+rate\s*:\s*([\d.]+)\s*(bps|kbps|mbps|gbps)",
+                &line,
+            )
+            .or(down);
+        }
+    }
+    (up, down)
+}
+
+fn traffic(conn: &Connection, cfg: &Config, id: i64, onu: &Onu) -> Sql<Option<Reply>> {
+    let mut up = "0 Kbps".to_string();
+    let mut down = up.clone();
+    if onu.has_cli {
+        let cli = if cfg.telnet {
+            olt_cli(conn, cfg, onu.olt)?
+        } else {
+            None
+        };
+        let (Some(cli), Some(iface)) = (cli, onu.interface()) else {
+            return Ok(None);
+        };
+        let Some(output) = cli.login().and_then(|mut tn| {
+            let output = tn.command(&format!("show interface {iface}"), 10);
+            let _ = tn.write("exit");
+            output
+        }) else {
+            return Ok(None);
+        };
+        if let Some((input, out)) = totals(&output) {
+            let now = Instant::now();
+            let previous = TRAFFIC
+                .lock()
+                .ok()
+                .and_then(|mut cache| cache.insert(id, (now, input, out)));
+            match previous {
+                Some((at, last_in, last_out)) => {
+                    let seconds = now.duration_since(at).as_secs_f64();
+                    if seconds > 0.5 {
+                        // Penghitung 32 bit yang berputar.
+                        let delta = |new: u64, old: u64| {
+                            let d = i128::from(new) - i128::from(old);
+                            if d < 0 {
+                                d + (1 << 32)
+                            } else {
+                                d
+                            }
+                        };
+                        up = speed(delta(input, last_in) as f64 * 8.0 / seconds);
+                        down = speed(delta(out, last_out) as f64 * 8.0 / seconds);
+                    }
+                }
+                None => {
+                    let first = rates(&output);
+                    up = first.0.unwrap_or(up);
+                    down = first.1.unwrap_or(down);
+                }
+            }
+        }
+    }
+    Ok(admin::ok(json!({
+        "success": true,
+        "traffic": {"downstream_kbps": down, "upstream_kbps": up},
+    })))
+}
+
 pub fn run(
     conn: &Connection,
     cfg: &Config,
@@ -411,6 +573,9 @@ pub fn run(
     let Some(onu) = Onu::load(conn, id)? else {
         return Ok(None);
     };
+    if cmd == OnuCmd::Traffic {
+        return traffic(conn, cfg, id, &onu);
+    }
     if cmd == OnuCmd::Field {
         return field(conn, cfg, me, id, &onu, data);
     }
@@ -437,6 +602,10 @@ pub fn run(
         return Ok(None);
     };
     match cmd {
+        // Sync sesudahnya dipicu dengan sesi pengguna, jadi perlu izin OLT.
+        OnuCmd::Remove if me.has("delete_onu") && me.has("settings_ip_olts") => {
+            remove(conn, &cli, id, &onu)
+        }
         OnuCmd::Action => {
             let reply = action(conn, &cli, me, id, &onu, data)?;
             // Penghapusan disimpan ke startup di latar belakang.

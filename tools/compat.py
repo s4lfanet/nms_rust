@@ -1171,6 +1171,19 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'card_on' in state:
+            eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
+            if command == 'show card':
+                return eol('Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status', '-' * 40,
+                           '1    1     1    GTGH    GTGHK    8    V1.0.0  V2.1.0  INSERVICE',
+                           '1    1     2    ETGO             8    offline', 'baris aneh 35 C ya', '1 1 3 SMXA')
+            if command == 'show fan':
+                return eol('Environment Temperature : 41', 'FanUnitId  SpeedLevel  ActualSpeed', '-----',
+                           '1          2           3600', '2          1           0', 'selesai')
+            if command == 'show process':
+                return eol('rack shelf slot cpu5s cpu1m cpu5m phymem memory', '1 1 1 7% 8% 9% 1024 55%')
+            if command.startswith('username tolak'):
+                return eol('%Error 1: ditolak')
         if 'epon_on' in state:
             eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
             if command.startswith('show running-config interface epon-olt'):
@@ -1998,6 +2011,52 @@ def telnet_tests(db, env):
     assert json.loads(data) == {'success': True, 'config': 'No config available'}, data
     assert headers.get('x-nms-engine') != 'rust'
     assert all(c.startswith(('show ', 'terminal length', 'exit')) for c in state['commands']), state['commands']
+    setup(base)
+    state['card_on'] = True
+    hardware = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in ('olt_cards', 'fans')}
+    secret_columns = ('snmp_community', 'snmp_community_write', 'cli_username', 'cli_password')
+    old_secrets = tuple(db.execute(f'SELECT {", ".join(secret_columns)} FROM olts WHERE id = ?', (olt,)).fetchone())
+    system = {'snmp_community_ro': 'baca', 'snmp_community_rw': 'tulis', 'admin_username': 'operator',
+              'admin_password': '-'.join(('uji', 'baru'))}
+
+    def mutate(path, body):
+        got = []
+        for port in (PY, RS):
+            db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in secret_columns)} WHERE id = ?',
+                       (*old_secrets, olt))
+            db.commit()
+            state['commands'].clear()
+            status, headers, data = request(port, 'POST', path, cookie, body=body, headers={'X-Requested-With': 'x'})
+            assert status == 200, (port, path, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (path, data[:300])
+            stored = tuple(db.execute(f'SELECT {", ".join(secret_columns)} FROM olts WHERE id = ?', (olt,)).fetchone())
+            rows = [sorted(tuple(r)[1:] for r in db.execute(f'SELECT * FROM {t} WHERE olt_id = ?', (olt,)))
+                    for t in ('olt_cards', 'fans')]
+            sent = [c for c in state['commands'] if not c.startswith(('terminal', 'exit'))]
+            got.append((json.loads(data), [bool(a != b) for a, b in zip(stored, old_secrets)], rows, sent))
+            db.commit()
+        return got
+
+    py, rs = mutate(f'/api/olt/{olt}/discover-slots', {})
+    assert py == rs and py[0]['success'] and len(py[0]['cards']) == 3, (py, rs)
+    py, rs = mutate(f'/api/olt/{olt}/system-config', system)
+    assert py[0]['success'] and rs[0]['success'], (py, rs)
+    assert py[1:] == rs[1:] and rs[1] == [True, True, True, True], (py, rs)
+    assert system['admin_password'] not in rs[0]['log'], rs[0]
+    # Rust menganggap '%Error' sebagai gagal dan tidak mengubah kredensial tersimpan.
+    state['commands'].clear()
+    status, headers, data = request(RS, 'POST', f'/api/olt/{olt}/system-config', cookie,
+                                    body={**system, 'admin_username': 'tolak'}, headers={'X-Requested-With': 'x'})
+    assert status == 200 and not json.loads(data)['success'], data
+    del state['card_on']
+    state['commands'].clear()
+    db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in secret_columns)} WHERE id = ?', (*old_secrets, olt))
+    for table, saved_rows in hardware.items():
+        db.execute(f'DELETE FROM {table}')
+        for row in saved_rows:
+            db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+    print('OK sama kartu OLT dan konfigurasi sistem')
     olt_server.shutdown()
     olt_server.server_close()
     db.execute(f'UPDATE olts SET {", ".join(c + " = ?" for c in columns)} WHERE id = ?', (*old_olt, olt))

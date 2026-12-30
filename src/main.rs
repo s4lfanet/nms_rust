@@ -35,6 +35,7 @@ mod olt_prof;
 mod olt_system;
 mod olt_test;
 mod olt_type;
+mod olt_uplink;
 mod omci_section;
 mod omci_wan;
 mod onu_action;

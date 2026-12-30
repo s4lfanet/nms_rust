@@ -69,6 +69,7 @@ mod vps_routes;
 mod wa;
 mod web;
 mod writes;
+mod zte_multi;
 
 use axum::{
     body::{to_bytes, Body},

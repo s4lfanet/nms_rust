@@ -22,6 +22,7 @@ mod ftth_write;
 mod genieacs;
 mod insight;
 mod limit;
+mod live_detail;
 mod misc;
 mod monitor;
 mod olt;

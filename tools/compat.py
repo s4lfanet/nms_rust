@@ -1171,6 +1171,54 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'detail_on' in state:
+            eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
+            if command.startswith('show gpon onu detail-info'):
+                return eol('Name: budi', 'Type: F670L', 'State: ready', 'Admin state: enable',
+                           'Phase state: working', 'Config state: success', 'Authentication mode: sn',
+                           'Serial number: ZTEGDC79F447', 'Description: rumah budi', 'ONU Distance: 1234m',
+                           'Online Duration: 1h 2m 3s', 'FEC: none', 'DBA Mode: Hybrid',
+                           '------------------------------------------',
+                           '  1   2026-03-01 10:00:00    2026-03-01 11:00:00     DyingGasp',
+                           '  2   2026-03-02 10:00:00    0000-00-00 00:00:00')
+            if command.startswith('show gpon remote-onu equip'):
+                return eol('Vendor ID: ZTEG', 'Equipment ID: F670LV9.0', 'Model: F670L')
+            if command.startswith('show pon power attenuation'):
+                return eol('           OLT                       ONU              Attenuation',
+                           ' up      Rx :-18.519(dbm)      Tx:2.130(dbm)        20.649(dB)',
+                           ' down    Tx :4.201(dbm)        Rx:-19.222(dbm)      23.423(dB)')
+            if command.startswith('show running-config interface gpon-olt'):
+                return eol('interface gpon-olt_1/2/3', '  onu 1 type F670L sn ZTEGDC79F447', '!')
+            if command.startswith('show running-config interface gpon-onu'):
+                return eol('interface gpon-onu_1/2/3:1', '  name budi', '  tcont 1 name T1 profile UP-10M',
+                           '  tcont 2 profile UP-20M', '  gemport 1 name G1 tcont 1', '  gemport 2 tcont 2',
+                           '  gemport 3 tcont 2', '  gemport 1 traffic-limit downstream DOWN-10M',
+                           '  service-port 1 vport 1 user-vlan 30 vlan 3', '0',
+                           '  service-port 2 vport 2 user-vlan 40 vlan 40', '!')
+            if command.startswith('show running-config pon-onu-mng'):
+                return eol('pon-onu-mng gpon-onu_1/2/3:1', '  service HSI gemport 1 cos 0 vlan 30',
+                           '  service TV gemport 2 iphost 1 vlan 40', '  vlan port veip_1 mode hybrid',
+                           '  vlan port eth_0/1 mode tag vlan 30', '  vlan port eth_0/2 mode trunk',
+                           '  interface eth eth_0/2 state lock', '  interface eth eth_0/3 state lock',
+                           '  ssid ctrl wifi_0/1 name Rumah Budi', '  vlan port wifi_0/1 mode tag vlan 30',
+                           '  vlan port wifi_0/5 mode untag', '  ssid auth wpa wifi_0/1 encrypt aes key rahasia1',
+                           '  ssid auth wep wifi_0/5 open-system', '  tr069-mgmt 1 state unlock',
+                           '  tr069-mgmt 1 acs http://acs.lokal:7547 validate basic username acs passwo',
+                           'rd acsrahasia', '  wan-ip 1 mode dhcp vlan-profile hsi host 1',
+                           '  pppoe 2 nat enable user budi@isp password sandi2', '!')
+            if command.startswith('show gpon remote-onu veip'):
+                return eol('Admin status: lock', 'IANA assigned port: 80')
+            if command.startswith('show gpon remote-onu tr069'):
+                return eol('Admin status: unlock', 'ACS: http://acs2.lokal', 'Username: u', 'Password: p',
+                           'Tag: priority : 2, vlan : 1010')
+            if command.startswith('show gpon remote-onu ip-host'):
+                return eol('Host ID:            1', 'Current IP address: 172.16.8.2')
+            if command.startswith('show gpon remote-onu security-mgmt'):
+                return eol('Service control index: 1', 'Status: enable', 'Control mode: permit',
+                           'Service list: web', 'Ingress type: lan', 'Start source IP: 0.0.0.0',
+                           'End source IP: 0.0.0.0', 'Service control index: 2', 'Control mode: deny')
+            if command.startswith('show interface gpon-onu'):
+                return eol('Input:', '  Bytes: 1000 Packets: 1', 'Output:', '  Bytes: 2000 Packets: 2')
         if 'uncfg_on' in state:
             if command == 'show pon onu uncfg':
                 return ('OltIndex            Model                SN                 PW\r\n'
@@ -1784,6 +1832,33 @@ def telnet_tests(db, env):
         scans.append(json.loads(data))
     assert scans[0] == scans[1] and len(scans[0]['onus']) == 5, scans
     del state['uncfg_on']
+    state['commands'].clear()
+    # Detail ONU live: hasil baca, simpan ke database, dan sandi yang disamarkan sama.
+    state['detail_on'] = True
+    fields = 'rx_power, onu_rx_power, tx_power, onu_type, actual_type, wifi_config'
+    kept_onu = tuple(db.execute(f'SELECT {fields} FROM onus WHERE id = ?', (onu,)).fetchone())
+    stored = json.dumps({'ssids': [{'ssid_num': 1, 'ssid_password': 'lama'}, {'ssid_num': 8, 'ssid_name': 'baru'}]})
+    got = []
+    for port in (PY, RS):
+        db.execute("UPDATE onus SET onu_type = '', actual_type = '', wifi_config = ? WHERE id = ?", (stored, onu))
+        db.commit()
+        status, headers, data = request(port, 'GET', f'/api/onu/{onu}/live-detail', cookie)
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, status, data[:300])
+        body_out = json.loads(data)
+        body_out['wan_services_json'] = json.loads(body_out['wan_services_json'])
+        row = dict(zip(fields.split(', '), db.execute(f'SELECT {fields} FROM onus WHERE id = ?', (onu,)).fetchone()))
+        row['wifi_config'] = json.loads(row['wifi_config'] or '{}')
+        db.commit()
+        got.append((body_out, row))
+    py_detail, rs_detail = got[0][0]['live_detail'], got[1][0]['live_detail']
+    differ = {k: (py_detail.get(k), rs_detail.get(k)) for k in set(py_detail) | set(rs_detail)
+              if py_detail.get(k) != rs_detail.get(k)}
+    assert not differ, differ
+    assert got[0] == got[1], got
+    assert py_detail['wan_services']['service1']['ip'] == '172.16.8.2' and py_detail['tr069_entries'], py_detail
+    db.execute(f'UPDATE onus SET {", ".join(c + " = ?" for c in fields.split(", "))} WHERE id = ?', (*kept_onu, onu))
+    db.commit()
+    del state['detail_on']
     state['commands'].clear()
     # Tipe ONU, SLA, dan kipas.
     def typed(method, path, body):

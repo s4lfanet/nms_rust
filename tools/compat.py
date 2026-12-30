@@ -1597,6 +1597,8 @@ def telnet_tests(db, env):
             return 'Confirm to reboot? [yes/no]:\r\n'
         if command.startswith('onu ') and ' type DITOLAK ' in command:
             return '%Error 1: invalid onu type\r\n'
+        if command.startswith('wan-ip 1 mode pppoe') and 'vlan-profile DITOLAK ' in command:
+            return '%Error 1: vlan profile not found\r\n'
         if command == 'name DITOLAK':
             return '%Error 1: invalid name\r\n'
         if command == 'speed 7':
@@ -2054,7 +2056,9 @@ def telnet_tests(db, env):
                      'template': 'bridge', 'extra': {}, 'configure': True, 'pon_port': '1/2/3',
                      'is_epon': False, 'register_mode': 'cli'}
     for change in ({}, {'name': '', 'description': '', 'onu_type': 'DITOLAK'},
-                   {'is_epon': True, 'serial': 'AA:BB:CC:00:11:22', 'sla_profile': 'SLA10'}):
+                   {'is_epon': True, 'serial': 'AA:BB:CC:00:11:22', 'sla_profile': 'SLA10'},
+                   {'template': 'pppoe', 'extra': {'pppoe_user': 'uji@isp', 'pppoe_pass': '-'.join(('rahasia', 'uji'))}},
+                   {'template': 'pppoe', 'extra': {'vlan_profile': 'DITOLAK'}}):
         got = []
         state['nested'] = True  # exit dari mode tidak memutus sesi
         for port in (PY, RS):

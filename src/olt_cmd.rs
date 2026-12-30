@@ -24,6 +24,8 @@ pub enum OltCmd {
     DeleteUser(i64),
     WriteConfig(i64),
     BackupSave(i64),
+    /// Unduh running-config sebagai berkas.
+    BackupConfig(i64),
     AddWanIp(i64),
     DeleteWanIp(i64, i64),
     Profile(i64, ProfOp),
@@ -35,7 +37,10 @@ impl OltCmd {
     /// Tombol tanpa isian: body JSON tidak disyaratkan.
     pub fn bodyless(self) -> bool {
         match self {
-            Self::WriteConfig(_) | Self::BackupSave(_) | Self::DeleteWanIp(..) => true,
+            Self::WriteConfig(_)
+            | Self::BackupSave(_)
+            | Self::BackupConfig(_)
+            | Self::DeleteWanIp(..) => true,
             Self::Profile(_, op) => op.bodyless(),
             Self::Type(_, op) => matches!(op, TypeOp::Delete(_) | TypeOp::SlaDelete(_)),
             _ => false,
@@ -54,6 +59,7 @@ impl OltCmd {
             | Self::DeleteUser(id)
             | Self::WriteConfig(id)
             | Self::BackupSave(id)
+            | Self::BackupConfig(id)
             | Self::AddWanIp(id)
             | Self::DeleteWanIp(id, _)
             | Self::Profile(id, _)
@@ -77,6 +83,7 @@ pub fn route(method: &str, path: &str) -> Option<OltCmd> {
         ("DELETE", "cli-users") => OltCmd::DeleteUser(id),
         ("POST", "write-config") => OltCmd::WriteConfig(id),
         ("POST", "backup-save") => OltCmd::BackupSave(id),
+        ("POST", "backup-config") => OltCmd::BackupConfig(id),
         ("POST", "wan-ip/add") => OltCmd::AddWanIp(id),
         ("POST", other) if !other.starts_with("wan-ip/") => match olt_port::route(other) {
             Some(op) => OltCmd::Port(id, op),
@@ -117,6 +124,7 @@ fn plan(op: OltCmd, data: &Map<String, Value>) -> Option<Plan> {
     Some(match op {
         OltCmd::WriteConfig(_)
         | OltCmd::BackupSave(_)
+        | OltCmd::BackupConfig(_)
         | OltCmd::AddWanIp(_)
         | OltCmd::DeleteWanIp(..)
         | OltCmd::Profile(..)
@@ -209,6 +217,26 @@ fn write_config(mut tn: Telnet, name: String) -> Option<Reply> {
             target: name,
         },
     )
+}
+
+/// `write memory` lalu running-config diunduh; tidak disimpan ke database.
+fn backup_file(conn: &Connection, mut tn: Telnet, name: &str) -> Sql<Option<Reply>> {
+    let saved = tn.command("write memory", 30);
+    let Some(config) = saved.and_then(|_| tn.long_command("show running-config")) else {
+        return Ok(None);
+    };
+    if config.chars().count() <= 10 {
+        return Ok(None);
+    }
+    let stamp: String = conn.query_row(
+        "SELECT strftime('%Y%m%d_%H%M%S', 'now', 'localtime')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(admin::download(
+        &format!("{name}_backup_{stamp}.cfg"),
+        config,
+    ))
 }
 
 /// `write memory` lalu running-config. Keduanya aman diulang, jadi keluaran
@@ -411,6 +439,12 @@ pub fn run(
                 return Ok(None);
             };
             return backup(conn, tn, olt, name);
+        }
+        OltCmd::BackupConfig(_) => {
+            let Some(tn) = cli.login() else {
+                return Ok(None);
+            };
+            return backup_file(conn, tn, &name);
         }
         OltCmd::AddWanIp(olt) => return add_wan_ip(conn, &cli, olt, data),
         OltCmd::DeleteWanIp(olt, profile) => {

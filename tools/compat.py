@@ -1813,6 +1813,20 @@ def telnet_tests(db, env):
         assert got[0] == got[1], (what, got)
         assert got[0][0]['success'], got[0]
     state['commands'].clear()
+    # Unduh backup config: perintah, isi berkas, dan nama sama.
+    got = []
+    for port in (PY, RS):
+        state['commands'].clear()
+        status, headers, data = request(port, 'POST', f'/api/olt/{olt}/backup-config', cookie,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200, (port, data[:300])
+        assert port == PY or headers.get('x-nms-engine') == 'rust', data[:300]
+        name = headers['content-disposition']
+        got.append((data, name[:name.index('_backup_')], headers['content-type']))
+        assert [c for c in state['commands'] if c.startswith(('write', 'show running'))] == [
+            'write memory', 'show running-config'], state['commands']
+    assert got[0] == got[1], got
+    state['commands'].clear()
     # Profil WAN IP: tambah lalu hapus, dan daftar profil dari database.
     setup(base)
     fields = {'name': 'uji-wan', 'ip_address': '10.1.1.2', 'netmask': '255.255.255.0', 'gateway': '10.1.1.1',

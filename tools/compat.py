@@ -1311,6 +1311,52 @@ def uplink_tests(db, cookie, state, olt):
     print('OK sama uplink refresh')
 
 
+def replace_tests(db, onu, cookie, state):
+    """Ganti ONU: urutan perintah, jawaban, dan baris database sama dengan Python."""
+    state['nested'] = state['replace_on'] = True
+    keep = [tuple(r) for r in db.execute('SELECT * FROM onus')]
+
+    def restore():
+        time.sleep(3)  # sync dan write latar selesai
+        db.execute('DELETE FROM onus')
+        for row in keep:
+            db.execute(f'INSERT INTO onus VALUES ({", ".join("?" * len(row))})', row)
+        db.commit()
+
+    got = []
+    for port in (PY, RS):
+        db.execute("UPDATE onus SET serial_number = 'ZTEGAAAA0001', card = 'gpon' WHERE id = ?", (onu,))
+        db.commit()
+        state['commands'].clear()
+        status, headers, data = request(port, 'POST', f'/api/onu/{onu}/replace', cookie,
+                                        body={'new_serial': 'ztegbbbb0002'}, headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (status, data[:300])
+        row = db.execute('SELECT serial_number FROM onus WHERE id = ?', (onu,)).fetchone()
+        db.commit()
+        sent = list(state['commands'])
+        start = sent.index('show running-config interface gpon-onu_1/2/3:1')
+        end = next(i for i, c in enumerate(sent) if c.startswith('wan-ip 1 mode')) + 1
+        got.append((json.loads(data), sent[start:end], row[0]))
+        restore()
+    assert got[0] == got[1], got
+    assert got[0][0]['success'] and got[0][2] == 'ZTEGBBBB0002', got[0]
+    assert 'no onu 1' in got[0][1] and not any('***' in c for c in got[0][1]), got[0][1]
+    # Vendor berbeda ditolak sebelum menyentuh OLT.
+    db.execute("UPDATE onus SET serial_number = 'ZTEGAAAA0001' WHERE id = ?", (onu,))
+    db.commit()
+    got = []
+    for port in (PY, RS):
+        state['commands'].clear()
+        status, _, data = request(port, 'POST', f'/api/onu/{onu}/replace', cookie,
+                                  body={'new_serial': 'FHTT00000009'}, headers={'X-Requested-With': 'x'})
+        got.append((status, json.loads(data), 'no onu 1' in state['commands']))
+    assert got[0] == got[1] and not got[0][1]['success'], got
+    restore()
+    del state['nested'], state['replace_on']
+    state['commands'].clear()
+    print('OK sama ganti ONU')
+
+
 def telnet_tests(db, env):
     """Running-config ONU lewat OLT Telnet tiruan: hasil Python dan Rust sama."""
     import socketserver
@@ -1322,6 +1368,18 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'replace_on' in state:
+            eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
+            if command == 'show running-config interface gpon-onu_1/2/3:1':
+                return eol('interface gpon-onu_1/2/3:1', '  name PELANGGAN', '  tcont 1 profile UL',
+                           '  gemport 1 tcont 1', '  service-port 1 vport 1 user-vlan 100 vlan 100', '!', 'end')
+            if command == 'show running-config pon-onu-mng gpon-onu_1/2/3:1':
+                return eol('%Error 20200: invalid')
+            if command == 'show running-config':
+                return eol('!', 'pon-onu-mng gpon-onu_1/2/3:1', '  service HSI gemport 1 vlan 100',
+                           '  tr069-mgmt 1 acs http://a validate basic username u password ***',
+                           '  wan-ip 1 mode dhcp vlan-profile V host 1', '!', 'pon-onu-mng gpon-onu_1/2/3:2',
+                           '  service LAIN gemport 1', '!', 'end')
         if 'uplink_on' in state:
             eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
             if command == 'show card':
@@ -2297,6 +2355,7 @@ def telnet_tests(db, env):
     state['commands'].clear()
     print('OK trafik ONU, profil SLA, dan hapus ONU')
     uplink_tests(db, cookie, state, olt)
+    replace_tests(db, onu, cookie, state)
     wan_tests(db, onu, cookie, state)
     section_tests(db, onu, cookie, state)
     olt_server.shutdown()

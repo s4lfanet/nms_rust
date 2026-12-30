@@ -34,6 +34,7 @@ mod olt_type;
 mod onu_action;
 mod onu_cli;
 mod onu_live;
+mod onu_scan;
 mod onu_status;
 mod onu_view;
 mod onus;

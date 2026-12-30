@@ -55,6 +55,7 @@ mod settings_write;
 mod snmp;
 mod snmp_get;
 mod snmp_read;
+mod snmp_report;
 mod syslog;
 mod telnet;
 mod trace;
@@ -128,7 +129,7 @@ async fn handle(
             return res;
         }
     }
-    if let Some(wanted) = download::route(req.method(), &path) {
+    if let Some(wanted) = download::route(req.method(), &path, req.uri().query()) {
         if let Some(res) = download::handle(&app, wanted, req.headers(), ip).await {
             return res;
         }

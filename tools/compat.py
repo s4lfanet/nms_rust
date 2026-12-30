@@ -2506,6 +2506,79 @@ def branding_tests(db, env):
     print(f'OK favicon dan logout ({total} permintaan)')
 
 
+def snmp_report_tests(db):
+    """Laporan SNMP, billing, dan grafik: JSON dan CSV sama."""
+    import datetime as dt
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('snmp_devices', 'snmp_ports', 'snmp_events', 'snmp_samples', 'snmp_samples_hourly')
+    before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+    stamp = lambda t: t.strftime('%Y-%m-%d %H:%M:%S.%f')
+    add('snmp_devices', id=1, name='Sw, uji', host='10.0.0.1', enabled=1)
+    add('snmp_devices', id=2, name='Rt', host='10.0.0.2', enabled=1)
+    port = dict(device_id=1, deleted=0, ignored=0)
+    add('snmp_ports', id=1, if_index=1, name='xe1', alias='ke "A"', speed_mbps=1000, watched=1,
+        customer='PT Uji', commit_mbps=1.5, overage_rate=1000.0, **port)
+    add('snmp_ports', id=2, if_index=2, name='xe2', watched=1, **port)
+    add('snmp_ports', id=3, if_index=3, name='xe3', watched=0, customer='Lain', **port)
+    base = dt.datetime(2026, 3, 5, 0, 0)
+    for hour in range(40):
+        for metric, scale in (('in', 1234567.0), ('out', 7654321.0)):
+            add('snmp_samples_hourly', device_id=1, port_id=1, metric=metric, hour=stamp(base + dt.timedelta(hours=hour)),
+                total=scale * (hour % 7 + 1) * 3, count=3, vmax=scale * (hour % 7 + 2))
+        add('snmp_samples_hourly', device_id=1, port_id=None, metric='cpu:cpu',
+            hour=stamp(base + dt.timedelta(hours=hour)), total=33.3 * 3, count=3, vmax=40.0 + hour)
+    for kind, at in (('device_down', base), ('device_up', base + dt.timedelta(minutes=95)),
+                     ('device_down', base + dt.timedelta(days=2))):
+        add('snmp_events', device_id=1, kind=kind, created_at=stamp(at))
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
+    for i in range(1, 8):
+        add('snmp_samples', device_id=1, port_id=1, metric='in', ts=stamp(now - dt.timedelta(minutes=i * 50)),
+            value=1000.5 * i)
+        add('snmp_samples_hourly', device_id=1, port_id=None, metric='temperature:a',
+            hour=stamp(now - dt.timedelta(hours=i * 30)), total=50.0 * i, count=2, vmax=None if i % 2 else 30.0 * i)
+    db.commit()
+    paths = [f'/api/snmp/{page}?month=2026-03&tz=420{extra}' for page in ('report', 'billing')
+             for extra in ('', '&format=csv', '&device_id=1')]
+    paths += ['/api/snmp/report?month=2026-03&scope=all', '/api/snmp/billing?month=2026-03&customer=PT+Uji&format=csv']
+    paths += [f'/api/snmp/graph?device_id=1&metrics={m}&range={r}{extra}' for m, r, extra in (
+        ('in', '6h', '&port_id=1'), ('in,out', '24h', '&port_id=1&compare=1'), ('cpu:cpu', '7d', ''),
+        ('temperature:a', '30d', ''), ('temperature:a', '1y', ''))]
+    total = 0
+    for path in paths:
+        got = []
+        for server in (PY, RS):
+            status, headers, data = request(server, 'GET', path, cookie)
+            assert status == 200, (server, path, data[:300])
+            assert server == PY or headers.get('x-nms-engine') == 'rust', (path, data[:300])
+            text = data.decode() if isinstance(data, bytes) else data
+            if 'format=csv' in path:
+                # Flask menulis charset dua kali; cukup jenisnya yang sama.
+                got.append((text, headers['content-type'].split(';')[0], headers['content-disposition']))
+            else:
+                got.append(json.loads(text))
+        assert got[0] == got[1], (path, got)
+        total += 1
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+        for row in before[name]:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama laporan SNMP ({total} permintaan)')
+
+
 def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
@@ -5043,6 +5116,7 @@ def main():
         olt_create_tests(db, env)
         vps_route_tests(db, env)
         branding_tests(db, env)
+        snmp_report_tests(db)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

@@ -1,7 +1,7 @@
 //! Unduhan yang hanya membaca: foto OLT/model/FTTH/insiden, backup konfigurasi
 //! OLT, dan token WebSocket. Apa pun yang tidak pasti → `None` (Python).
 
-use crate::{db, files, session, web, App};
+use crate::{db, files, session, snmp_report, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, Method, Response, StatusCode},
@@ -27,6 +27,7 @@ pub enum Download {
     FtthPhoto(String, i64, String),
     IncidentPhoto(i64, String),
     DbBackup(String),
+    Snmp(snmp_report::Kind, String),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -43,13 +44,21 @@ fn photo_name(name: &str) -> bool {
     })
 }
 
-pub fn route(method: &Method, path: &str) -> Option<Download> {
+pub fn route(method: &Method, path: &str, query: Option<&str>) -> Option<Download> {
     if method != Method::GET {
         return None;
     }
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
     Some(match parts.as_slice() {
         ["ws-token"] => Download::WsToken,
+        ["snmp", page @ ("report" | "billing" | "graph")] => {
+            let kind = match *page {
+                "report" => snmp_report::Kind::Report,
+                "billing" => snmp_report::Kind::Billing,
+                _ => snmp_report::Kind::Graph,
+            };
+            Download::Snmp(kind, query.unwrap_or("").into())
+        }
         ["system", "backups", name]
             if files::is_backup(name) && files::plain(name) && name.ends_with(".db") =>
         {
@@ -208,6 +217,11 @@ pub async fn handle(
                 .split(',')
                 .any(|p| matches!(p.trim(), "all_olt" | "settings_ip_olts"));
         let file = match wanted {
+            Download::Snmp(kind, query) => snmp_report::run(&conn, kind, &query)?.map(|out| File {
+                kind: out.kind,
+                disposition: out.disposition,
+                body: out.body,
+            }),
             Download::WsToken => {
                 let key = cfg.internal_key.as_deref();
                 return Ok(key
@@ -288,10 +302,12 @@ pub async fn handle(
     if let Found::File(file) = found {
         let out = res.headers_mut();
         out.insert("content-type", HeaderValue::from_static(file.kind));
-        out.insert(
-            "content-disposition",
-            HeaderValue::from_str(&file.disposition).ok()?,
-        );
+        if !file.disposition.is_empty() {
+            out.insert(
+                "content-disposition",
+                HeaderValue::from_str(&file.disposition).ok()?,
+            );
+        }
         *res.body_mut() = Body::from(file.body);
     }
     Some(res)

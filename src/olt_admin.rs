@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum OltOp {
+    Create,
     Delete(i64),
     Move(i64),
     Update(i64),
@@ -24,6 +25,7 @@ pub fn route(method: &str, path: &str) -> Option<OltOp> {
         digits.then(|| id.parse::<i64>().ok()).flatten()
     };
     match method {
+        "POST" if path == "/api/olt" => Some(OltOp::Create),
         "PUT" => number(path.strip_prefix("/api/olt/")?).map(OltOp::Update),
         "DELETE" => number(path.strip_prefix("/api/olt/")?).map(OltOp::Delete),
         "POST" => {
@@ -148,6 +150,111 @@ fn delete(conn: &Connection, cfg: &Config, olt: i64) -> Sql<Option<Reply>> {
             action: "olt_delete",
             category: "olt",
             detail: format!("Deleted OLT {name} ({ip})"),
+            target: name,
+        },
+    ))
+}
+
+/// create_olt. Isian bertipe tidak lazim → `None`. `created` diisi id baru
+/// agar pemanggil memicu sync awal di Python.
+pub fn create(
+    conn: &Connection,
+    cfg: &Config,
+    me: &Me,
+    data: &Map<String, Value>,
+    created: &std::sync::OnceLock<i64>,
+) -> Sql<Option<Reply>> {
+    if !me.has("settings_ip_olts") {
+        return Ok(None);
+    }
+    let text = |key: &str, fallback: &str| match data.get(key) {
+        None => Some(fallback.to_string()),
+        Some(value) => value.as_str().map(str::to_string),
+    };
+    let int = |key: &str, fallback: i64| match data.get(key) {
+        None => Some(fallback),
+        Some(Value::String(s)) => s.parse().ok(),
+        Some(value) => value.as_i64(),
+    };
+    let flag = |key: &str, fallback: bool| match data.get(key) {
+        None => Some(fallback),
+        Some(value) => value.as_bool(),
+    };
+    let secret = |key: &str, fallback: &str| olt::encrypt(cfg, &text(key, fallback)?);
+    let (
+        Some(name),
+        Some(ip),
+        Some(model),
+        Some(vendor),
+        Some(community),
+        Some(community_write),
+        Some(snmp_port),
+        Some(telnet_enabled),
+        Some(telnet_port),
+        Some(web_port),
+        Some(ssh_enabled),
+        Some(ssh_port),
+        Some(user),
+        Some(password),
+        Some(interval),
+    ) = (
+        text("name", ""),
+        text("ip_address", ""),
+        text("model", "C320"),
+        text("vendor", "zte"),
+        secret("snmp_community", "public"),
+        secret("snmp_community_write", ""),
+        int("snmp_port", 161),
+        flag("telnet_enabled", true),
+        int("telnet_port", 23),
+        int("web_port", 80),
+        flag("ssh_enabled", false),
+        int("ssh_port", 22),
+        text("cli_username", ""),
+        secret("cli_password", ""),
+        int("polling_interval", 300),
+    )
+    else {
+        return Ok(None);
+    };
+    conn.execute(
+        "INSERT INTO olts (name, ip_address, model, vendor, snmp_community, snmp_community_write,
+            snmp_port, telnet_enabled, telnet_port, web_port, ssh_enabled, ssh_port, cli_username,
+            cli_password, polling_interval, firmware_version, snmp_enabled, monitoring_enabled,
+            auto_backup_enabled, auto_backup_interval, auto_backup_unit, auto_backup_time,
+            is_online, uptime, total_fan, total_onu, online_onu, los_onu, dyinggasp_onu,
+            offline_onu, other_onu, connection_status, snmp_status, telnet_status, register_mode,
+            created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, '', 1, 1,
+            0, 24, 'hours', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 'disconnected', 'disconnected',
+            'disconnected', 'telnet', ?16)",
+        params![
+            name,
+            ip,
+            model,
+            vendor,
+            community,
+            community_write,
+            snmp_port,
+            telnet_enabled,
+            telnet_port,
+            web_port,
+            ssh_enabled,
+            ssh_port,
+            user,
+            password,
+            interval,
+            crate::db::now_stored()
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    let _ = created.set(id);
+    Ok(admin::saved(
+        json!({"success": true, "id": id}),
+        Note {
+            action: "olt_create",
+            category: "olt",
+            detail: format!("Created OLT {name} ({ip})"),
             target: name,
         },
     ))

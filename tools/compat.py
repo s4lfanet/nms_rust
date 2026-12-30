@@ -2379,6 +2379,56 @@ def olt_connection_tests(db, env):
     print(f'OK sama tes koneksi OLT ({total} permintaan)')
 
 
+def olt_create_tests(db, env):
+    """Tambah OLT: baris, rahasia, log, dan status sync sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    secrets = ('snmp_community', 'snmp_community_write', 'cli_password')
+    full = {'name': 'Uji Baru', 'ip_address': '127.0.0.1', 'model': 'C300', 'snmp_port': 1, 'telnet_port': '2',
+            'web_port': 3, 'ssh_enabled': True, 'cli_username': 'zte', 'cli_password': '-'.join(('uji', 'cli')),
+            'snmp_community_write': '-'.join(('tulis', 'uji')), 'telnet_enabled': False, 'polling_interval': 600}
+    total = 0
+    for body in (full, {'name': 'Minimal', 'ip_address': '127.0.0.1'}):
+        got = []
+        for port in (PY, RS):
+            mark = db.execute('SELECT COALESCE(max(id), 0) FROM action_logs').fetchone()[0]
+            status, headers, data = request(port, 'POST', '/api/olt', cookie, body=body,
+                                            headers={'X-Requested-With': 'x'})
+            reply = json.loads(data)
+            assert status == 200 and reply['success'], (port, data[:300])
+            assert port == PY or headers.get('x-nms-engine') == 'rust', data[:300]
+            cursor = db.execute('SELECT * FROM olts WHERE id = ?', (reply['id'],))
+            row = dict(zip([c[0] for c in cursor.description], cursor.fetchone()))
+            assert row.pop('created_at'), row
+            row.pop('id')
+            encrypted = [bool(row.pop(k)) for k in secrets]
+            # Sync awal berjalan di thread Python dan mengubah kolom status.
+            for column in ('connection_status', 'snmp_status', 'telnet_status', 'last_sync', 'last_full_sync'):
+                row.pop(column)
+            synced = db.execute('SELECT count(*) FROM olt_sync_status WHERE olt_id = ?', (reply['id'],)).fetchone()[0]
+            log = [tuple(r) for r in db.execute(
+                "SELECT action, category, target, detail FROM action_logs WHERE id > ? AND action = 'olt_create'",
+                (mark,))]
+            got.append((row, encrypted, synced, log))
+            status, _, data = request(PY, 'GET', f"/api/olt/{reply['id']}", cookie)
+            got[-1] += ({k: v for k, v in json.loads(data).items()
+                         if k in ('snmp_community', 'snmp_community_write', 'cli_username')},)
+            for _ in range(200):
+                state = db.execute('SELECT status FROM olt_sync_status WHERE olt_id = ?', (reply['id'],)).fetchone()
+                if not state or state[0] != 'running':
+                    break
+                time.sleep(0.2)
+            status, _, data = request(PY, 'DELETE', f"/api/olt/{reply['id']}", cookie,
+                                      headers={'X-Requested-With': 'x'})
+            assert status == 200, data
+        assert got[0] == got[1], (body['name'], got)
+        assert got[1][2] == 1, got[1]
+        total += 1
+    print(f'OK sama tambah OLT ({total} permintaan)')
+
+
 def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
@@ -4913,6 +4963,7 @@ def main():
         db_backup_tests(db, env)
         telnet_tests(db, env)
         olt_connection_tests(db, env)
+        olt_create_tests(db, env)
         report_tests(db, env)
         ftth_trace_tests(db)
         settings_tests(db)

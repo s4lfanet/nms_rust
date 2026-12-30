@@ -2003,6 +2003,35 @@ def telnet_tests(db, env):
             got.append((body_out, sent, row, logged))
         assert got[0] == got[1], (path, body, got)
         assert got[0][0]['success'] == (body.get('value') != 'salah'), (path, got[0])
+    # Form edit: perintah, baris, port ODP, dan log sama.
+    edit_columns = 'name, description, actual_type, pppoe, onu_id, technician_id, latitude, longitude'
+    edit_start = tuple(db.execute(f'SELECT {edit_columns} FROM onus WHERE id = ?', (onu,)).fetchone())
+    edit_restore = f"UPDATE onus SET {', '.join(c + ' = ?' for c in edit_columns.split(', '))} WHERE id = ?"
+    odp = db.execute("INSERT INTO ftth_odp_port (odp_id, port_number, status, feed_source)"
+                     " VALUES (999, 1, 'available', 'direct')").lastrowid
+    db.commit()
+    for body in ({'name': 'edit baru', 'description': 'ket', 'actual_type': ' F609 ', 'pppoe': 'a@b',
+                  'onu_id': '7', 'technician_id': '', 'odp_port_id': odp, 'latitude': '-6.1', 'longitude': None},
+                 {'technician_id': 3}, {'odp_port_id': ''}, {'name': '', 'description': ''}):
+        got = []
+        for port in (PY, RS):
+            db.execute(edit_restore, (*edit_start, onu))
+            db.execute("UPDATE ftth_odp_port SET onu_id = NULL, status = 'available' WHERE id = ?", (odp,))
+            db.commit()
+            body_out, sent = onu_call(port, 'update', body)
+            time.sleep(1)  # auto-write berjalan di latar belakang
+            row = tuple(db.execute(f'SELECT {edit_columns} FROM onus WHERE id = ?', (onu,)).fetchone())
+            linked = tuple(db.execute('SELECT onu_id, status FROM ftth_odp_port WHERE id = ?', (odp,)).fetchone())
+            logged = tuple(db.execute("SELECT action, category, target, detail FROM action_logs"
+                                      " WHERE action = 'onu_update' ORDER BY id DESC LIMIT 1").fetchone())
+            db.commit()
+            got.append((body_out, [c for c in sent if c.startswith(('name', 'description', 'interface'))],
+                        row, linked, logged))
+        assert got[0] == got[1], (body, got)
+    db.execute('DELETE FROM ftth_odp_port WHERE id = ?', (odp,))
+    db.execute(edit_restore, (*edit_start, onu))
+    db.commit()
+    state['commands'].clear()
     # Konfirmasi reboot dijawab, dan penolakan OLT tidak disimpan.
     db.execute(restore, (*start, onu))
     db.commit()

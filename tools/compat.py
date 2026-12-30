@@ -2965,6 +2965,10 @@ def genieacs_tests(db, env):
 
         def do_GET(self):
             path = self.record()
+            if path == '/files':
+                return self.reply(200, [
+                    {'_id': 'fw-1.bin', 'length': 10, 'metadata': {'fileType': '1 Firmware Upgrade Image', 'version': '2'}},
+                    {'filename': 'lain.cfg'}])
             if path == '/faults':
                 return self.reply(state['status'], [
                     {'_id': 'D-1:default', 'device': 'D-1', 'channel': 'default', 'code': 9002,
@@ -3056,6 +3060,18 @@ def genieacs_tests(db, env):
                                                  'password': wan_secret, 'nat': False})
                 call('POST', f'{base}/add-wan', {'type': 'ip', 'addressing': '', 'service': ''})
         state['post'] = None
+        job = db.execute("INSERT INTO acs_bulk_jobs (action, params, filters, total, done, queued, failed, status,"
+                         " created_by, created_at) VALUES ('reboot', '{}', '{\"olt_id\": 1}', 2, 1, 0, 1, 'finished',"
+                         " 'admin', '2026-01-02 03:04:05.000000')").lastrowid
+        for state_ in ('done', 'failed'):
+            db.execute("INSERT INTO acs_bulk_job_items (job_id, onu_id, onu_name, status, message)"
+                       " VALUES (?, ?, 'A', ?, 'm')", (job, onu, state_))
+        db.commit()
+        call('GET', f'/api/genieacs/bulk/jobs/{job}')
+        call('GET', '/api/genieacs/bulk/options')
+        db.execute('DELETE FROM acs_bulk_job_items WHERE job_id = ?', (job,))
+        db.execute('DELETE FROM acs_bulk_jobs WHERE id = ?', (job,))
+        db.commit()
         for query in ('', '?hours=1', '?hours=1000'):
             call('GET', '/api/genieacs/stale' + query)
         state['doc'] = {}

@@ -1171,6 +1171,22 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'uncfg_on' in state:
+            if command == 'show pon onu uncfg':
+                return ('OltIndex            Model                SN                 PW\r\n'
+                        '-------------------------------------------------\r\n'
+                        'gpon-olt_1/1/5      F670LV9.0            ZTEGDC79F447       GDC79F447\r\n'
+                        'gpon-olt_1/1/5      HG8245H5             HWTC1234ABCD       x\r\n'
+                        'gpon-olt_1/1/6      ZTEGAAAA1111         F609V5.3           x\r\n'
+                        'gpon-onu_1/1/7:9    ZXYZ00000001         unknown\r\n')
+            if command == 'show epon onu uncfg':
+                return 'epon-olt_1/2/1    F601    543e6496f469    x\r\n'
+            if command.startswith('show gpon onu baseinfo gpon-olt_1/1/'):
+                return 'gpon-onu_1/1/5:1  a\r\ngpon-onu_1/1/5:2  b\r\ngpon-onu_1/1/5:4  c\r\n'
+            if command.startswith('show epon onu state epon-olt_'):
+                return 'epon-onu_1/2/1:1   offline\r\n'
+            if command == 'show onu-type':
+                return ''.join(f'ONU type name: {n}\r\nPON type: gpon\r\n\r\n' for n in ('F670L', 'F609', 'HG8245H5', 'All'))
         if command.startswith('fan speed-percent-set '):
             state['fan_p'] = command.split()[2:6]
         if command.startswith('fan control temp_level '):
@@ -1757,6 +1773,17 @@ def telnet_tests(db, env):
         got.append((json.loads(data), list(folder.glob('logs-*')), note()))
     assert got[0] == got[1] and got[0][0]['removed'] == 2, got
     folder.rmdir()
+    state['commands'].clear()
+    # Pindai ONU belum terdaftar: daftar, ID kosong, dan tipe yang cocok sama.
+    state['uncfg_on'] = True
+    scans = []
+    for port in (PY, RS):
+        status, headers, data = request(port, 'POST', '/api/scan-unconfigured', cookie, body={'olt_id': olt},
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, status, data[:300])
+        scans.append(json.loads(data))
+    assert scans[0] == scans[1] and len(scans[0]['onus']) == 5, scans
+    del state['uncfg_on']
     state['commands'].clear()
     # Tipe ONU, SLA, dan kipas.
     def typed(method, path, body):

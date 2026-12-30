@@ -8,8 +8,8 @@ use rusqlite::{Connection, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-/// (nama, jenis PON) dari `show onu-type`.
-fn parse_types(output: &str) -> Vec<(String, String)> {
+/// (nama, jenis PON) dari `show onu-type`, menurut urutan OLT.
+pub(crate) fn types_in_order(output: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut current: Option<(String, String)> = None;
     for line in output.split('\n').map(str::trim) {
@@ -31,6 +31,11 @@ fn parse_types(output: &str) -> Vec<(String, String)> {
     }
     found.extend(current);
     found.retain(|(name, _)| !name.is_empty());
+    found
+}
+
+fn parse_types(output: &str) -> Vec<(String, String)> {
+    let mut found = types_in_order(output);
     found.sort_by(|a, b| a.0.cmp(&b.0));
     found
 }

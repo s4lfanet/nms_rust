@@ -10,8 +10,8 @@ use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
     db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_prof,
-    olt_system, olt_test, omci_section, omci_wan, onu_action, onu_scan, onu_status, router_ops,
-    settings_write, snmp, syslog, vps_routes, wa, web, App,
+    olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action, onu_scan, onu_status,
+    router_ops, settings_write, snmp, syslog, vps_routes, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -50,6 +50,7 @@ pub enum Write {
     /// (onu, indeks service, hapus)
     OmciWan(i64, i64, bool),
     OmciSection(i64),
+    UplinkRefresh(i64),
     Vps(vps_routes::VpsOp),
     OltSystem(olt_system::SystemOp),
     OnuStatus(i64),
@@ -87,6 +88,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         (verb @ ("POST" | "DELETE"), ["onu", id, "wan-service", index]) => {
             OmciWan(number(id)?, number(index)?, verb == "DELETE")
         }
+        ("POST", ["olt", id, "uplink", "refresh"]) => UplinkRefresh(number(id)?),
         ("POST", ["onu", id, "section-config"]) => OmciSection(number(id)?),
         ("POST", ["onu", id, "delete"]) => Onu(number(id)?, onu_action::OnuCmd::Remove),
         ("GET", ["onu", id, "traffic"]) => Onu(number(id)?, onu_action::OnuCmd::Traffic),
@@ -158,6 +160,7 @@ pub async fn handle(
         // Hapus tanpa isi; pengulangan setelah konfirmasi membawa JSON.
         Write::OmciWan(_, _, true) if body.is_empty() => &Method::DELETE,
         Write::OmciWan(_, _, true) => &Method::POST,
+        Write::UplinkRefresh(_) => &Method::DELETE,
         _ => method,
     };
     let created = Arc::new(std::sync::OnceLock::new());
@@ -201,6 +204,10 @@ pub async fn handle(
                 omci_wan::run(conn, &cfg, me, onu, index, delete, &data)
             }
             Write::OmciSection(onu) => omci_section::run(conn, &cfg, me, onu, &data),
+            Write::UplinkRefresh(olt) if me.has("settings_ip_olts") => {
+                olt_uplink::refresh(conn, &cfg, olt)
+            }
+            Write::UplinkRefresh(_) => Ok(None),
             Write::TestOlt(olt) => olt_test::run(conn, &cfg, me, olt, &data),
             Write::Olt(olt_admin::OltOp::Create) => {
                 olt_admin::create(conn, &cfg, me, &data, &new_olt)
@@ -618,9 +625,9 @@ fn run(
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
-        | OmciWan(..) | OmciSection(_) | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..)
-        | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) => return Ok(None),
+        | OmciWan(..) | OmciSection(_) | UplinkRefresh(_) | Vps(_) | OltSystem(_)
+        | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_)
+        | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -797,8 +804,8 @@ fn run(
             done()
         }
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
-        | OmciWan(..) | OmciSection(_) | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..)
-        | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) => None,
+        | OmciWan(..) | OmciSection(_) | UplinkRefresh(_) | Vps(_) | OltSystem(_)
+        | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | OltCmd(_) | Router(_) | Ftth(_)
+        | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
     })
 }

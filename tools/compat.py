@@ -1281,6 +1281,36 @@ def section_tests(db, onu, cookie, state):
     print('OK sama section-config')
 
 
+def uplink_tests(db, cookie, state, olt):
+    """uplink/refresh: baris olt_uplinks Rust harus sama dengan Python."""
+    state['uplink_on'] = True
+    old = [tuple(r) for r in db.execute('SELECT * FROM olt_uplinks')]
+    got = []
+    for port in (PY, RS):
+        db.execute('DELETE FROM olt_uplinks WHERE olt_id = ?', (olt,))
+        # IP tersimpan untuk port yang tidak dilaporkan punya IP.
+        db.execute("INSERT INTO olt_uplinks (olt_id, port_number, port_name, ip_vlan_id, ip_address, ip_mask,"
+                   " ip_gateway) VALUES (?, 9, 'gei_1/3/2', 5, '10.9.9.9', '255.0.0.0', '10.9.9.1')", (olt,))
+        db.commit()
+        status, headers, data = request(port, 'POST', f'/api/olt/{olt}/uplink/refresh', cookie,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (status, data[:300])
+        cursor = db.execute('SELECT * FROM olt_uplinks WHERE olt_id = ? ORDER BY port_number', (olt,))
+        names = [c[0] for c in cursor.description]
+        rows = [{k: v for k, v in zip(names, row) if k != 'id'} for row in cursor.fetchall()]
+        db.commit()
+        got.append((json.loads(data), rows))
+    assert got[0] == got[1], got
+    assert got[0][0]['count'] == 2, got[0]
+    db.execute('DELETE FROM olt_uplinks')
+    for row in old:
+        db.execute(f'INSERT INTO olt_uplinks VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+    del state['uplink_on']
+    state['commands'].clear()
+    print('OK sama uplink refresh')
+
+
 def telnet_tests(db, env):
     """Running-config ONU lewat OLT Telnet tiruan: hasil Python dan Rust sama."""
     import socketserver
@@ -1292,6 +1322,40 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if 'uplink_on' in state:
+            eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
+            if command == 'show card':
+                return eol('Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status', '-' * 40,
+                           '1    1     1    GTGO    GTGOG    8    V1      V2      INSERVICE',
+                           '1    1     3    SMXA    SMXA     2    V1      V2      INSERVICE')
+            if command == 'show ip interface brief':
+                return eol('vlan100   10.1.1.2   255.255.255.0   up', 'vlan200   unassigned   unassigned   down')
+            if command == 'show ip route':
+                return eol('0.0.0.0   0.0.0.0   10.1.1.1   vlan100')
+            if command == 'show running-config interface xgei_1/3/1':
+                return eol('interface xgei_1/3/1', '  no shutdown', '  speed 10000', '  description UPSTREAM A',
+                           '  hybrid-attribute fiber', '  switchport mode trunk', '  switchport vlan 100,101 tag',
+                           '  switchport vlan 300 tag', '!')
+            if command == 'show running-config interface gei_1/3/2':
+                return eol('interface gei_1/3/2', '  shutdown', '  negotiation enable', '  linktrap disable', '!')
+            if command.startswith('show running-config interface'):
+                return eol('%Error 20200: invalid')
+            if command == 'show interface xgei_1/3/1':
+                return eol('xgei_1/3/1 is up, line protocol is up', '  The port is optical', '  Duplex full',
+                           '  20 seconds input rate :   9448969 Bps,   7670 pps',
+                           '  20 seconds output rate:   128 Bps,   1 pps',
+                           '  Interface utilization: input 12.5% output 3%',
+                           '  Packets : 55  Bytes : 1234567', '  CRC-ERROR : 2', '  Droppeds : 7')
+            if command == 'show interface gei_1/3/2':
+                return eol('gei_1/3/2 is down, line protocol is down', '  The port is electric', '  Speed : 1000 Mbps')
+            if command == 'show interface optical-module-info xgei_1/3/1':
+                return eol('  Optical module information', '  Vendor-Name : ACME         Vendor-Pn : SFP-10G',
+                           '  Vendor-Sn   : SN123        Wavelength : 1310(nm)',
+                           '  RxPower     : -5.1(dbm)    TxPower    : -2.0(dbm)',
+                           '  RxPower-Upper : 1(dbm)     Temperature : 41.2(c)',
+                           '  TxBias-Current : 30(mA)    Supply-Vol : 3.3(v)', '  Connector : LC   Module-Type : X')
+            if command.startswith('show interface optical'):
+                return eol('%Error 1: none')
         if 'traffic_on' in state:
             eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
             if command.startswith('show interface gpon-onu'):
@@ -2232,6 +2296,7 @@ def telnet_tests(db, env):
     db.commit()
     state['commands'].clear()
     print('OK trafik ONU, profil SLA, dan hapus ONU')
+    uplink_tests(db, cookie, state, olt)
     wan_tests(db, onu, cookie, state)
     section_tests(db, onu, cookie, state)
     olt_server.shutdown()

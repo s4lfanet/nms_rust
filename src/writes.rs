@@ -138,7 +138,9 @@ pub async fn handle(
         }
         _ => method,
     };
-    admin::respond(app, method, headers, body, peer, move |conn, me, data| {
+    let created = Arc::new(std::sync::OnceLock::new());
+    let new_olt = Arc::clone(&created);
+    let response = admin::respond(app, method, headers, body, peer, move |conn, me, data| {
         // Python tidak menyalakan foreign key; samakan perilakunya.
         conn.pragma_update(None, "foreign_keys", false)?;
         if me.must_change {
@@ -156,6 +158,9 @@ pub async fn handle(
             Write::Onu(onu, cmd) => onu_action::run(conn, &cfg, me, onu, cmd, &data),
             Write::OltCmd(op) => olt_cmd::run(conn, &cfg, me, op, &data),
             Write::TestOlt(olt) => olt_test::run(conn, &cfg, me, olt, &data),
+            Write::Olt(olt_admin::OltOp::Create) => {
+                olt_admin::create(conn, &cfg, me, &data, &new_olt)
+            }
             Write::Olt(op) => olt_admin::run(conn, &cfg, me, op, &data),
             Write::Router(op) => router_ops::run(conn, &cfg, me, &op, &data),
             Write::Ftth(write) => ftth_write::run(conn, &cfg, me, write, &data),
@@ -166,7 +171,31 @@ pub async fn handle(
             _ => run(conn, &cfg, me, write, &data),
         }
     })
-    .await
+    .await;
+    if let Some(&id) = created.get() {
+        initial_sync(app, id, headers, peer).await;
+    }
+    response
+}
+
+/// Sync pertama OLT baru masih dijalankan Python (thread di prosesnya), dipicu
+/// dengan sesi pengguna. Bila gagal, auto-sync berkala tetap mengambilnya.
+async fn initial_sync(app: &App, id: i64, headers: &HeaderMap, peer: IpAddr) {
+    let mut request = axum::http::Request::new(Body::from("{}"));
+    *request.method_mut() = Method::POST;
+    let Ok(uri) = format!("/api/olt/{id}/sync").parse() else {
+        return;
+    };
+    *request.uri_mut() = uri;
+    *request.headers_mut() = headers.clone();
+    request.headers_mut().remove("content-length");
+    request
+        .headers_mut()
+        .remove(axum::http::header::TRANSFER_ENCODING);
+    let response = crate::proxy::forward(&app.client, &app.cfg.backend, peer, request).await;
+    if !response.status().is_success() {
+        eprintln!("Sync awal OLT {id} tidak terpicu: {}", response.status());
+    }
 }
 
 fn reply(body: Value) -> Option<Reply> {

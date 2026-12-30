@@ -8,7 +8,7 @@
 use crate::{db, password, session, web, App};
 use axum::{
     body::Body,
-    http::{HeaderMap, Method, Response, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, Response, StatusCode},
 };
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql, TransactionBehavior};
 use serde_json::{json, Map, Value};
@@ -149,6 +149,8 @@ pub(crate) struct Reply {
     status: StatusCode,
     body: Value,
     note: Option<Note>,
+    /// Unduhan teks (nama berkas, isi) sebagai pengganti JSON.
+    file: Option<Box<(HeaderValue, String)>>,
 }
 
 pub(crate) fn ok(body: Value) -> Option<Reply> {
@@ -160,7 +162,15 @@ pub(crate) fn status(status: StatusCode, body: Value) -> Option<Reply> {
         status,
         body,
         note: None,
+        file: None,
     })
+}
+
+pub(crate) fn download(filename: &str, text: String) -> Option<Reply> {
+    let disposition = HeaderValue::from_str(&format!("attachment;filename={filename}")).ok()?;
+    let mut reply = ok(Value::Null)?;
+    reply.file = Some(Box::new((disposition, text)));
+    Some(reply)
 }
 
 pub(crate) fn saved(body: Value, note: Note) -> Option<Reply> {
@@ -168,6 +178,7 @@ pub(crate) fn saved(body: Value, note: Note) -> Option<Reply> {
         status: StatusCode::OK,
         body,
         note: Some(note),
+        file: None,
     })
 }
 
@@ -866,7 +877,18 @@ where
     };
     let now = web::now();
     let cookie = web::set_session(&app.cfg, &sess.refreshed(&secret, now), sess.permanent, now);
-    Some(web::json(reply.status, &reply.body, headers, Some(cookie)))
+    let mut response = web::json(reply.status, &reply.body, headers, Some(cookie));
+    if let Some((disposition, text)) = reply.file.map(|file| *file) {
+        let head = response.headers_mut();
+        head.insert(
+            "content-type",
+            HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
+        head.insert("content-disposition", disposition);
+        head.remove("content-length");
+        *response.body_mut() = Body::from(text);
+    }
+    Some(response)
 }
 
 #[cfg(test)]

@@ -464,6 +464,7 @@ pub async fn handle(app: &App, page: Page, headers: &HeaderMap) -> Option<Respon
         Page::Ftth(ftth::FtthPage::Csv) => Some(("ftth_infrastructure.csv", CSV)),
         Page::OnuCsv(_) => Some(("all_onus.csv", CSV)),
         // Python memberi tanda kutip pada nama berkas laporan.
+        Page::Report(ref report) if report.is_pdf() => Some((report.file(), "application/pdf")),
         Page::Report(ref report) => Some((report.file(), CSV)),
         _ => None,
     };

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-368 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+373 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -478,15 +478,15 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/favicon.ico` | ya |
 | GET | `/manifest.webmanifest` | - |
 
-## routes_reports (0/5)
+## routes_reports (5/5)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/reports/alarms.<fmt>` | - |
-| GET | `/api/reports/inventory.<fmt>` | - |
-| GET | `/api/reports/long-offline.<fmt>` | - |
-| GET | `/api/reports/olt-sla.<fmt>` | - |
-| GET | `/api/reports/poor-rx.<fmt>` | - |
+| GET | `/api/reports/alarms.<fmt>` | ya |
+| GET | `/api/reports/inventory.<fmt>` | ya |
+| GET | `/api/reports/long-offline.<fmt>` | ya |
+| GET | `/api/reports/olt-sla.<fmt>` | ya |
+| GET | `/api/reports/poor-rx.<fmt>` | ya |
 
 ## routes_snmp (25/40)
 

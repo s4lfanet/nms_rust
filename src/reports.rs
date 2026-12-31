@@ -1,6 +1,6 @@
-//! Laporan CSV (routes_reports.py). Bentuk PDF tetap dijawab Python.
+//! Laporan CSV dan PDF (routes_reports.py).
 
-use crate::{ftth::export::Csv, olt::rows};
+use crate::{ftth::export::Csv, olt::rows, report_pdf};
 use rusqlite::{
     params_from_iter, types::Value as Cell, Connection, OptionalExtension, Result as Sql,
 };
@@ -22,6 +22,7 @@ pub enum Kind {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Report {
     kind: Kind,
+    pdf: bool,
     olt: Option<i64>,
     days: Option<i64>,
     threshold: f64,
@@ -29,12 +30,62 @@ pub struct Report {
 
 impl Report {
     pub fn file(&self) -> &'static str {
+        let (csv, pdf) = match self.kind {
+            Kind::Inventory => ("inventory.csv", "inventory.pdf"),
+            Kind::PoorRx => ("poor_rx.csv", "poor_rx.pdf"),
+            Kind::LongOffline => ("long_offline.csv", "long_offline.pdf"),
+            Kind::Alarms => ("alarms.csv", "alarms.pdf"),
+            Kind::OltSla => ("olt_sla.csv", "olt_sla.pdf"),
+        };
+        if self.pdf {
+            pdf
+        } else {
+            csv
+        }
+    }
+
+    pub fn is_pdf(&self) -> bool {
+        self.pdf
+    }
+
+    /// Judul dan keterangan di atas tabel PDF.
+    fn captions(&self, total: usize, olts: usize) -> (String, String) {
         match self.kind {
-            Kind::Inventory => "inventory.csv",
-            Kind::PoorRx => "poor_rx.csv",
-            Kind::LongOffline => "long_offline.csv",
-            Kind::Alarms => "alarms.csv",
-            Kind::OltSla => "olt_sla.csv",
+            Kind::Inventory => {
+                let olt = self.olt.map_or_else(|| "Semua".into(), |id| id.to_string());
+                (
+                    "Laporan Inventaris ONU".into(),
+                    format!("OLT: {olt} | Total: {total}"),
+                )
+            }
+            Kind::PoorRx => {
+                let limit = self.threshold;
+                (
+                    format!("Laporan RX Power Buruk (< {limit:?} dBm)"),
+                    format!("Threshold: {limit:?} dBm | Total: {total}"),
+                )
+            }
+            Kind::LongOffline => {
+                let days = self.days.unwrap_or(7);
+                (
+                    format!("Laporan ONU Offline Lama (>= {days} hari)"),
+                    format!("Periode: {days} hari | Total: {total}"),
+                )
+            }
+            Kind::Alarms => {
+                let days = self.days.unwrap_or(30);
+                (
+                    format!("Ringkasan Alarm ({days} hari terakhir)"),
+                    format!("Periode: {days} hari | Total: {total}"),
+                )
+            }
+            Kind::OltSla => {
+                let days = self.days.unwrap_or(30);
+                (
+                    format!("Laporan SLA/uptime OLT ({days} hari)"),
+                    format!("Periode: {days} hari | OLT: {olts}"),
+                )
+            }
         }
     }
 }
@@ -45,9 +96,15 @@ fn digits(text: &str) -> Option<i64> {
         .flatten()
 }
 
-/// None = bukan CSV atau parameternya tidak lazim (Python yang menjawab).
+/// None = bukan CSV/PDF atau parameternya tidak lazim (Python yang menjawab).
 pub fn page(path: &str, query: Option<&str>) -> Option<Report> {
-    let kind = match path.strip_prefix("/api/reports/")?.strip_suffix(".csv")? {
+    let (name, format) = path.strip_prefix("/api/reports/")?.rsplit_once('.')?;
+    let pdf = match format {
+        "csv" => false,
+        "pdf" => true,
+        _ => return None,
+    };
+    let kind = match name {
         "inventory" => Kind::Inventory,
         "poor-rx" => Kind::PoorRx,
         "long-offline" => Kind::LongOffline,
@@ -57,6 +114,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<Report> {
     };
     let mut report = Report {
         kind,
+        pdf,
         olt: None,
         days: None,
         threshold: -28.0,
@@ -375,14 +433,61 @@ pub fn render(conn: &Connection, user: i64, report: &Report) -> Sql<Option<Strin
             )
         }
     };
-    let mut out = Csv(String::new());
     let header: Vec<Value> = header.split('|').map(|h| json!(h)).collect();
+    if report.pdf {
+        return pdf(conn, report, &header, &lines, olt_rows.len());
+    }
+    let mut out = Csv(String::new());
     for line in std::iter::once(&header).chain(&lines) {
         if out.line(line).is_none() {
             return Ok(None);
         }
     }
     Ok(Some(out.0))
+}
+
+fn pdf(
+    conn: &Connection,
+    report: &Report,
+    header: &[Value],
+    lines: &[Vec<Value>],
+    olts: usize,
+) -> Sql<Option<String>> {
+    // str(val) di Python.
+    let shown = |value: &Value| match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "None".into(),
+        other => other.to_string(),
+    };
+    let cells = |line: &[Value]| line.iter().map(shown).collect::<Vec<_>>();
+    let header = cells(header);
+    let lines: Vec<Vec<String>> = lines.iter().map(|l| cells(l)).collect();
+    let brand: Option<Option<String>> = conn
+        .query_row(
+            "SELECT value FROM system_config WHERE key = 'nms_name'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let brand = brand.flatten().unwrap_or_else(|| "Salfanet NMS".into());
+    // datetime.now(): jam lokal server.
+    let now: String = conn.query_row(
+        "SELECT strftime('%Y-%m-%d %H:%M', 'now', 'localtime')",
+        [],
+        |r| r.get(0),
+    )?;
+    let (title, subtitle) = report.captions(lines.len(), olts);
+    let footer = format!("Dibuat: {now} | {brand}");
+    let texts = lines.iter().flatten().chain(&header);
+    if !texts
+        .chain([&footer, &brand])
+        .all(|t| report_pdf::printable(t))
+    {
+        return Ok(None);
+    }
+    Ok(Some(report_pdf::table(
+        &brand, &title, &subtitle, &header, &lines, &footer,
+    )))
 }
 
 /// Ganti setiap `?` tanpa nomor dengan nomor urut mulai 1.

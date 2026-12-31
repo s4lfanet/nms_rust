@@ -55,6 +55,7 @@ mod pre_register;
 mod proxy;
 mod rack;
 mod reads;
+mod report_pdf;
 mod reports;
 mod router_ops;
 mod session;

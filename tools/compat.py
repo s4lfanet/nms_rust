@@ -3796,6 +3796,24 @@ def router_ops_tests(db, env):
     print(f'OK sama tes dan blokir router ({len(python[0])} permintaan)')
 
 
+def pdf_text(data):
+    """Per halaman: (teks, posisi) tiap potongan teks; jam cetak disamakan."""
+    import io, re
+    from pypdf import PdfReader
+    pages = []
+    for page in PdfReader(io.BytesIO(data), strict=True).pages:
+        found = []
+
+        def visit(text, cm, tm, font, size):
+            text = re.sub(r'\d{4}-\d\d-\d\d \d\d:\d\d(?= \|)', 'JAM', text.strip('\n'))
+            if text:
+                found.append((text, round(tm[4]), round(tm[5]), round(size)))
+
+        page.extract_text(visitor_text=visit)
+        pages.append(found)
+    return pages
+
+
 def report_tests(db, env):
     """Laporan CSV sama persis dengan Python; PDF tetap diteruskan."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -3831,13 +3849,20 @@ def report_tests(db, env):
         assert a[0] == b[0] == 200 and a[2] == b[2], (path, a[2][:1200], b[2][:1200])
         for header in ('content-type', 'content-disposition'):
             assert a[1].get(header) == b[1].get(header), (path, header, a[1], b[1])
-    assert request(RS, 'GET', '/api/reports/inventory.pdf', cookie)[1].get('x-nms-engine') != 'rust'
+    for path in [p.replace('.csv', '.pdf') for p in paths]:
+        a = request(PY, 'GET', path, cookie)
+        b = request(RS, 'GET', path, cookie)
+        assert b[1].get('x-nms-engine') == 'rust', (path, b[0], b[2][:500])
+        assert a[0] == b[0] == 200 and b[2].startswith(b'%PDF-'), (path, a[0], b[0])
+        assert pdf_text(a[2]) == pdf_text(b[2]), (path, pdf_text(a[2]), pdf_text(b[2]))
+        for header in ('content-type', 'content-disposition'):
+            assert a[1].get(header) == b[1].get(header), (path, header, a[1], b[1])
     for name, rows_ in before.items():
         db.execute(f'DELETE FROM {name}')
         for row in rows_:
             db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
     db.commit()
-    print(f'OK sama laporan CSV ({len(paths)} permintaan)')
+    print(f'OK sama laporan CSV dan PDF ({2 * len(paths)} permintaan)')
 
 
 def onu_export_tests(db, env):

@@ -68,7 +68,7 @@ fn vendor(serial: &str) -> &'static str {
 }
 
 /// MAC bertitik seperti yang diminta CLI EPON; bentuk lain diteruskan apa adanya.
-fn epon_mac(serial: &str) -> String {
+pub(crate) fn epon_mac(serial: &str) -> String {
     let hex: String = serial.chars().filter(char::is_ascii_hexdigit).collect();
     if hex.len() != 12 {
         return serial.to_string();

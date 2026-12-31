@@ -1368,6 +1368,72 @@ def copy_config_tests(db, cookie, state, olt):
     print('OK sama salin konfigurasi OLT')
 
 
+def migrate_tests(db, cookie, state, olt, onu):
+    """Pindah ONU satuan, massal, dan antar-OLT: perintah, jawaban, dan baris harus sama."""
+    keep = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in ('olts', 'onus')}
+    other = db.execute("INSERT INTO olts (name, ip_address) VALUES ('Tujuan Uji', '127.0.0.1')").lastrowid
+    columns = 'ip_address, telnet_port, cli_username, cli_password, telnet_enabled, ssh_enabled, vendor'
+    db.execute(f'UPDATE olts SET ({columns}) = (SELECT {columns} FROM olts WHERE id = ?) WHERE id = ?', (olt, other))
+    db.execute("UPDATE onus SET frame = 1, slot = 2, port = 3, onu_id = 1, card = 'gpon', onu_type = 'F670L',"
+               " serial_number = 'ZTEGAAAA0001', name = 'budi santoso', description = 'rumah' WHERE id = ?", (onu,))
+    db.commit()
+    start = tuple(db.execute('SELECT * FROM onus WHERE id = ?', (onu,)).fetchone())
+    noise = ('', 'enable', 'exit', 'end', 'configure terminal', 'terminal length 0')
+
+    def reset():
+        db.execute(f'INSERT OR REPLACE INTO onus VALUES ({", ".join("?" * len(start))})', start)
+        db.commit()
+        state['commands'].clear()
+
+    def call(port, path, body):
+        status, headers, data = request(port, 'POST', path, cookie, body=body,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path, data[:300])
+        time.sleep(1)  # Python tidak menunggu prompt perintah terakhir
+        row = db.execute('SELECT * FROM onus WHERE id = ?', (onu,))
+        names = [c[0] for c in row.description]
+        row = {k: v for k, v in zip(names, row.fetchone()) if k not in ('updated_at', 'last_seen')}
+        return json.loads(data), [c for c in state['commands'] if c not in noise], row
+
+    state['nested'] = True
+    moves = [(f'/api/onu/{onu}/migrate', {'card': 4, 'pon': 5}),
+             (f'/api/olt/{olt}/migrate-batch', {'onu_ids': [onu, 999999], 'card': 4, 'pon': 5}),
+             ('/api/olt/migrate-cross-olt',
+              {'source_olt_id': olt, 'target_olt_id': other, 'onu_ids': [onu], 'card': 4, 'pon': 5})]
+    for path, body in moves:
+        got = []
+        for port in (PY, RS):
+            reset()
+            got.append(call(port, path, body))
+        assert got[0] == got[1], (path, got)
+        answer, sent, row = got[1]
+        assert answer['success'] and (row['slot'], row['port']) == (4, 5), got[1]
+        assert 'no onu 1' in sent and 'onu 1 type F670L sn ZTEGAAAA0001' in sent, sent
+
+    # Berbeda dari Python: pendaftaran ditolak -> ONU dikembalikan, baris tetap.
+    reset()
+    state['reject'] = 'onu 7 type F670L sn ZTEGAAAA0001'
+    answer, sent, row = call(RS, f'/api/onu/{onu}/migrate',
+                             {'card': 4, 'pon': 5, 'onu_id_mode': 'manual', 'onu_id_value': 7})
+    del state['reject']
+    assert not answer['success'] and 'Rolled back' in answer['message'], answer
+    assert sent[-2:] == ['interface gpon-olt_1/2/3', 'onu 1 type F670L sn ZTEGAAAA0001'], sent
+    assert (row['slot'], row['port'], row['onu_id']) == (2, 3, 1), row
+    # ONU milik OLT lain tidak disentuh.
+    reset()
+    answer, sent, _ = call(RS, f'/api/olt/{other}/migrate-batch', {'onu_ids': [onu], 'card': 4, 'pon': 5})
+    assert answer['migrated'] == 0 and not sent, (answer, sent)
+
+    del state['nested']
+    for table, rows in keep.items():
+        db.execute(f'DELETE FROM {table}')
+        for row in rows:
+            db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+    state['commands'].clear()
+    print('OK sama pindah ONU antar-PON dan antar-OLT')
+
+
 def replace_tests(db, onu, cookie, state):
     """Ganti ONU: urutan perintah, jawaban, dan baris database sama dengan Python."""
     state['nested'] = state['replace_on'] = True
@@ -1425,6 +1491,8 @@ def telnet_tests(db, env):
            'ang\r\n!\r\n')
 
     def answer(command):
+        if command == state.get('reject'):
+            return '%Error 1: ditolak\r\n'
         if 'replace_on' in state:
             eol = lambda *lines: ''.join(line + '\r\n' for line in lines)
             if command == 'show running-config interface gpon-onu_1/2/3:1':
@@ -2575,6 +2643,7 @@ def telnet_tests(db, env):
     print('OK trafik ONU, profil SLA, dan hapus ONU')
     uplink_tests(db, cookie, state, olt)
     copy_config_tests(db, cookie, state, olt)
+    migrate_tests(db, cookie, state, olt, onu)
     replace_tests(db, onu, cookie, state)
     wan_tests(db, onu, cookie, state)
     section_tests(db, onu, cookie, state)

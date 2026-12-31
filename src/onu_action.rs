@@ -98,10 +98,11 @@ fn refused(output: &str) -> bool {
     .any(|mark| low.contains(mark))
 }
 
-const SILENT: &str = "OLT tidak menjawab — periksa ONU dan konfigurasi OLT sebelum mengulang";
+pub(crate) const SILENT: &str =
+    "OLT tidak menjawab — periksa ONU dan konfigurasi OLT sebelum mengulang";
 
 /// `configure terminal` lalu masuk mode. Err = pesan; belum ada yang berubah.
-fn enter(tn: &mut Telnet, mode: &str) -> Result<(), String> {
+pub(crate) fn enter(tn: &mut Telnet, mode: &str) -> Result<(), String> {
     for command in ["configure terminal", mode] {
         let output = tn.command(command, 10).ok_or(SILENT)?;
         if refused(&output) {
@@ -123,7 +124,7 @@ fn leave(tn: &mut Telnet) {
     }
 }
 
-fn send(tn: &mut Telnet, command: &str) -> Result<(), String> {
+pub(crate) fn send(tn: &mut Telnet, command: &str) -> Result<(), String> {
     let output = tn.command(command, 20).ok_or(SILENT)?;
     if refused(&output) {
         return Err(format!("CLI error: {}", short(&output)));
@@ -139,6 +140,16 @@ fn deregister(tn: &mut Telnet, onu: &Onu, iface: &str) -> Result<(), String> {
         .and_then(|p| p.split_once(':'))
         .ok_or("Posisi ONU tidak lengkap")?;
     let kind = if onu.epon { "epon" } else { "gpon" };
+    deregister_at(tn, kind, port, number, iface)
+}
+
+pub(crate) fn deregister_at(
+    tn: &mut Telnet,
+    kind: &str,
+    port: &str,
+    number: &str,
+    iface: &str,
+) -> Result<(), String> {
     enter(tn, &format!("interface {kind}-olt_{port}"))?;
     let Err(why) = send(tn, &format!("no onu {number}")) else {
         return Ok(());

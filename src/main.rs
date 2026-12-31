@@ -70,6 +70,7 @@ mod syslog;
 mod telnet;
 mod trace;
 mod traffic;
+mod uploads;
 mod vps_routes;
 mod wa;
 mod web;
@@ -167,6 +168,23 @@ async fn handle(
     if let Some(action) = actions::action(req.method(), &path, req.uri().query()) {
         if let Some(res) = actions::handle(&app, action, req.headers(), ip).await {
             return res;
+        }
+    }
+    if let Some(upload) = uploads::route(req.method(), &path) {
+        let length = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if length.is_some_and(|n| n <= uploads::MAX_UPLOAD) {
+            let (parts, body) = req.into_parts();
+            let Ok(bytes) = to_bytes(body, uploads::MAX_UPLOAD as usize).await else {
+                return proxy::bad_request();
+            };
+            if let Some(res) = uploads::handle(&app, upload, &parts.headers, &bytes, ip).await {
+                return res;
+            }
+            req = Request::from_parts(parts, Body::from(bytes));
         }
     }
     let target = admin::route(req.method(), &path)

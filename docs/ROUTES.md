@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-379 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+382 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (56/59)
+## routes_ftth (57/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -209,7 +209,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/ftth/paths/<int:path_id>` | ya |
 | PUT | `/api/ftth/paths/<int:path_id>` | ya |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>` | ya |
-| POST | `/api/ftth/photos/<kind>/<int:node_id>` | - |
+| POST | `/api/ftth/photos/<kind>/<int:node_id>` | ya |
 | DELETE | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | ya |
 | GET | `/api/ftth/photos/<kind>/<int:node_id>/<name>` | ya |
 | GET | `/api/ftth/pon` | ya |
@@ -258,14 +258,14 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/tr069/wan-bind` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/wifi` | ya |
 
-## routes_incidents (6/7)
+## routes_incidents (7/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/incidents` | ya |
 | GET | `/api/incidents/<int:inc_id>` | ya |
 | POST | `/api/incidents/<int:inc_id>/notes` | ya |
-| POST | `/api/incidents/<int:inc_id>/photos` | - |
+| POST | `/api/incidents/<int:inc_id>/photos` | ya |
 | GET | `/api/incidents/<int:inc_id>/photos/<name>` | ya |
 | POST | `/api/incidents/<int:inc_id>/status` | ya |
 | GET | `/api/incidents/report` | ya |
@@ -542,12 +542,12 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (20/29)
+## routes_system (21/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/action-logs` | ya |
-| POST | `/api/action-logs/archive` | - |
+| POST | `/api/action-logs/archive` | ya |
 | GET | `/api/action-logs/verify` | ya |
 | POST | `/api/customization/column` | ya |
 | GET | `/api/customization/columns` | ya |

@@ -1409,19 +1409,28 @@ def migrate_tests(db, cookie, state, olt, onu):
         answer, sent, row = got[1]
         assert answer['success'] and (row['slot'], row['port']) == (4, 5), got[1]
         assert 'no onu 1' in sent and 'onu 1 type F670L sn ZTEGAAAA0001' in sent, sent
+        assert not [c for c in sent if c.startswith(('tcont', 'gemport', 'service-port'))], sent
 
-    # Berbeda dari Python: pendaftaran ditolak -> ONU dikembalikan, baris tetap.
-    reset()
+    # Pendaftaran ditolak -> ONU dikembalikan, baris tetap, di Python dan Rust.
     state['reject'] = 'onu 7 type F670L sn ZTEGAAAA0001'
-    answer, sent, row = call(RS, f'/api/onu/{onu}/migrate',
-                             {'card': 4, 'pon': 5, 'onu_id_mode': 'manual', 'onu_id_value': 7})
+    got = []
+    for port in (PY, RS):
+        reset()
+        got.append(call(port, f'/api/onu/{onu}/migrate',
+                        {'card': 4, 'pon': 5, 'onu_id_mode': 'manual', 'onu_id_value': 7}))
     del state['reject']
+    assert got[0] == got[1], got
+    answer, sent, row = got[1]
     assert not answer['success'] and 'Rolled back' in answer['message'], answer
     assert sent[-2:] == ['interface gpon-olt_1/2/3', 'onu 1 type F670L sn ZTEGAAAA0001'], sent
     assert (row['slot'], row['port'], row['onu_id']) == (2, 3, 1), row
     # ONU milik OLT lain tidak disentuh.
-    reset()
-    answer, sent, _ = call(RS, f'/api/olt/{other}/migrate-batch', {'onu_ids': [onu], 'card': 4, 'pon': 5})
+    got = []
+    for port in (PY, RS):
+        reset()
+        got.append(call(port, f'/api/olt/{other}/migrate-batch', {'onu_ids': [onu], 'card': 4, 'pon': 5}))
+    assert got[0] == got[1], got
+    answer, sent, _ = got[1]
     assert answer['migrated'] == 0 and not sent, (answer, sent)
 
     del state['nested']

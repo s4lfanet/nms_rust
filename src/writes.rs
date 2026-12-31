@@ -9,10 +9,10 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_copy,
-    olt_prof, olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action, onu_migrate,
-    onu_replace, onu_scan, onu_signal, onu_status, pre_register, router_ops, settings_write, snmp,
-    syslog, vps_routes, wa, web, App,
+    db, dd, extras, field, files, ftth_write, genieacs, notify_test, olt, olt_admin, olt_cmd,
+    olt_copy, olt_prof, olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action,
+    onu_migrate, onu_replace, onu_scan, onu_signal, onu_status, pre_register, router_ops,
+    settings_write, snmp, syslog, vps_routes, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -45,6 +45,7 @@ pub enum Write {
     Files(files::Files),
     Genie(genieacs::GenieOp),
     Wa(wa::WaOp),
+    Notify(notify_test::NotifyOp),
     Olt(olt_admin::OltOp),
     TestOlt(Option<i64>),
     SlaProfiles(i64),
@@ -124,6 +125,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .or_else(|| files::route(method, path).map(Files))
             .or_else(|| genieacs::route(method.as_str(), path).map(Genie))
             .or_else(|| wa::route(method.as_str(), path).map(Wa))
+            .or_else(|| notify_test::route(method.as_str(), path).map(Notify))
             .or_else(|| olt_admin::route(method.as_str(), path).map(Olt))
             .or_else(|| vps_routes::route(method.as_str(), path).map(Vps))
             .or_else(|| olt_system::route(method.as_str(), path).map(OltSystem))
@@ -152,6 +154,7 @@ pub async fn handle(
     let method = match &write {
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
         Write::Wa(_) | Write::OnuStatus(_) => &Method::DELETE,
+        Write::Notify(notify_test::NotifyOp::Telegram) => &Method::DELETE,
         Write::Onu(
             _,
             onu_action::OnuCmd::SaveConfig
@@ -189,6 +192,7 @@ pub async fn handle(
             Write::Files(write) => files::run(conn, &cfg, me, write, &data),
             Write::Genie(op) => genieacs::run(conn, &cfg, me, &op, &data),
             Write::Wa(op) => wa::run(conn, me, op),
+            Write::Notify(op) => notify_test::run(conn, &cfg, me, op, &data),
             Write::OnuStatus(onu) => onu_status::get_status(conn, &cfg, me, onu),
             Write::ScanOnu => onu_scan::run(conn, &cfg, me, &data),
             Write::CopyConfig => olt_copy::run(conn, &cfg, me, &data),
@@ -651,7 +655,7 @@ fn run(
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) => return Ok(None),
+        | Settings(_) | Snmp(_) | Notify(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -831,6 +835,6 @@ fn run(
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) => None,
+        | Settings(_) | Snmp(_) | Notify(_) => None,
     })
 }

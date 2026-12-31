@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-382 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+384 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -300,7 +300,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/vps-routes/<int:rid>/apply` | ya |
 | POST | `/api/vps-routes/test` | ya |
 
-## routes_notifications (20/25)
+## routes_notifications (22/25)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -310,8 +310,8 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/alerts/history` | ya |
 | GET | `/api/bot-config` | ya |
 | PUT | `/api/bot-config/<string:bot_type>` | ya |
-| POST | `/api/bot-config/telegram/test` | - |
-| POST | `/api/bot-config/whatsapp/test` | - |
+| POST | `/api/bot-config/telegram/test` | ya |
+| POST | `/api/bot-config/whatsapp/test` | ya |
 | GET | `/api/maintenance` | ya |
 | POST | `/api/maintenance` | ya |
 | DELETE | `/api/maintenance/<int:window_id>` | ya |

@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r nms-python/backend/requirements.txt
+      - run: pip install pypdf
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

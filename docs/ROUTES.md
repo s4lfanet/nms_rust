@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-374 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+377 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | ya |
 
-## routes_olt_settings (32/39)
+## routes_olt_settings (34/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -398,7 +398,7 @@ Dibuat oleh `tools/routes.py`.
 | DELETE | `/api/olt/<int:olt_id>/image` | ya |
 | GET | `/api/olt/<int:olt_id>/image` | ya |
 | POST | `/api/olt/<int:olt_id>/image` | - |
-| POST | `/api/olt/<int:olt_id>/migrate-batch` | - |
+| POST | `/api/olt/<int:olt_id>/migrate-batch` | ya |
 | GET | `/api/olt/<int:olt_id>/olt-logs` | ya |
 | GET | `/api/olt/<int:olt_id>/onu-status-history` | ya |
 | POST | `/api/olt/<int:olt_id>/refresh-signal` | ya |
@@ -410,7 +410,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/traffic/add` | ya |
 | POST | `/api/olt/<int:olt_id>/write-config` | ya |
 | POST | `/api/olt/copy-config` | ya |
-| POST | `/api/olt/migrate-cross-olt` | - |
+| POST | `/api/olt/migrate-cross-olt` | ya |
 
 ## routes_olt_spa_data (5/5)
 
@@ -434,7 +434,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/sync-all` | - |
 | POST | `/api/olt/test-connection` | ya |
 
-## routes_onu (25/27)
+## routes_onu (26/27)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -446,7 +446,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/onu/<int:onu_id>/history` | ya |
 | GET | `/api/onu/<int:onu_id>/live-detail` | ya |
 | GET | `/api/onu/<int:onu_id>/live-info` | ya |
-| POST | `/api/onu/<int:onu_id>/migrate` | - |
+| POST | `/api/onu/<int:onu_id>/migrate` | ya |
 | POST | `/api/onu/<int:onu_id>/move` | ya |
 | POST | `/api/onu/<int:onu_id>/refresh-status` | ya |
 | POST | `/api/onu/<int:onu_id>/replace` | ya |

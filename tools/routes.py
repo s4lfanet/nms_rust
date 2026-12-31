@@ -10,6 +10,9 @@ from collections import defaultdict
 from pathlib import Path
 
 NATIVE = {
+    ('POST', '/api/onu/<int:onu_id>/migrate'),
+    ('POST', '/api/olt/<int:olt_id>/migrate-batch'),
+    ('POST', '/api/olt/migrate-cross-olt'),
     ('GET', '/api/olt/<int:olt_id>/pon-stats/<int:slot>'),
     *(('GET', f'/api/reports/{name}.<fmt>')
       for name in ('inventory', 'poor-rx', 'long-offline', 'alarms', 'olt-sla')),

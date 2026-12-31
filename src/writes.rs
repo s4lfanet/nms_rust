@@ -10,9 +10,9 @@ use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
     db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_copy,
-    olt_prof, olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action, onu_replace,
-    onu_scan, onu_signal, onu_status, pre_register, router_ops, settings_write, snmp, syslog,
-    vps_routes, wa, web, App,
+    olt_prof, olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action, onu_migrate,
+    onu_replace, onu_scan, onu_signal, onu_status, pre_register, router_ops, settings_write, snmp,
+    syslog, vps_routes, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -62,6 +62,7 @@ pub enum Write {
     ScanOnu,
     Signal(i64),
     CopyConfig,
+    Migrate(onu_migrate::MigrateOp),
     OltCmd(olt_cmd::OltCmd),
     Router(router_ops::RouterOp),
     Extra(extras::Extra),
@@ -127,6 +128,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .or_else(|| vps_routes::route(method.as_str(), path).map(Vps))
             .or_else(|| olt_system::route(method.as_str(), path).map(OltSystem))
             .or_else(|| olt_cmd::route(method.as_str(), path).map(OltCmd))
+            .or_else(|| onu_migrate::route(method.as_str(), &parts).map(Migrate))
             .or_else(|| router_ops::route(method.as_str(), path).map(Router))
             .or_else(|| ftth_write::route(method, path).map(Ftth))
             .or_else(|| acs::route(method, path).map(Acs))
@@ -190,6 +192,7 @@ pub async fn handle(
             Write::OnuStatus(onu) => onu_status::get_status(conn, &cfg, me, onu),
             Write::ScanOnu => onu_scan::run(conn, &cfg, me, &data),
             Write::CopyConfig => olt_copy::run(conn, &cfg, me, &data),
+            Write::Migrate(op) => onu_migrate::run(conn, &cfg, me, op, &data),
             Write::Signal(olt) => onu_signal::run(conn, &cfg, me, olt),
             Write::ClearSyslog => syslog::clear(&cfg, me, &data),
             Write::Onu(onu, cmd @ onu_action::OnuCmd::Remove) => {
@@ -647,9 +650,8 @@ fn run(
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
-        | CopyConfig | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
-            return Ok(None)
-        }
+        | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -828,8 +830,7 @@ fn run(
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
-        | CopyConfig | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
-            None
-        }
+        | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
+        | Settings(_) | Snmp(_) => None,
     })
 }

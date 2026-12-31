@@ -1312,6 +1312,57 @@ def uplink_tests(db, cookie, state, olt):
     print('OK sama uplink refresh')
 
 
+def copy_config_tests(db, cookie, state, olt):
+    """copy-config: perintah ke OLT tujuan, jawaban, log, dan baris baru harus sama."""
+    tables = ('onu_vlans', 'onu_types', 'speed_profiles', 'wan_ip_profiles')
+    source = db.execute("INSERT INTO olts (name, ip_address) VALUES ('Sumber Uji', '10.255.0.9')").lastrowid
+
+    def insert(table, **row):
+        db.execute(f'INSERT INTO {table} (olt_id, {", ".join(row)}) VALUES (?{", ?" * len(row)})',
+                   (source, *row.values()))
+
+    insert('onu_vlans', vlan_id=3001, vlan_name='uji-net', vlan_type='L2', tagged_ports='gei_1/3/1')
+    insert('onu_vlans', vlan_id=3002, vlan_name='')
+    insert('onu_types', type_name='UJI-F609', pon_type='gpon', description='tipe uji', max_tcont=8)
+    insert('onu_types', type_name='UJI-EPON', pon_type='', description='')
+    insert('speed_profiles', profile_type='tcont', name='UJI-T', type_val='4', max_bandwidth='1024')
+    insert('speed_profiles', profile_type='traffic', name='UJI-R', sir='100', pir='200', max_bandwidth='0')
+    insert('wan_ip_profiles', name='UJI-WAN', ip_address='10.0.0.1', netmask='255.255.255.0', gateway='10.0.0.254')
+    last = {t: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {t}').fetchone()[0] for t in tables}
+    db.commit()
+    state['nested'] = True
+    got = []
+    for port in (PY, RS):
+        state['commands'].clear()
+        status, headers, data = request(port, 'POST', '/api/olt/copy-config', cookie,
+                                        body={'source_olt_id': source, 'target_olt_id': olt},
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+        sent = list(state['commands'])
+        rows = {}
+        for table in tables:
+            cursor = db.execute(f'SELECT * FROM {table} WHERE id > ? ORDER BY id', (last[table],))
+            names = [c[0] for c in cursor.description]
+            rows[table] = [{k: v for k, v in zip(names, row) if k not in ('id', 'created_at')}
+                           for row in cursor.fetchall()]
+            db.execute(f'DELETE FROM {table} WHERE id > ?', (last[table],))
+        logged = tuple(db.execute("SELECT action, category, target, detail FROM action_logs"
+                                  " WHERE action = 'copy_olt_config' ORDER BY id DESC LIMIT 1").fetchone())
+        db.commit()
+        # Perintah salin saja: dari `end` pertama sebelum konfigurasi sampai `write`.
+        start = sent.index('configure terminal') - 1
+        got.append((json.loads(data), sent[start:sent.index('write') + 1], rows, logged))
+    assert got[0] == got[1], got
+    assert got[1][0]['copied'] == {'vlans': 2, 'onu_types': 2, 'speed_profiles': 2, 'wan_ip_profiles': 1}, got[1][0]
+    for table in tables:
+        db.execute(f'DELETE FROM {table} WHERE olt_id = ?', (source,))
+    db.execute('DELETE FROM olts WHERE id = ?', (source,))
+    db.commit()
+    del state['nested']
+    state['commands'].clear()
+    print('OK sama salin konfigurasi OLT')
+
+
 def replace_tests(db, onu, cookie, state):
     """Ganti ONU: urutan perintah, jawaban, dan baris database sama dengan Python."""
     state['nested'] = state['replace_on'] = True
@@ -2518,6 +2569,7 @@ def telnet_tests(db, env):
     state['commands'].clear()
     print('OK trafik ONU, profil SLA, dan hapus ONU')
     uplink_tests(db, cookie, state, olt)
+    copy_config_tests(db, cookie, state, olt)
     replace_tests(db, onu, cookie, state)
     wan_tests(db, onu, cookie, state)
     section_tests(db, onu, cookie, state)

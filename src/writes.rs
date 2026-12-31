@@ -9,10 +9,10 @@ use crate::{
     acs,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
-    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_prof,
-    olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action, onu_replace, onu_scan,
-    onu_signal, onu_status, pre_register, router_ops, settings_write, snmp, syslog, vps_routes, wa,
-    web, App,
+    db, dd, extras, field, files, ftth_write, genieacs, olt, olt_admin, olt_cmd, olt_copy,
+    olt_prof, olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action, onu_replace,
+    onu_scan, onu_signal, onu_status, pre_register, router_ops, settings_write, snmp, syslog,
+    vps_routes, wa, web, App,
 };
 use axum::{
     body::Body,
@@ -61,6 +61,7 @@ pub enum Write {
     ClearSyslog,
     ScanOnu,
     Signal(i64),
+    CopyConfig,
     OltCmd(olt_cmd::OltCmd),
     Router(router_ops::RouterOp),
     Extra(extras::Extra),
@@ -86,6 +87,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("POST", ["onu", id, "get-status"]) => OnuStatus(number(id)?),
         ("POST", ["syslog", "clear"]) => ClearSyslog,
         ("POST", ["scan-unconfigured"]) => ScanOnu,
+        ("POST", ["olt", "copy-config"]) => CopyConfig,
         ("POST", ["olt", id, "refresh-signal"]) => Signal(number(id)?),
         ("POST", ["onu", id, "action"]) => Onu(number(id)?, onu_action::OnuCmd::Action),
         ("POST", ["onu", id, "save-config"]) => Onu(number(id)?, onu_action::OnuCmd::SaveConfig),
@@ -187,6 +189,7 @@ pub async fn handle(
             Write::Wa(op) => wa::run(conn, me, op),
             Write::OnuStatus(onu) => onu_status::get_status(conn, &cfg, me, onu),
             Write::ScanOnu => onu_scan::run(conn, &cfg, me, &data),
+            Write::CopyConfig => olt_copy::run(conn, &cfg, me, &data),
             Write::Signal(olt) => onu_signal::run(conn, &cfg, me, olt),
             Write::ClearSyslog => syslog::clear(&cfg, me, &data),
             Write::Onu(onu, cmd @ onu_action::OnuCmd::Remove) => {
@@ -644,7 +647,7 @@ fn run(
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
-        | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
+        | CopyConfig | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
             return Ok(None)
         }
     };
@@ -825,6 +828,8 @@ fn run(
         Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
-        | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => None,
+        | CopyConfig | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_) | Settings(_) | Snmp(_) => {
+            None
+        }
     })
 }

@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 fernet = { version = "0.2", default-features = false, features = ["rustcrypto"] }
 flate2 = "1"

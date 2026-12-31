@@ -5962,6 +5962,124 @@ def traffic_tests(db, env):
     print('OK sama grafik trafik')
 
 
+def upload_tests(db, env):
+    """Unggah foto FTTH/insiden dan arsip log: jawaban, berkas, dan baris sama dengan Python."""
+    import gzip
+    instance = Path(env['NMS_INSTANCE_DIR'])
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    status, _, data = request(PY, 'POST', '/api/ftth/odp', cookie, body={'name': 'Foto Uji'}, headers={'X-Requested-With': 'x'})
+    node = db.execute("SELECT id FROM ftth_odp WHERE name = 'Foto Uji'").fetchone()[0]
+    db.execute("INSERT INTO incidents (id, title, status, cause, category, node_type, node_id, node_name, "
+               "affected_count, peak_affected, affected_onu_ids, assigned_user_ids, acknowledged_by, "
+               "resolved_by, resolution_note, escalation_level, opened_at) VALUES (9101, 'uji', 'open', 'x', 'x', "
+               "'odp', 1, 'ODP', 1, 1, '[]', '', '', '', '', 0, '2026-01-02 03:04:05.000000')")
+    db.commit()
+    png, jpg = b'\x89PNG\r\n\x1a\nuji', b'\xff\xd8\xffuji'
+
+    def post(port, path, field='photo', filename='a.png', content=png, note=None):
+        parts = []
+        if field:
+            parts.append(f'--B\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+                         'Content-Type: application/octet-stream\r\n\r\n'.encode() + content + b'\r\n')
+        if note is not None:
+            parts.append(f'--B\r\nContent-Disposition: form-data; name="note"\r\n\r\n{note}\r\n'.encode())
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
+        conn.request('POST', path, body=b''.join(parts) + b'--B--\r\n', headers={
+            'Cookie': cookie, 'X-Requested-With': 'x', 'Content-Type': 'multipart/form-data; boundary=B'})
+        res = conn.getresponse()
+        body = res.read()
+        assert port == PY or res.headers.get('x-nms-engine') == 'rust', (path, res.status, body[:300])
+        conn.close()
+        return res.status, json.loads(body)
+
+    cases = [
+        (f'/api/ftth/photos/odp/{node}', {}), (f'/api/ftth/photos/odp/{node}', {'content': jpg}),
+        (f'/api/ftth/photos/odp/{node}', {'content': b'teks'}), (f'/api/ftth/photos/odp/{node}', {'field': None}),
+        ('/api/ftth/photos/odp/999999', {}),
+        ('/api/incidents/9101/photos', {'note': ' tiang miring '}),
+        ('/api/incidents/9101/photos', {'filename': 'x.JPEG', 'content': jpg}),
+        ('/api/incidents/9101/photos', {'filename': 'x.gif'}), ('/api/incidents/9101/photos', {'filename': 'x.jpg'}),
+        ('/api/incidents/9101/photos', {'field': None, 'note': 'a'}), ('/api/incidents/999999/photos', {}),
+    ]
+    folders = [instance / 'ftth_photos' / 'odp' / str(node), instance / 'incident_photos' / '9101']
+    mark = db.execute('SELECT COALESCE(MAX(id), 0) FROM action_logs').fetchone()[0]
+    got = []
+    for port in (PY, RS):
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+        db.execute('DELETE FROM incident_logs WHERE incident_id = 9101')
+        db.execute('DELETE FROM action_logs WHERE id > ?', (mark,))
+        db.commit()
+        answers = []
+        for path, options in cases:
+            status, body = post(port, path, **options)
+            for photo in body.get('photos', []):
+                assert photo['url'].endswith(photo['name']) and photo['mtime'] > 0, photo
+            if 'photos' in body:
+                body['photos'] = sorted(p['size'] for p in body['photos'])
+            if body.get('photo'):
+                body['photo'] = re.sub('[0-9a-f]{32}', 'N', body['photo'])
+            answers.append((status, body))
+        files = [sorted((len(f.name), f.suffix, f.read_bytes()) for f in folder.iterdir()) for folder in folders]
+        logs = [(r[0], r[1], r[2], re.sub('[0-9a-f]{32}', 'N', r[3])) for r in db.execute(
+            'SELECT username, action, note, photo FROM incident_logs WHERE incident_id = 9101 ORDER BY id')]
+        notes = [(r[0], r[1], r[2], len(r[3])) for r in db.execute(
+            'SELECT action, category, target, detail FROM action_logs WHERE id > ? ORDER BY id', (mark,))]
+        db.commit()
+        got.append((answers, files, logs, notes))
+    assert got[0] == got[1], got
+    assert [a[0] for a in got[1][0]] == [200, 200, 400, 400, 404, 200, 200, 400, 400, 400, 404], got[1][0]
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
+    db.execute('DELETE FROM incident_logs WHERE incident_id = 9101')
+    db.execute('DELETE FROM incidents WHERE id = 9101')
+    db.execute('DELETE FROM ftth_odp WHERE id = ?', (node,))
+    db.execute('DELETE FROM action_logs WHERE id > ?', (mark,))
+    db.commit()
+
+    # Arsip log: isi berkas, baris tersisa, dan ujung rantai.
+    keep = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in ('action_logs', 'system_config')}
+    for number in (1, 2):
+        db.execute("INSERT INTO action_logs (username, action, category, target, detail, created_at, hash, prev_hash)"
+                   " VALUES ('lama', 'uji', 'user', 't', 'é \"x\"', ?, ?, 'p')",
+                   (f'2000-01-0{number} 00:00:00.000000', f'ujung{number}'))
+    db.commit()
+    seeded = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in keep}
+    folder = Path(sys.argv[1]).resolve() / 'backend' / 'instance' / 'backups' / 'audit-log'
+
+    def restore(state):
+        for table, rows in state.items():
+            db.execute(f'DELETE FROM {table}')
+            for row in rows:
+                db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
+        db.commit()
+
+    got = []
+    for port in (PY, RS):
+        restore(seeded)
+        shutil.rmtree(folder, ignore_errors=True)
+        answers = []
+        for _ in range(2):  # kedua kali: tidak ada yang lama lagi
+            time.sleep(1.1)
+            status, headers, data = request(port, 'POST', '/api/action-logs/archive', cookie,
+                                            body={'days': 3000}, headers={'X-Requested-With': 'x'})
+            assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+            answers.append(json.loads(re.sub(r'action_logs_[0-9-]+', 'A', data.decode())))
+        archived = [json.loads(line) for f in folder.iterdir() for line in gzip.open(f, 'rt', encoding='utf-8')]
+        tip = db.execute("SELECT value FROM system_config WHERE key = 'action_log_archive_tip'").fetchone()[0]
+        old = db.execute("SELECT COUNT(*) FROM action_logs WHERE username = 'lama'").fetchone()[0]
+        db.commit()
+        got.append((answers, archived, tip, old))
+    assert got[0] == got[1], got
+    assert got[1][0][0]['archived'] == 2 and got[1][2] == 'ujung2' and got[1][3] == 0, got[1]
+    restore(keep)
+    shutil.rmtree(folder, ignore_errors=True)
+    print('OK sama unggah foto dan arsip log')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6048,6 +6166,7 @@ def main():
         telnet_tests(db, env)
         signal_tests(db, env)
         traffic_tests(db, env)
+        upload_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

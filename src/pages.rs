@@ -429,7 +429,7 @@ fn technicians(conn: &Connection) -> Sql<Value> {
 
 /// Pengguna yang boleh membaca: ada dan tidak sedang wajib ganti sandi.
 /// → Some(boleh mengelola pengaturan OLT).
-fn reader(conn: &Connection, id: i64) -> Sql<Option<bool>> {
+pub(crate) fn reader(conn: &Connection, id: i64) -> Sql<Option<bool>> {
     Ok(conn
         .query_row(
             "SELECT u.must_change_password, u.is_super_admin, r.permissions

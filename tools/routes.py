@@ -10,6 +10,8 @@ from collections import defaultdict
 from pathlib import Path
 
 NATIVE = {
+    ('GET', '/api/traffic/grid'),
+    ('GET', '/api/traffic/live'),
     ('POST', '/api/onu/<int:onu_id>/migrate'),
     ('POST', '/api/olt/<int:olt_id>/migrate-batch'),
     ('POST', '/api/olt/migrate-cross-olt'),

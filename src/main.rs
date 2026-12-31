@@ -69,6 +69,7 @@ mod snmp_report;
 mod syslog;
 mod telnet;
 mod trace;
+mod traffic;
 mod vps_routes;
 mod wa;
 mod web;
@@ -147,6 +148,11 @@ async fn handle(
         }
     }
     if req.method() == Method::GET {
+        if let Some(wanted) = traffic::route(&path, req.uri().query()) {
+            if let Some(res) = traffic::handle(&app.cfg, wanted, req.headers()).await {
+                return res;
+            }
+        }
         if let Some(call) = api::route(&path, req.uri().query()) {
             if let Some(res) = api::handle(&app, call, req.headers(), ip).await {
                 return res;

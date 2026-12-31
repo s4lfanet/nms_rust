@@ -5851,6 +5851,117 @@ def ensure_alert_rule(source, env):
     assert done.returncode == 0, done.stderr[-2000:]
 
 
+def traffic_tests(db, env):
+    """Grafik trafik: riwayat sama persis; laju live dari agen SNMP tiruan sama (toleransi waktu)."""
+    def item(data):
+        size, start = data[1], 2
+        if size & 0x80:
+            start = 2 + (size & 0x7f)
+            size = int.from_bytes(data[2:start], 'big')
+        return data[:start + size], data[start:start + size], data[start + size:]
+
+    def tlv(tag, body):
+        size = bytes([len(body)]) if len(body) < 128 else bytes([0x82]) + len(body).to_bytes(2, 'big')
+        return bytes([tag]) + size + body
+
+    agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    agent.bind(('127.0.0.1', 0))
+    # Soket kedua: jawaban harus berasal dari alamat yang ditanya.
+    second = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    second.bind(('127.0.0.2', agent.getsockname()[1]))
+    moving, began = [False], time.time()
+
+    def serve(agent):
+        while True:
+            try:
+                packet, peer = agent.recvfrom(1500)
+            except OSError:
+                return
+            version, _, rest = item(item(packet)[1])
+            community, _, rest = item(rest)
+            request_id, _, rest = item(item(rest)[1])
+            rest = item(item(rest)[2])[2]
+            name = item(item(item(rest)[1])[1])[0]
+            # Bergerak: 1,25 juta byte/detik = 10 Mbps, apa pun jeda antar bacaan.
+            count = 1000 + (int((time.time() - began) * 1_250_000) if moving[0] else 0)
+            value = tlv(0x41, count.to_bytes(5, 'big'))
+            pdu = tlv(0xa2, request_id + tlv(2, b'\0') + tlv(2, b'\0') + tlv(0x30, tlv(0x30, name + value)))
+            agent.sendto(tlv(0x30, version + community + pdu), peer)
+
+    for sock in (agent, second):
+        threading.Thread(target=serve, args=(sock,), daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt, *old = db.execute('SELECT id, ip_address, snmp_port FROM olts ORDER BY id LIMIT 1').fetchone()
+    db.execute("UPDATE olts SET ip_address = '127.0.0.1', snmp_port = ? WHERE id = ?",
+               (agent.getsockname()[1], olt))
+    logs = db.execute('SELECT COALESCE(MAX(id), 0) FROM traffic_logs').fetchone()[0]
+    for table in ('olt_uplinks', 'olt_pon_ports'):
+        db.execute(f'DELETE FROM {table} WHERE olt_id = ?', (olt,))
+    db.execute("INSERT INTO olt_uplinks (olt_id, port_number, port_name) VALUES (?, 1, 'xgei_1/3/1')", (olt,))
+    db.execute("INSERT INTO olt_pon_ports (olt_id, port_number, port_name) VALUES (?, 1, 'gpon-olt_1/1/1')", (olt,))
+    at = lambda **ago: (datetime.now(timezone.utc) - timedelta(**ago)).strftime(
+        '%Y-%m-%d %H:%M:%S.%f')
+    for kind, name in (('pon', 'gpon-olt_1/1/1'), ('uplink', 'xgei_1/3/1')):
+        for minutes, rx in ((5, 12.3456), (200, 3), (60 * 40, 8)):
+            db.execute('INSERT INTO traffic_logs (olt_id, port_type, port_name, rx_mbps, tx_mbps, recorded_at)'
+                       ' VALUES (?, ?, ?, ?, 2.5, ?)', (olt, kind, name, rx, at(minutes=minutes)))
+    db.commit()
+    base = db.execute('SELECT MAX(id) FROM traffic_logs').fetchone()[0]
+
+    def get(port, path):
+        status, headers, data = request(port, 'GET', path, cookie)
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, path, data[:300])
+        return json.loads(data)
+
+    for kind in ('pon', 'uplink'):
+        for period in ('1h', '6h', '1d', '3d', '7d', '30d', 'aneh'):
+            path = f'/api/traffic/grid?olt_id={olt}&port_type={kind}&period={period}'
+            got = [get(port, path) for port in (PY, RS)]
+            assert got[0] == got[1], (path, got)
+    # Counter diam -> laju nol -> nilai terakhir dari database.
+    for kind, name in (('pon', 'gpon-olt_1/1/1'), ('uplink', 'xgei_1/3/1')):
+        path = f'/api/traffic/live?olt_id={olt}&port_type={kind}&port_name={name}'
+        got = [get(port, path) for port in (PY, RS)]
+        for answer in got:
+            answer.pop('ts')
+        # Python menyimpan sampelnya dulu; Rust membaca sampel itu sebagai "terakhir".
+        assert got[0] == got[1] and got[0]['rx_mbps'] > 0, (path, got)
+    db.execute('DELETE FROM traffic_logs WHERE id > ?', (base,))
+    db.commit()
+    # Counter naik tiap dibaca -> laju dihitung, bukan dari database.
+    # Alamat lain = cache counter baru, sehingga keduanya membaca dua kali.
+    moving[0] = True
+    db.execute("UPDATE olts SET ip_address = '127.0.0.2' WHERE id = ?", (olt,))
+    db.commit()
+    time.sleep(11)  # lewati cache hasil (5 dan 10 detik)
+    for kind in ('pon', 'uplink'):
+        path = f'/api/traffic/grid?olt_id={olt}&port_type={kind}&period=live'
+        got = []
+        for port in (PY, RS):
+            got.append(get(port, path))
+            time.sleep(11)
+        cards = [g['cards'][0] for g in got]
+        for card in cards:
+            now = card['points'].pop()
+            assert (now['rx'], now['tx']) == (card['current_rx'], card['current_tx']), card
+        assert cards[0]['points'] == cards[1]['points'], (path, got)
+        for key in ('current_rx', 'current_tx'):
+            assert all(8 <= card[key] <= 12 for card in cards), (path, got)
+    saved = db.execute('SELECT COUNT(*) FROM traffic_logs WHERE id > ?', (base,)).fetchone()[0]
+    assert saved == 0, saved
+    for table in ('olt_uplinks', 'olt_pon_ports'):
+        db.execute(f'DELETE FROM {table} WHERE olt_id = ?', (olt,))
+    db.execute('DELETE FROM traffic_logs WHERE id > ?', (logs,))
+    db.execute('UPDATE olts SET ip_address = ?, snmp_port = ? WHERE id = ?', (*old, olt))
+    db.commit()
+    agent.close()
+    second.close()
+    print('OK sama grafik trafik')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -5936,6 +6047,7 @@ def main():
         db_backup_tests(db, env)
         telnet_tests(db, env)
         signal_tests(db, env)
+        traffic_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

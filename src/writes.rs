@@ -187,7 +187,7 @@ pub async fn handle(
             Write::Wa(op) => wa::run(conn, me, op),
             Write::OnuStatus(onu) => onu_status::get_status(conn, &cfg, me, onu),
             Write::ScanOnu => onu_scan::run(conn, &cfg, me, &data),
-            Write::Signal(olt) => onu_signal::run(conn, me, olt),
+            Write::Signal(olt) => onu_signal::run(conn, &cfg, me, olt),
             Write::ClearSyslog => syslog::clear(&cfg, me, &data),
             Write::Onu(onu, cmd @ onu_action::OnuCmd::Remove) => {
                 // OLT dicatat sebelum barisnya hilang, untuk memicu sync.

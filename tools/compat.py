@@ -2803,7 +2803,7 @@ def chassis_tests(db, env):
 
 
 def signal_tests(db, env):
-    """refresh-signal: walk SNMP ke agen tiruan port 161; hasil di database harus sama."""
+    """refresh-signal: walk SNMP ke agen tiruan (community dan port dari OLT); hasil harus sama."""
     def item(data):
         size, start = data[1], 2
         if size & 0x80:
@@ -2841,7 +2841,8 @@ def signal_tests(db, env):
             table[f'{base}50.12.1.1.{column}.{key}{tail}'] = number(value)
     ordered = sorted((tuple(map(int, k.split('.'))), k, v) for k, v in table.items())
     agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    agent.bind(('127.0.0.1', 161))
+    agent.bind(('127.0.0.1', 0))
+    community_ = '-'.join(('uji', 'baca'))
 
     def serve():
         while True:
@@ -2850,7 +2851,9 @@ def signal_tests(db, env):
             except OSError:
                 return
             version, _, rest = item(item(packet)[1])
-            community, _, rest = item(rest)
+            community, sent_community, rest = item(rest)
+            if sent_community != community_.encode():
+                continue
             request_id, _, rest = item(item(rest)[1])
             rest = item(item(rest)[2])[2]
             asked = item(item(item(rest)[1])[1])[1]
@@ -2873,8 +2876,10 @@ def signal_tests(db, env):
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
     cookie = headers['set-cookie'].split(';')[0]
-    olt, old_ip = db.execute('SELECT id, ip_address FROM olts ORDER BY id LIMIT 1').fetchone()
-    db.execute("UPDATE olts SET ip_address = '127.0.0.1' WHERE id = ?", (olt,))
+    olt, *old = db.execute('SELECT id, ip_address, snmp_community, snmp_port FROM olts'
+                           ' ORDER BY id LIMIT 1').fetchone()
+    db.execute("UPDATE olts SET ip_address = '127.0.0.1', snmp_community = ?, snmp_port = ? WHERE id = ?",
+               (community_, agent.getsockname()[1], olt))
     ids = [r[0] for r in db.execute('SELECT id FROM onus WHERE olt_id = ? ORDER BY id LIMIT 4', (olt,))]
     assert ids, 'tidak ada ONU uji'
     columns = 'status, oper_state, rx_power, onu_rx_power, tx_power, last_dereg_reason, serial_number'
@@ -2903,7 +2908,7 @@ def signal_tests(db, env):
     for row in original:
         db.execute(restore, (*row[:-1], row[-1]))
     db.execute('DELETE FROM onu_status_history WHERE id > ?', (history,))
-    db.execute('UPDATE olts SET ip_address = ? WHERE id = ?', (old_ip, olt))
+    db.execute('UPDATE olts SET ip_address = ?, snmp_community = ?, snmp_port = ? WHERE id = ?', (*old, olt))
     db.commit()
     agent.close()
     print(f'OK sama refresh-signal ({len(ids)} ONU)')

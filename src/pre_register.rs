@@ -1,4 +1,4 @@
-//! POST /api/pre-register untuk template bridge, PPPoE, dan zte_multi, urutan
+//! POST /api/pre-register untuk template bridge, PPPoE, zte_multi, dan nokia; urutan
 //! perintahnya sama dengan telnet_client. Template lain, mode SNMP,
 //! dan isian yang tidak lazim tetap dijawab Python. Sesudah perintah
 //! pendaftaran dikirim tidak ada fallback.
@@ -7,7 +7,8 @@ use crate::admin::{self, Me, Note, Reply};
 use crate::config::Config;
 use crate::onu_cli::{olt_cli, Cli};
 use crate::telnet::Telnet;
-use crate::zte_multi::{self, Multi};
+use crate::zte_multi::{self, Multi, Ssid};
+use crate::zte_nokia::{self, Nokia};
 use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
@@ -51,6 +52,7 @@ struct Request {
 enum Template {
     Pppoe(Pppoe),
     Multi(Multi),
+    Nokia(Box<Nokia>),
 }
 
 impl Template {
@@ -58,6 +60,7 @@ impl Template {
         match self {
             Self::Pppoe(_) => "pppoe",
             Self::Multi(_) => "zte_multi",
+            Self::Nokia(_) => "nokia",
         }
     }
 
@@ -66,6 +69,7 @@ impl Template {
             Self::Pppoe(wan) if wan.password.is_empty() => Vec::new(),
             Self::Pppoe(wan) => vec![&wan.password],
             Self::Multi(m) => m.secrets().collect(),
+            Self::Nokia(n) => n.secrets().collect(),
         }
     }
 }
@@ -80,7 +84,10 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
     let is = |key: &str, wanted: &str| data.get(key).is_none_or(|v| v.as_str() == Some(wanted));
     let chosen = data.get("template").and_then(Value::as_str);
     let wan = chosen == Some("pppoe");
-    let many = chosen == Some("zte_multi");
+    let multi = chosen == Some("zte_multi");
+    let nokia = chosen == Some("nokia");
+    // Template yang memvalidasi `extra` sendiri.
+    let many = multi || nokia;
     if (!wan && !many && !is("template", "bridge"))
         || data
             .get("register_mode")
@@ -105,7 +112,6 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
         "vlan_profile",
         "_show_pppoe_pass",
     ];
-    // zte_multi memvalidasi `extra` sendiri.
     let unknown = extra.keys().any(|k| {
         k != "sla_profile" && k != "traffic_profile" && !(wan && pppoe_keys.contains(&k.as_str()))
     });
@@ -150,7 +156,11 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
         if epon {
             return None;
         }
-        Some(Template::Multi(zte_multi::parse(data, vlan)?))
+        Some(if multi {
+            Template::Multi(zte_multi::parse(data, vlan)?)
+        } else {
+            Template::Nokia(Box::new(zte_nokia::parse(data)?))
+        })
     } else if wan {
         // Template GPON; EPON tetap di Python.
         if epon {
@@ -353,22 +363,22 @@ impl Session<'_> {
     }
 
     /// `sc_tcont`: profil diminta, lalu `default`.
-    fn tcont(&mut self, label: &str, profile: &str) -> Result<(), String> {
+    fn tcont(&mut self, id: i64, label: &str, profile: &str) -> Result<(), String> {
         if profile != "default"
             && (self
-                .refused(&format!("tcont 1 name {label} profile {profile}"))?
+                .refused(&format!("tcont {id} name {label} profile {profile}"))?
                 .is_none()
                 || self
-                    .refused(&format!("tcont 1 profile {profile}"))?
+                    .refused(&format!("tcont {id} profile {profile}"))?
                     .is_none())
         {
             return Ok(());
         }
         if self
-            .refused(&format!("tcont 1 name {label} profile default"))?
+            .refused(&format!("tcont {id} name {label} profile default"))?
             .is_some()
         {
-            self.required("tcont 1 profile default")?;
+            self.required(&format!("tcont {id} profile default"))?;
         }
         Ok(())
     }
@@ -376,7 +386,7 @@ impl Session<'_> {
 
 fn pppoe(s: &mut Session, r: &Request, wan: &Pppoe, onu: &str) -> Result<(), String> {
     let vlan = r.vlan;
-    s.tcont(&format!("VLAN{vlan:04}"), &r.tcont)?;
+    s.tcont(1, &format!("VLAN{vlan:04}"), &r.tcont)?;
     s.required("gemport 1 tcont 1")?;
     s.required(&format!(
         "service-port 1 vport 1 user-vlan {vlan} vlan {vlan}"
@@ -574,16 +584,133 @@ fn multi(s: &mut Session, m: &Multi, onu: &str, veip: bool) -> Result<(), String
     Ok(())
 }
 
+fn nokia(s: &mut Session, r: &Request, n: &Nokia, onu: &str) -> Result<(), String> {
+    s.required("sn-bind enable sn")?;
+    let mut gemports: Vec<i64> = Vec::new();
+    for row in &n.rows {
+        if !gemports.contains(&row.gemport) {
+            gemports.push(row.gemport);
+        }
+    }
+    for g in gemports {
+        // Label TCONT kosong, sama dengan Python (spasi ganda).
+        s.tcont(g, "", &r.tcont)?;
+        s.required(&format!("gemport {g} tcont {g}"))?;
+        if !n.download.is_empty() {
+            s.required(&format!(
+                "gemport {g} traffic-limit downstream {}",
+                n.download
+            ))?;
+        }
+    }
+    for (index, row) in n.rows.iter().enumerate() {
+        let v = row.vlan;
+        s.required(&format!(
+            "service-port {} vport {} user-vlan {v} vlan {v}",
+            index + 1,
+            row.gemport
+        ))?;
+    }
+    s.send("exit")?;
+    s.send(&format!("pon-onu-mng {onu}"))?;
+    // Hapus dulu agar pendaftaran ulang tidak kena "Record already exists".
+    for row in &n.rows {
+        s.send(&format!("no service {}", row.name()))?;
+    }
+    let last = n.rows.len().max(3);
+    for i in 1..=last {
+        s.send(&format!("no service service{i}"))?;
+        s.send(&format!("no service {i}"))?;
+    }
+    for i in 1..=last {
+        s.send(&format!("no wan {i}"))?;
+        s.send(&format!("no wan-ip {i}"))?;
+        s.send(&format!("no pppoe {i}"))?;
+    }
+    sleep(Duration::from_secs(1));
+    for row in &n.rows {
+        s.required(&format!(
+            "service {} gemport {} cos {} vlan {}",
+            row.name(),
+            row.gemport,
+            row.cos,
+            row.vlan
+        ))?;
+    }
+    s.required("vlan port veip_1 mode hybrid")?;
+    for (port, mode, vlan) in &n.ports {
+        let tail = match (mode.as_str(), vlan) {
+            ("tag", Some(v)) => format!("tag vlan {v}"),
+            ("hybrid", Some(v)) => format!("hybrid def-vlan {v}"),
+            _ => mode.clone(),
+        };
+        s.optional(&format!("vlan port {port} mode {tail}"))?;
+    }
+    let wan = n.internet_index();
+    let profile = &n.vlan_profile;
+    let ping = format!("wan-ip {wan} ping-response enable traceroute-response enable");
+    if n.wan_mode == "pppoe" && !n.user.is_empty() {
+        if profile.is_empty() {
+            s.required(&format!(
+                "pppoe {wan} nat enable user {} password {}",
+                n.user, n.password
+            ))?;
+            s.required(&format!("wan {wan} service internet host 1"))?;
+        } else {
+            s.required(&format!(
+                "wan-ip {wan} mode pppoe username {} password {} vlan-profile {profile} host 1",
+                n.user, n.password
+            ))?;
+            s.required(&ping)?;
+        }
+    } else if n.wan_mode == "dhcp" || n.wan_ip_mode == "DHCP" {
+        if !profile.is_empty() {
+            s.required(&format!(
+                "wan-ip {wan} mode dhcp vlan-profile {profile} host 1"
+            ))?;
+            s.required(&ping)?;
+        }
+    } else if n.wan_ip_mode == "STATIC" {
+        if !n.ip_profile.is_empty() && !profile.is_empty() {
+            s.required(&format!(
+                "wan-ip {wan} mode static ip-profile {} vlan-profile {profile} host 1",
+                n.ip_profile
+            ))?;
+        } else if !n.ip_address.is_empty() && !profile.is_empty() {
+            s.required(&format!(
+                "wan-ip {wan} mode static ip-address {} mask {} vlan-profile {profile} host 1",
+                n.ip_address, n.subnet_mask
+            ))?;
+        }
+        s.required(&ping)?;
+    }
+    s.required("tr069-mgmt 1 state unlock")?;
+    s.required(&format!(
+        "tr069-mgmt 1 acs {} validate basic username {} password {}",
+        n.acs_url, n.acs_user, n.acs_pass
+    ))?;
+    s.required(&match n.tr069_vlan {
+        Some(vlan) => format!("tr069-mgmt 1 tag pri 0 vlan {vlan}"),
+        None => "tr069-mgmt 1 untag".to_string(),
+    })?;
+    if let Some(port) = &n.web_port {
+        s.required(&format!(
+            "security-mgmt {port} state enable mode forward protocol web"
+        ))?;
+    }
+    Ok(())
+}
+
 /// SSID diatur di sesi tersendiri sesudah konfigurasi awal diproses ONU.
-fn wifi(s: &mut Session, m: &Multi, onu: &str) -> Result<(), String> {
-    if m.ssids.iter().all(|s| s.name.is_empty()) {
+fn wifi(s: &mut Session, ssids: &[Ssid], onu: &str) -> Result<(), String> {
+    if ssids.iter().all(|s| s.name.is_empty()) {
         return Ok(());
     }
     s.send("end")?;
     sleep(Duration::from_secs(5));
     s.send("configure terminal")?;
     s.send(&format!("pon-onu-mng {onu}"))?;
-    for ssid in m.ssids.iter().filter(|s| !s.name.is_empty()) {
+    for ssid in ssids.iter().filter(|s| !s.name.is_empty()) {
         let port = &ssid.port;
         if !ssid.enabled {
             s.optional(&format!("interface wifi {port} state lock"))?;
@@ -622,24 +749,26 @@ fn provision(tn: &mut Telnet, r: &Request, template: &Template) -> Result<bool, 
     let onu = format!("gpon-onu_{}/{}/{}:{}", r.frame, r.slot, r.port, r.number);
     let mut s = Session { tn, last: None };
     s.send("exit")?;
-    if let Template::Multi(m) = template {
-        if m.ssids.iter().any(|s| !s.name.is_empty()) {
-            s.send("pon")?;
-            let mut ports: Vec<&str> = m
-                .ssids
-                .iter()
-                .filter(|s| !s.name.is_empty())
-                .map(|s| s.port.as_str())
-                .chain(["wifi_0/1", "wifi_0/2", "wifi_0/5", "wifi_0/6"])
-                .collect();
-            // Semua `wifi_0/N` dengan N satu digit, jadi urut teks = urut port.
-            ports.sort_unstable();
-            ports.dedup();
-            for port in ports {
-                s.optional(&format!("onu-type-if {} {port}", r.kind))?;
-            }
-            s.send("exit")?;
+    let (ssids, defaults): (&[Ssid], &[&str]) = match template {
+        Template::Multi(m) => (&m.ssids, &["wifi_0/1", "wifi_0/2", "wifi_0/5", "wifi_0/6"]),
+        Template::Nokia(n) => (&n.ssids, &["wifi_0/1", "wifi_0/2"]),
+        Template::Pppoe(_) => (&[], &[]),
+    };
+    if ssids.iter().any(|s| !s.name.is_empty()) {
+        s.send("pon")?;
+        let mut ports: Vec<&str> = ssids
+            .iter()
+            .filter(|s| !s.name.is_empty())
+            .map(|s| s.port.as_str())
+            .chain(defaults.iter().copied())
+            .collect();
+        // Semua `wifi_0/N` dengan N satu digit, jadi urut teks = urut port.
+        ports.sort_unstable();
+        ports.dedup();
+        for port in ports {
+            s.optional(&format!("onu-type-if {} {port}", r.kind))?;
         }
+        s.send("exit")?;
     }
     sleep(Duration::from_secs(2));
     if s.refused(&format!("interface {onu}"))?.is_some() {
@@ -657,7 +786,11 @@ fn provision(tn: &mut Telnet, r: &Request, template: &Template) -> Result<bool, 
         Template::Multi(m) => {
             let veip = !r.serial.to_uppercase().starts_with("ZTEG");
             multi(&mut s, m, &onu, veip)?;
-            wifi(&mut s, m, &onu)?;
+            wifi(&mut s, &m.ssids, &onu)?;
+        }
+        Template::Nokia(n) => {
+            nokia(&mut s, r, n, &onu)?;
+            wifi(&mut s, &n.ssids, &onu)?;
         }
     }
     s.send("end")?;

@@ -45,7 +45,7 @@ fn clean(value: &Value, key: &str, max: usize) -> Option<Value> {
     })
 }
 
-fn text(map: &Map<String, Value>, key: &str, default: &str) -> Option<String> {
+pub fn text(map: &Map<String, Value>, key: &str, default: &str) -> Option<String> {
     match map.get(key) {
         None => Some(default.to_string()),
         Some(value) => value.as_str().map(str::to_string),
@@ -62,7 +62,7 @@ fn vlan_id(value: &Value) -> Option<i64> {
 }
 
 /// Kebenaran ala Python untuk nilai yang disisipkan ke perintah.
-fn word(value: Option<&Value>) -> Option<Option<String>> {
+pub fn word(value: Option<&Value>) -> Option<Option<String>> {
     match value {
         None | Some(Value::Null) => Some(None),
         Some(Value::String(s)) => Some((!s.is_empty()).then(|| s.clone())),
@@ -207,8 +207,8 @@ fn ssid(entry: &Value) -> Option<Ssid> {
     })
 }
 
-/// `data` = badan permintaan; `vlan` sudah divalidasi 1..4094.
-pub fn parse(data: &Map<String, Value>, vlan: i64) -> Option<Multi> {
+/// `extra` sesudah disanitasi, dengan profil traffic dari badan utama.
+pub fn extra(data: &Map<String, Value>) -> Option<Map<String, Value>> {
     let mut extra = match data.get("extra") {
         None => Map::new(),
         Some(value) => value.as_object()?.clone(),
@@ -221,7 +221,19 @@ pub fn parse(data: &Map<String, Value>, vlan: i64) -> Option<Multi> {
         extra.insert("traffic_profile".into(), json!(top_traffic));
     }
     let extra = clean(&Value::Object(extra), "extra", 64)?;
-    let extra = extra.as_object()?;
+    extra.as_object().cloned()
+}
+
+pub fn ssids(extra: &Map<String, Value>) -> Option<Vec<Ssid>> {
+    match extra.get("ssids") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(value) => value.as_array()?.iter().map(ssid).collect(),
+    }
+}
+
+/// `data` = badan permintaan; `vlan` sudah divalidasi 1..4094.
+pub fn parse(data: &Map<String, Value>, vlan: i64) -> Option<Multi> {
+    let extra = &extra(data)?;
     let empty = |key: &str| {
         extra.get(key).is_none_or(|v| {
             v.is_null() || v.as_str() == Some("") || v.as_array().is_some_and(Vec::is_empty)
@@ -263,14 +275,7 @@ pub fn parse(data: &Map<String, Value>, vlan: i64) -> Option<Multi> {
     }
     // TR069 di urutan pertama (tr069-mgmt 1 ↔ wan 1).
     services.sort_by_key(|s| s.kind != "tr069");
-    let ssids = match extra.get("ssids") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(value) => value
-            .as_array()?
-            .iter()
-            .map(ssid)
-            .collect::<Option<Vec<_>>>()?,
-    };
+    let ssids = ssids(extra)?;
     // Bentuk lama ssid1/ssid2 tetap di Python.
     if ssids.is_empty() && (!empty("ssid1_name") || !empty("ssid2_name")) {
         return None;

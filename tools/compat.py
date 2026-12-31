@@ -1328,6 +1328,9 @@ def copy_config_tests(db, cookie, state, olt):
     insert('speed_profiles', profile_type='tcont', name='UJI-T', type_val='4', max_bandwidth='1024')
     insert('speed_profiles', profile_type='traffic', name='UJI-R', sir='100', pir='200', max_bandwidth='0')
     insert('wan_ip_profiles', name='UJI-WAN', ip_address='10.0.0.1', netmask='255.255.255.0', gateway='10.0.0.254')
+    # Ditolak OLT: masuk errors, tidak dihitung dan tidak disimpan.
+    insert('speed_profiles', profile_type='tcont', name='UJI-gagal', type_val='4', max_bandwidth='1')
+    insert('wan_ip_profiles', name='UJI-gagal', ip_address='10.0.0.2')
     last = {t: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {t}').fetchone()[0] for t in tables}
     db.commit()
     state['nested'] = True
@@ -1354,6 +1357,8 @@ def copy_config_tests(db, cookie, state, olt):
         got.append((json.loads(data), sent[start:sent.index('write') + 1], rows, logged))
     assert got[0] == got[1], got
     assert got[1][0]['copied'] == {'vlans': 2, 'onu_types': 2, 'speed_profiles': 2, 'wan_ip_profiles': 1}, got[1][0]
+    assert got[1][0]['errors'] == ['Speed Profile UJI-gagal: %Error 2: ditolak',
+                                   'WAN IP Profile UJI-gagal: %Error 1: profil ditolak'], got[1][0]
     for table in tables:
         db.execute(f'DELETE FROM {table} WHERE olt_id = ?', (source,))
     db.execute('DELETE FROM olts WHERE id = ?', (source,))

@@ -15,6 +15,9 @@ use time::OffsetDateTime;
 /// Satu baris sumber yang akan disalin beserta perintahnya.
 struct Item {
     id: i64,
+    /// Awalan pesan penolakan, mis. "VLAN 100".
+    label: String,
+    key: Vec<String>,
     commands: Vec<String>,
 }
 
@@ -60,12 +63,14 @@ fn group(
     conn: &Connection,
     (source, target): (i64, i64),
     (mode, table): (&'static str, &'static str),
+    // Kata label dan kolom `select` yang menamai barisnya.
+    (kind, named): (&'static str, usize),
     columns: &'static str,
     (select, key): (&str, usize),
     commands: impl Fn(&[String]) -> Vec<String>,
 ) -> Sql<Group> {
     let sql = format!("SELECT id, {select} FROM {table} WHERE olt_id = ?1 ORDER BY id");
-    let mut seen: HashSet<Vec<String>> = rows(conn, &sql, target)?
+    let seen: HashSet<Vec<String>> = rows(conn, &sql, target)?
         .into_iter()
         .map(|(_, f)| f[..key].to_vec())
         .collect();
@@ -73,9 +78,11 @@ fn group(
     let present = !all.is_empty();
     let items = all
         .into_iter()
-        .filter(|(_, f)| seen.insert(f[..key].to_vec()))
+        .filter(|(_, f)| !seen.contains(&f[..key]))
         .map(|(id, f)| Item {
             id,
+            label: format!("{kind} {}", f[named]),
+            key: f[..key].to_vec(),
             commands: commands(&f),
         })
         .collect();
@@ -99,6 +106,7 @@ fn plan(conn: &Connection, pair: (i64, i64)) -> Sql<[Group; 4]> {
             conn,
             pair,
             ("vlan database", "onu_vlans"),
+            ("VLAN", 0),
             "vlan_id, vlan_name, vlan_type, onu_profiles, tagged_ports, untagged_ports",
             ("CAST(vlan_id AS TEXT), COALESCE(vlan_name, '')", 2),
             |f| {
@@ -113,6 +121,7 @@ fn plan(conn: &Connection, pair: (i64, i64)) -> Sql<[Group; 4]> {
             conn,
             pair,
             ("pon", "onu_types"),
+            ("ONU Type", 0),
             "type_name, pon_type, description, max_tcont, max_gem, max_switch, max_flow,
              max_ip_host, max_veip, interfaces",
             (
@@ -132,6 +141,7 @@ fn plan(conn: &Connection, pair: (i64, i64)) -> Sql<[Group; 4]> {
             conn,
             pair,
             ("gpon", "speed_profiles"),
+            ("Speed Profile", 1),
             "profile_type, name, type_val, fixed_bandwidth, assured_bandwidth, max_bandwidth,
              sir, pir",
             (
@@ -161,6 +171,7 @@ fn plan(conn: &Connection, pair: (i64, i64)) -> Sql<[Group; 4]> {
             conn,
             pair,
             ("gpon", "wan_ip_profiles"),
+            ("WAN IP Profile", 0),
             "name, ip_address, netmask, gateway, dns1, dns2",
             (
                 "COALESCE(name, ''), COALESCE(ip_address, ''), COALESCE(netmask, ''),
@@ -178,23 +189,77 @@ fn plan(conn: &Connection, pair: (i64, i64)) -> Sql<[Group; 4]> {
     ])
 }
 
+/// Sama dengan `_send_cmd_check`: pesan penolakan OLT, bila ada.
+fn refusal(output: &str) -> Option<String> {
+    let low = output.to_lowercase();
+    let refused = [
+        "%error",
+        "% invalid",
+        "%code",
+        "incomplete command",
+        "ambiguous command",
+        "return error",
+    ]
+    .iter()
+    .any(|mark| low.contains(mark));
+    refused.then(|| output.trim().chars().take(120).collect())
+}
+
+/// Kirim perintah; penolakan dicatat di `errors` dan menghasilkan `false`.
+fn checked(
+    tn: &mut Telnet,
+    errors: &mut Vec<String>,
+    label: &str,
+    command: &str,
+    seconds: u64,
+) -> Option<bool> {
+    let why = refusal(&tn.command(command, seconds)?);
+    let accepted = why.is_none();
+    errors.extend(why.map(|why| format!("{label}: {why}")));
+    Some(accepted)
+}
+
+#[derive(Default)]
+struct Sent {
+    /// Baris sumber yang diterima OLT, per kelompok.
+    accepted: [Vec<i64>; 4],
+    errors: Vec<String>,
+}
+
 /// None = OLT diam di tengah jalan.
-fn send(tn: &mut Telnet, groups: &[Group]) -> Option<()> {
-    for group in groups.iter().filter(|g| g.present) {
-        for command in ["end", "configure terminal", group.mode] {
-            tn.command(command, 5)?;
+fn send(tn: &mut Telnet, groups: &[Group]) -> Option<Sent> {
+    let mut sent = Sent::default();
+    for (group, accepted) in groups.iter().zip(&mut sent.accepted) {
+        if !group.present {
+            continue;
         }
-        for command in group.items.iter().flat_map(|i| &i.commands) {
-            tn.command(command, 5)?;
+        tn.command("end", 5)?;
+        tn.command("configure terminal", 5)?;
+        let mode = format!("Mode \"{}\"", group.mode);
+        if !checked(tn, &mut sent.errors, &mode, group.mode, 5)? {
+            continue;
+        }
+        let mut done = HashSet::new();
+        'items: for item in &group.items {
+            if done.contains(&item.key) {
+                continue;
+            }
+            for command in &item.commands {
+                if !checked(tn, &mut sent.errors, &item.label, command, 5)? {
+                    continue 'items;
+                }
+            }
+            done.insert(&item.key);
+            accepted.push(item.id);
         }
         tn.command("exit", 5)?;
     }
     tn.command("end", 5)?;
-    tn.command("write", 15)?;
-    Some(())
+    checked(tn, &mut sent.errors, "Write", "write", 15)?;
+    Some(sent)
 }
 
-fn reply(source: &str, target: &str, counts: &[usize], errors: Vec<&str>) -> Option<Reply> {
+fn reply(source: &str, target: &str, counts: &[usize], errors: &[String]) -> Option<Reply> {
     let total: usize = counts.iter().sum();
     let mut message = format!("Copied {total} config items");
     if !errors.is_empty() {
@@ -264,18 +329,14 @@ pub fn run(
     };
     let sent = send(&mut tn, &groups);
     let _ = tn.write("exit");
-    if sent.is_none() {
+    let Some(Sent { accepted, errors }) = sent else {
         // Tidak dicatat di database: hasil di OLT belum tentu lengkap.
-        return Ok(reply(
-            &from,
-            &to,
-            &[0; 4],
-            vec!["General error: OLT tidak menjawab — periksa konfigurasi OLT tujuan"],
-        ));
-    }
+        let silent = "General error: OLT tidak menjawab — periksa konfigurasi OLT tujuan";
+        return Ok(reply(&from, &to, &[0; 4], &[silent.to_string()]));
+    };
     let now = db::timestamps(OffsetDateTime::now_utc()).0;
     let tx = conn.transaction()?;
-    for group in &groups {
+    for (group, accepted) in groups.iter().zip(&accepted) {
         let Group { table, columns, .. } = group;
         let values: Vec<String> = columns.split(',').map(|c| filled(c.trim())).collect();
         let values = values.join(", ");
@@ -283,11 +344,11 @@ pub fn run(
             "INSERT INTO {table} (olt_id, {columns}, created_at)
              SELECT ?1, {values}, ?2 FROM {table} WHERE id = ?3"
         );
-        for item in &group.items {
-            tx.execute(&sql, params![target, now, item.id])?;
+        for id in accepted {
+            tx.execute(&sql, params![target, now, id])?;
         }
     }
     tx.commit()?;
-    let counts: Vec<usize> = groups.iter().map(|g| g.items.len()).collect();
-    Ok(reply(&from, &to, &counts, Vec::new()))
+    let counts = accepted.map(|ids| ids.len());
+    Ok(reply(&from, &to, &counts, &errors))
 }

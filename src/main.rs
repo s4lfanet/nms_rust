@@ -70,6 +70,7 @@ mod wa;
 mod web;
 mod writes;
 mod zte_multi;
+mod zte_nokia;
 
 use axum::{
     body::{to_bytes, Body},

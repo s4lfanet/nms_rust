@@ -2115,6 +2115,27 @@ def telnet_tests(db, env):
               enable_tr069='true', tr069_vlan_mode='untag', lan_vlans=['10', '', '30', '']),
         multi('ZTEGUJI00103', [service(service_type='bridge', profile_upload='DITOLAK')], lan_vlans=[]),
     ]
+    # Template nokia: baris VLAN, peta port, dan semua mode WAN.
+    def nokia(serial, **extra):
+        return {'template': 'nokia', 'serial': serial, 'traffic_profile': 'DL 20M', 'extra': {
+            'ssids': [], 'vlans': '[]', 'port_map': [], 'wan_mode': 'bridge', 'acs_url': '', 'acs_user': '',
+            'acs_pass': '', 'tr069_vlan_mode': 'tag', 'enable_web': 'true', 'security_web_port': '212', **extra}}
+
+    rows = [{'vlan': '100', 'label': 'ACS'}, {'vlan': 300, 'label': 'Inter net', 'cos': '1', 'gemport': '2'},
+            {'vlan': '', 'label': 'kosong'}, {'vlan': '100', 'label': 'dobel'}, {'vlan': '400', 'label': ''}]
+    cases += [
+        nokia('ALCLUJI00201', vlans=json.dumps(rows), wan_mode='pppoe', pppoe_user='a@isp', pppoe_pass=secret,
+              vlan_profile='net', acs_pass=secret, ssids=[ssid(vlan='300')],
+              port_map=[{'port': 'eth_0/1', 'mode': 'tag', 'vlan': '300'},
+                        {'port': 'eth_0/2', 'mode': 'Hybrid', 'vlan': 400},
+                        {'port': 'wifi_0/1', 'mode': 'untag'}, {'port': 'eth_0/3', 'mode': 'trunk'},
+                        {'port': 'eth_0/4', 'mode': 'skip'}]),
+        nokia('ALCLUJI00202', wan_mode='pppoe', pppoe_user='a@isp', pppoe_pass=secret, internet_vlan='55',
+              tr069_vlan_mode='untag', enable_web=''),
+        nokia('ALCLUJI00203', vlans=rows, wan_mode='dhcp', vlan_profile='net', security_web_port=''),
+        nokia('ALCLUJI00204', vlans=rows, wan_ip_mode='STATIC', ip_address='10.1.1.2',
+              subnet_mask='255.255.255.0', vlan_profile='net', traffic_profile='DL5'),
+    ]
     for case in cases:
         state['nested'] = True
         got = []
@@ -2132,8 +2153,7 @@ def telnet_tests(db, env):
             if port == PY and case['extra']['ssids']:
                 # Bug Python: perulangan SSID menimpa variabel `port`, sehingga pesan dan
                 # verifikasi memakai nama port WiFi. Rust memakai port PON yang benar.
-                wrong = re.compile(r'1/2/wifi_0/\d')
-                assert wrong.search(answer_['message']), answer_
+                wrong = re.compile(r'1/2/wifi_0/\d')  # tidak muncul bila Python sudah diperbaiki
                 answer_['message'] = wrong.sub('1/2/3', answer_['message'])
                 sent = [wrong.sub('1/2/3', c) for c in sent]
             got.append((answer_, sent, logged))

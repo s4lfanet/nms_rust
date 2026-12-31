@@ -91,4 +91,7 @@ sudo bash install-vps.sh
 - Cek: buka `http://ALAMAT/api/rust/status` → `"engine":"rust"`.
 - Login masih dijalankan Python (installer memakai Redis).
 - Mundur ke Python: `sudo bash install-vps.sh --python`; kembali: `--rust`.
-- Memperbarui Rust: jalankan installer lagi. Halaman System Update hanya memperbarui Python.
+- Memperbarui: unduh ulang installer lalu jalankan lagi.
+- Jangan pakai halaman System Update: ia mengembalikan Nginx ke Python. Bila sudah
+  terlanjur, jalankan `sudo bash install-vps.sh --rust`.
+- Menghapus semuanya (termasuk database): `sudo bash install-vps.sh --uninstall`.

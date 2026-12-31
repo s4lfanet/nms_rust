@@ -1,9 +1,8 @@
 //! Pindah ONU: satuan, massal (satu OLT), dan antar-OLT, sama dengan
 //! `migrate_onu`, `migrate_onu_batch`, dan `migrate_cross_olt`. Berbeda dari
-//! Python demi keamanan: penolakan OLT saat mendaftar diperiksa lalu ONU
-//! dikembalikan, OLT tujuan dihubungi sebelum ONU lama dihapus, dan migrasi
-//! massal menolak ONU milik OLT lain. Sesudah perintah pertama terkirim tidak
-//! ada fallback.
+//! Python demi keamanan: OLT tujuan dihubungi sebelum ONU lama dihapus, ONU
+//! tidak didaftarkan ulang bila OLT diam, dan tipe/serial diperiksa sebelum
+//! ONU lama dihapus. Sesudah perintah pertama terkirim tidak ada fallback.
 
 use crate::admin::{self, Me, Note, Reply};
 use crate::config::Config;
@@ -123,7 +122,7 @@ fn register(tn: &mut Telnet, row: &Row, to: Place) -> Result<(), String> {
     outcome
 }
 
-/// Nama dan deskripsi (beserta service bawaan `configure_onu_profile`).
+/// Hanya nama dan deskripsi, seperti `set_onu_name`; service tidak disentuh.
 /// Kegagalan di sini diabaikan: ONU sudah terdaftar.
 fn profile(tn: &mut Telnet, row: &Row, to: Place) -> Option<()> {
     if row.name.is_empty() && row.description.is_empty() {
@@ -139,7 +138,6 @@ fn profile(tn: &mut Telnet, row: &Row, to: Place) -> Option<()> {
     if out.contains("error") || out.contains("invalid") {
         return None;
     }
-    let failed = |out: String| out.contains('%') && out.to_lowercase().contains("error");
     if row.epon {
         tn.command(&format!("property description $${name}$${description}"), 5)?;
     } else {
@@ -149,17 +147,7 @@ fn profile(tn: &mut Telnet, row: &Row, to: Place) -> Option<()> {
         if !description.is_empty() {
             tn.command(&format!("description {description}"), 5)?;
         }
-        for tcont in [
-            "tcont 1 name VLAN0100 profile default",
-            "tcont 1 profile default",
-        ] {
-            if !failed(tn.command(tcont, 5)?) {
-                break;
-            }
-        }
-        tn.command("gemport 1 tcont 1", 5)?;
     }
-    tn.command("service-port 1 vport 1 user-vlan 100 vlan 100", 5)?;
     Some(())
 }
 

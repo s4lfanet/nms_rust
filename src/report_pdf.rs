@@ -115,9 +115,9 @@ impl Doc {
         self.y += height;
     }
 
-    /// Kaki halaman fpdf2 jatuh di halaman baru (melewati batas pindah halaman).
+    /// Kaki di 15 mm dari bawah halaman terakhir.
     fn footer(&mut self, text: &str) {
-        self.page();
+        self.y = HEIGHT - 15.0;
         let units: u32 = text
             .chars()
             .map(|c| {
@@ -220,7 +220,7 @@ mod tests {
         let lines = vec![vec!["(é)".to_string()]; 40];
         let pdf = table("Brand", "Judul", "Sub", &header, &lines, "Kaki");
         assert!(pdf.is_ascii() && pdf.contains("\\(\\351\\)"));
-        assert!(pdf.contains("/Count 3"));
+        assert!(pdf.contains("/Count 2"));
         let xref = pdf.split("xref\n").nth(1).unwrap();
         for (i, row) in xref
             .lines()

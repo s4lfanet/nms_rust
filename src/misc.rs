@@ -103,6 +103,10 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["olt", id, "pon-port", port, "optical"] => {
             MiscPage::OltCli(number(id)?, crate::onu_cli::OltRead::Optical(number(port)?))
         }
+        ["olt", id, "pon-stats", slot] => MiscPage::OltCli(
+            number(id)?,
+            crate::onu_cli::OltRead::PonStats(number(slot)?),
+        ),
         ["olt", id, "rack"] => MiscPage::Rack(number(id)?),
         ["olt", id, "chassis"] => MiscPage::Chassis(number(id)?),
         ["onu", id, "live-detail"] => MiscPage::LiveDetail(number(id)?),

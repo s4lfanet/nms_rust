@@ -1,17 +1,17 @@
 //! POST /api/olt/<id>/refresh-signal untuk OLT ZTE: walk SNMP lalu perbarui
 //! status dan redaman, sama dengan `refresh_onu_signal`. Vendor lain tetap di
-//! Python. Bedanya: OLT yang diam dilaporkan gagal (Python mengulang terus).
+//! Python.
 
 use crate::admin::{self, Me, Reply};
+use crate::config::Config;
 use crate::db;
+use crate::olt as olts;
 use crate::snmp_get::{walk, Entry};
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::json;
 use std::collections::HashMap;
 use time::OffsetDateTime;
 
-/// Community yang dipakai rute Python ini (bukan community milik OLT).
-const COMMUNITY: &str = "public";
 const BASE: &str = "1.3.6.1.4.1.3902.1012.3";
 
 type Key = (u64, u64);
@@ -111,7 +111,7 @@ struct Signal {
 }
 
 /// None = SNMP tidak terjawab atau tipe nilainya tidak dikenal.
-fn read(host: &str) -> Option<HashMap<String, Signal>> {
+fn read(host: &str, port: u16, community: &str) -> Option<HashMap<String, Signal>> {
     let columns = [
         "28.1.1.5",
         "50.12.1.1.6",
@@ -123,7 +123,7 @@ fn read(host: &str) -> Option<HashMap<String, Signal>> {
     let tables: Vec<Vec<Entry>> = std::thread::scope(|scope| {
         let jobs: Vec<_> = columns
             .iter()
-            .map(|c| scope.spawn(move || walk(host, 161, COMMUNITY, &format!("{BASE}.{c}"))))
+            .map(|c| scope.spawn(move || walk(host, port, community, &format!("{BASE}.{c}"))))
             .collect();
         jobs.into_iter()
             .map(|job| job.join().ok().flatten())
@@ -155,25 +155,35 @@ fn read(host: &str) -> Option<HashMap<String, Signal>> {
     Some(out)
 }
 
-pub fn run(conn: &mut Connection, me: &Me, olt: i64) -> Sql<Option<Reply>> {
+pub fn run(conn: &mut Connection, cfg: &Config, me: &Me, olt: i64) -> Sql<Option<Reply>> {
     if !me.has("view_onus") {
         return Ok(None);
     }
-    let found: Option<(String, String)> = conn
+    let found: Option<(String, String, String, i64)> = conn
         .query_row(
-            "SELECT lower(COALESCE(NULLIF(vendor, ''), 'zte')), COALESCE(ip_address, '')
+            "SELECT lower(COALESCE(NULLIF(vendor, ''), 'zte')), COALESCE(ip_address, ''),
+                    COALESCE(snmp_community, ''), COALESCE(NULLIF(snmp_port, 0), 161)
              FROM olts WHERE id = ?1",
             [olt],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((_, host)) = found.filter(|(vendor, host)| vendor == "zte" && !host.is_empty()) else {
+    let Some((_, host, stored, port)) =
+        found.filter(|(vendor, host, ..)| vendor == "zte" && !host.is_empty())
+    else {
         return Ok(None);
     };
-    let Some(signals) = read(&host) else {
+    let Ok(port) = u16::try_from(port) else {
+        return Ok(None);
+    };
+    let mut community = olts::decrypt(cfg, &stored);
+    if community.is_empty() {
+        community = "public".into();
+    }
+    let Some(signals) = read(&host, port, &community) else {
         return Ok(admin::ok(json!({
             "success": false,
-            "message": "SNMP OLT tidak menjawab (community 'public', port 161)",
+            "message": "SNMP OLT tidak menjawab (cek community dan port SNMP)",
         })));
     };
     let now = db::timestamps(OffsetDateTime::now_utc()).0;

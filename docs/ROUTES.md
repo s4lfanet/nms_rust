@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-367 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+368 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -368,7 +368,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/wan-ip/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/wan-ip/add` | ya |
 
-## routes_olt_settings (31/39)
+## routes_olt_settings (32/39)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -409,7 +409,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/olt/<int:olt_id>/traffic/<int:profile_id>/delete` | ya |
 | POST | `/api/olt/<int:olt_id>/traffic/add` | ya |
 | POST | `/api/olt/<int:olt_id>/write-config` | ya |
-| POST | `/api/olt/copy-config` | - |
+| POST | `/api/olt/copy-config` | ya |
 | POST | `/api/olt/migrate-cross-olt` | - |
 
 ## routes_olt_spa_data (5/5)

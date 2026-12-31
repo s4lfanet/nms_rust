@@ -250,6 +250,7 @@ pub enum OltRead {
     OnuTypes(bool),
     Vlans,
     PonPorts,
+    PonStats(i64),
 }
 
 /// Parameter log yang tidak lazim → None (Python).
@@ -347,6 +348,7 @@ pub fn olt_read(conn: &Connection, cfg: &Config, id: i64, what: &OltRead) -> Sql
         OltRead::OnuTypes(names) => return Ok(olt_list::onu_types(&cli, *names)),
         OltRead::Vlans => return Ok(olt_list::vlans(&cli)),
         OltRead::PonPorts => return olt_list::pon_ports(conn, &cli, id),
+        OltRead::PonStats(slot) => return Ok(olt_list::pon_stats(&cli, *slot)),
         OltRead::Optical(port) => return optical(conn, &cli, id, *port),
         OltRead::Fan => return fan(conn, &cli, id),
         OltRead::LiveTraffic => return live_traffic(conn, &cli, id),

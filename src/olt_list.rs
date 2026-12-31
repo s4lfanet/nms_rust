@@ -219,6 +219,75 @@ fn counts(output: &str, epon: bool) -> Option<(i64, i64, i64)> {
     Some((total, online, total - online))
 }
 
+/// (jumlah port, kartu EPON) untuk slot dari `show card`.
+fn card(output: &str, slot: i64) -> (i64, bool) {
+    let (mut ports, mut epon) = (16, false);
+    for line in output.split('\n') {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 6 || parts[2].parse::<i64>() != Ok(slot) {
+            continue;
+        }
+        ports = parts[5].parse().unwrap_or(ports);
+        epon |= parts[3].to_uppercase().starts_with("ETG");
+    }
+    (ports, epon)
+}
+
+/// Pengaturan port PON dari running-config-nya.
+fn settings(output: &str, port: &mut Map<String, Value>) {
+    if output.contains("%Error") || output.trim().chars().count() <= 20 {
+        return;
+    }
+    for line in output.split('\n').map(str::trim) {
+        let value = line.split_once(' ').map_or("", |(_, rest)| rest);
+        let (key, value) = match line {
+            "shutdown" => ("admin_status", "down"),
+            "no shutdown" => ("admin_status", "up"),
+            _ if line.starts_with("name ") && !line.starts_with("name onu") => ("name", value),
+            _ if line.starts_with("description ") => ("description", value),
+            _ if line.starts_with("linktrap enable") => ("linktrap", "enable"),
+            _ if line.starts_with("linktrap disable") => ("linktrap", "disable"),
+            _ => continue,
+        };
+        port.insert(key.into(), Value::from(value));
+    }
+}
+
+/// GET /api/olt/<id>/pon-stats/<slot>: jumlah ONU, konfigurasi, dan SFP per port.
+pub fn pon_stats(cli: &Cli, slot: i64) -> Option<Value> {
+    let mut tn = cli.login()?;
+    let (count, epon) = card(&tn.command("show card", 10)?, slot);
+    if count > 64 {
+        return None;
+    }
+    let (prefix, tech) = if epon {
+        ("epon-olt", "epon")
+    } else {
+        ("gpon-olt", "gpon")
+    };
+    let mut ports = Vec::new();
+    for number in 1..=count {
+        let name = format!("{prefix}_1/{slot}/{number}");
+        let state = tn.command(&format!("show {tech} onu state {name}"), 10)?;
+        let (total, online, offline) = counts(&state, epon)?;
+        let entry = json!({"port_number": number, "port_name": name, "admin_status": "up",
+            "name": "", "description": "", "linktrap": "disable",
+            "onu_count": total, "onu_online": online, "onu_offline": offline});
+        let Value::Object(mut port) = entry else {
+            return None;
+        };
+        let config = tn.command(&format!("show running-config interface {name}"), 10)?;
+        settings(&config, &mut port);
+        let optical = tn.command(&format!("show interface optical-module-info {name}"), 10)?;
+        for (field, value) in module(&optical)? {
+            port.insert(format!("sfp_{field}"), value);
+        }
+        ports.push(Value::Object(port));
+    }
+    let _ = tn.write("exit");
+    Some(json!({"success": true, "ports": ports}))
+}
+
 pub fn pon_ports(conn: &Connection, cli: &Cli, olt: i64) -> Sql<Option<Value>> {
     let mut ports: Vec<Map<String, Value>> = Vec::new();
     let mut query = conn.prepare(

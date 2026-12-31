@@ -1749,7 +1749,7 @@ def telnet_tests(db, env):
              f'/api/olt/{olt}/olt-logs', f'/api/olt/{olt}/olt-logs?type=cmdlog&lines=2',
              f'/api/olt/{olt}/olt-logs?type=lain&lines=0']
     reads += [f'/api/olt/{olt}/onu-types', f'/api/olt/{olt}/vlans', f'/api/onu-types?olt_id={olt}',
-              f'/api/olt/{olt}/pon-ports']
+              f'/api/olt/{olt}/pon-ports', f'/api/olt/{olt}/pon-stats/5']
     card = db.execute("INSERT INTO olt_cards (olt_id, slot, card_type, total_ports) VALUES (?, 5, 'GTGH', 2)",
                       (olt,)).lastrowid
     pon_row = db.execute("INSERT INTO olt_pon_ports (olt_id, port_number, port_name, admin_status, name, description,"
@@ -3811,6 +3811,14 @@ def pdf_text(data):
 
         page.extract_text(visitor_text=visit)
         pages.append(found)
+    # nms-ztec320 lama menaruh kaki di halaman tambahan; samakan sebelum dibandingkan.
+    foot = [t for t in pages[-1] if t[0].startswith('Dibuat: JAM')]
+    assert len(foot) == 1, pages[-1]
+    if len(pages) > 1 and pages[-1] == foot:
+        pages.pop()
+    else:
+        pages[-1] = [t for t in pages[-1] if t != foot[0]]
+    pages[-1].append(foot[0][0])
     return pages
 
 
@@ -3855,6 +3863,10 @@ def report_tests(db, env):
         assert b[1].get('x-nms-engine') == 'rust', (path, b[0], b[2][:500])
         assert a[0] == b[0] == 200 and b[2].startswith(b'%PDF-'), (path, a[0], b[0])
         assert pdf_text(a[2]) == pdf_text(b[2]), (path, pdf_text(a[2]), pdf_text(b[2]))
+        import io
+        from pypdf import PdfReader
+        last = PdfReader(io.BytesIO(b[2])).pages[-1].extract_text().strip()
+        assert not last.startswith('Dibuat:'), (path, last)
         for header in ('content-type', 'content-disposition'):
             assert a[1].get(header) == b[1].get(header), (path, header, a[1], b[1])
     for name, rows_ in before.items():

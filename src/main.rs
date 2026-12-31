@@ -43,6 +43,7 @@ mod onu_cli;
 mod onu_live;
 mod onu_replace;
 mod onu_scan;
+mod onu_signal;
 mod onu_status;
 mod onu_view;
 mod onus;

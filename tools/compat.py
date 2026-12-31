@@ -2802,6 +2802,113 @@ def chassis_tests(db, env):
     print(f'OK sama rak OLT ({len(got[0]["chassis"])} slot)')
 
 
+def signal_tests(db, env):
+    """refresh-signal: walk SNMP ke agen tiruan port 161; hasil di database harus sama."""
+    def item(data):
+        size, start = data[1], 2
+        if size & 0x80:
+            start = 2 + (size & 0x7f)
+            size = int.from_bytes(data[2:start], 'big')
+        return data[:start + size], data[start:start + size], data[start + size:]
+
+    def tlv(tag, body):
+        size = bytes([len(body)]) if len(body) < 128 else bytes([0x82]) + len(body).to_bytes(2, 'big')
+        return bytes([tag]) + size + body
+
+    def oid(text):
+        parts = [int(p) for p in text.split('.')]
+        out = bytearray([parts[0] * 40 + parts[1]])
+        for part in parts[2:]:
+            chunk = [part & 0x7f]
+            while part > 0x7f:
+                part >>= 7
+                chunk.append(part & 0x7f | 0x80)
+            out += bytes(reversed(chunk))
+        return bytes(out)
+
+    def number(value):
+        return tlv(0x02, value.to_bytes(4, 'big', signed=True))
+
+    base = '1.3.6.1.4.1.3902.1012.3.'
+    # (oper, dereg, rx, tx, olt_rx): online, dyinggasp tanpa sinyal, LOS, dan online.
+    onus = [(4, 9, 6000, 16000, 5137), (5, 9, 0, 0, 65535), (2, 3, 0, 0, 0), (5, 0, 7001, 15999, 4999)]
+    table = {}
+    for index, values in enumerate(onus, 1):
+        key = f'268501248.{index}'
+        table[f'{base}28.1.1.5.{key}'] = tlv(0x04, b'ZTEG' + bytes([0xC0, 0, 0, index]))
+        for column, value in zip((6, 7, 10, 11, 18), values):
+            tail = '.1' if column >= 10 else ''
+            table[f'{base}50.12.1.1.{column}.{key}{tail}'] = number(value)
+    ordered = sorted((tuple(map(int, k.split('.'))), k, v) for k, v in table.items())
+    agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    agent.bind(('127.0.0.1', 161))
+
+    def serve():
+        while True:
+            try:
+                packet, peer = agent.recvfrom(1500)
+            except OSError:
+                return
+            version, _, rest = item(item(packet)[1])
+            community, _, rest = item(rest)
+            request_id, _, rest = item(item(rest)[1])
+            rest = item(item(rest)[2])[2]
+            asked = item(item(item(rest)[1])[1])[1]
+            values = [asked[0] // 40, asked[0] % 40]
+            part = 0
+            for byte in asked[1:]:
+                part = part << 7 | byte & 0x7f
+                if not byte & 0x80:
+                    values.append(part)
+                    part = 0
+            found = next((e for e in ordered if e[0] > tuple(values)), None)
+            # SNMP v1: akhir MIB dijawab noSuchName (2).
+            name, value = (oid(found[1]), found[2]) if found else (asked, tlv(0x05, b''))
+            error = tlv(2, b'\0' if found else b'\2')
+            pdu = tlv(0xa2, request_id + error + tlv(2, b'\0') + tlv(0x30, tlv(0x30, tlv(0x06, name) + value)))
+            agent.sendto(tlv(0x30, version + community + pdu), peer)
+
+    threading.Thread(target=serve, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    olt, old_ip = db.execute('SELECT id, ip_address FROM olts ORDER BY id LIMIT 1').fetchone()
+    db.execute("UPDATE olts SET ip_address = '127.0.0.1' WHERE id = ?", (olt,))
+    ids = [r[0] for r in db.execute('SELECT id FROM onus WHERE olt_id = ? ORDER BY id LIMIT 4', (olt,))]
+    assert ids, 'tidak ada ONU uji'
+    columns = 'status, oper_state, rx_power, onu_rx_power, tx_power, last_dereg_reason, serial_number'
+    original = [(*db.execute(f'SELECT {columns} FROM onus WHERE id = ?', (i,)).fetchone(), i) for i in ids]
+    history = db.execute('SELECT COALESCE(MAX(id), 0) FROM onu_status_history').fetchone()[0]
+    restore = 'UPDATE onus SET ' + ', '.join(c + ' = ?' for c in columns.split(', ')) + ' WHERE id = ?'
+    got = []
+    for port in (PY, RS):
+        for index, row in enumerate(original, 1):
+            db.execute(restore, (*row[:-1], row[-1]))
+            db.execute("UPDATE onus SET serial_number = ?, status = 'online', rx_power = -20 WHERE id = ?",
+                       (f'ZTEGC00000{index:02X}', row[-1]))
+        db.execute('DELETE FROM onu_status_history WHERE id > ?', (history,))
+        db.commit()
+        status, headers, data = request(port, 'POST', f'/api/olt/{olt}/refresh-signal', cookie,
+                                        headers={'X-Requested-With': 'x'})
+        assert status == 200 and (port == PY or headers.get('x-nms-engine') == 'rust'), (port, data[:300])
+        rows = [tuple(db.execute(f'SELECT {columns} FROM onus WHERE id = ?', (i,)).fetchone()) for i in ids]
+        logged = [tuple(r) for r in db.execute(
+            'SELECT onu_id, onu_index, old_status, new_status, dereg_reason, rx_power, source'
+            ' FROM onu_status_history WHERE id > ? ORDER BY onu_id', (history,))]
+        db.commit()
+        got.append((json.loads(data), rows, logged))
+    assert got[0] == got[1], got
+    assert got[1][0]['success'] and got[1][0]['updated'] == len(ids), got[1][0]
+    for row in original:
+        db.execute(restore, (*row[:-1], row[-1]))
+    db.execute('DELETE FROM onu_status_history WHERE id > ?', (history,))
+    db.execute('UPDATE olts SET ip_address = ? WHERE id = ?', (old_ip, olt))
+    db.commit()
+    agent.close()
+    print(f'OK sama refresh-signal ({len(ids)} ONU)')
+
+
 def olt_connection_tests(db, env):
     """Tes koneksi OLT ke agen SNMP, Telnet, dan web tiruan: jawaban dan kolom status sama."""
     import socketserver
@@ -5651,6 +5758,7 @@ def main():
         olt_delete_tests(db, env)
         db_backup_tests(db, env)
         telnet_tests(db, env)
+        signal_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

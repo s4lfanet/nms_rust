@@ -1,4 +1,4 @@
-//! SNMP v1 GET (sama dengan Python) untuk satu angka (dipakai uptime OLT).
+//! SNMP GET v1 dan walk GETNEXT v1, sama dengan yang dipakai Python.
 
 use std::net::UdpSocket;
 use std::time::Duration;
@@ -33,7 +33,7 @@ fn number(body: &[u8]) -> u64 {
     body.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
 }
 
-fn request(community: &str, id: [u8; 4], oid: &[u8]) -> Vec<u8> {
+fn message(version: u8, kind: u8, community: &str, id: [u8; 4], oid: &[u8]) -> Vec<u8> {
     let bind = tlv(0x30, &[tlv(0x06, oid), tlv(0x05, &[])].concat());
     let pdu = [
         tlv(0x02, &id),
@@ -43,12 +43,16 @@ fn request(community: &str, id: [u8; 4], oid: &[u8]) -> Vec<u8> {
     ]
     .concat();
     let message = [
-        tlv(0x02, &[0]),
+        tlv(0x02, &[version]),
         tlv(0x04, community.as_bytes()),
-        tlv(0xa0, &pdu),
+        tlv(kind, &pdu),
     ]
     .concat();
     tlv(0x30, &message)
+}
+
+fn request(community: &str, id: [u8; 4], oid: &[u8]) -> Vec<u8> {
+    message(0, 0xa0, community, id, oid)
 }
 
 /// (tag, isi) nilai dari jawaban dengan nomor permintaan yang sama.
@@ -131,4 +135,96 @@ pub fn integer(host: &str, port: u16, community: &str, oid: &str) -> Option<i64>
         0
     };
     Some(value.iter().fold(start, |n: i64, b| n << 8 | i64::from(*b)))
+}
+
+/// (OID, tag, isi).
+type Bind = (Vec<u8>, u8, Vec<u8>);
+
+/// Varbind jawaban GETNEXT untuk permintaan `id`; `Some(None)` = akhir MIB
+/// (SNMP v1: noSuchName).
+fn next_answer(packet: &[u8], id: [u8; 4]) -> Option<Option<Bind>> {
+    let (_, message, _) = take(packet)?;
+    let (_, _, rest) = take(message)?; // versi
+    let (_, _, rest) = take(rest)?; // community
+    let (tag, pdu, _) = take(rest)?;
+    let (_, got, rest) = take(pdu)?;
+    let (_, status, rest) = take(rest)?;
+    let (_, _, rest) = take(rest)?;
+    if tag != 0xa2 || number(got) != number(&id) {
+        return None;
+    }
+    if number(status) != 0 {
+        return Some(None);
+    }
+    let (_, list, _) = take(rest)?;
+    let (_, bind, _) = take(list)?;
+    let (_, oid, rest) = take(bind)?;
+    let (tag, value, _) = take(rest)?;
+    Some(Some((oid.to_vec(), tag, value.to_vec())))
+}
+
+/// Arc OID dari isi BER.
+fn arcs(body: &[u8]) -> Option<Vec<u64>> {
+    let (&first, rest) = body.split_first()?;
+    let mut out = vec![u64::from(first / 40), u64::from(first % 40)];
+    let mut value = 0u64;
+    for byte in rest {
+        value = value.checked_mul(128)? | u64::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            out.push(value);
+            value = 0;
+        }
+    }
+    Some(out)
+}
+
+/// Satu baris hasil walk: sisa OID di bawah akar, tag, dan isi nilai.
+pub type Entry = (Vec<u64>, u8, Vec<u8>);
+
+/// Seluruh subtree `oid`. None = agen tidak menjawab atau jawabannya rusak.
+pub fn walk(host: &str, port: u16, community: &str, oid: &str) -> Option<Vec<Entry>> {
+    let root = encode(oid)?;
+    let base = arcs(&root)?;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect((host, port)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut current = root;
+    let mut last = base.clone();
+    let mut out = Vec::new();
+    let mut seed = [0; 4];
+    getrandom::getrandom(&mut seed).ok()?;
+    let mut serial = u32::from_be_bytes(seed) & 0x00ff_ffff;
+    let mut buffer = [0; 4096];
+    loop {
+        serial = (serial + 1) & 0x00ff_ffff;
+        let id = (serial | 0x4000_0000).to_be_bytes();
+        let packet = message(0, 0xa1, community, id, &current);
+        let mut found = None;
+        for _ in 0..3 {
+            socket.send(&packet).ok()?;
+            // Jawaban terlambat dari permintaan sebelumnya dilewati.
+            while let Ok(size) = socket.recv(&mut buffer) {
+                found = next_answer(&buffer[..size], id);
+                if found.is_some() {
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some((next, tag, value)) = found? else {
+            return Some(out);
+        };
+        let full = arcs(&next)?;
+        if !full.starts_with(&base) || full <= last {
+            return Some(out);
+        }
+        out.push((full[base.len()..].to_vec(), tag, value));
+        if out.len() > 20_000 {
+            return None;
+        }
+        last = full;
+        current = next;
+    }
 }

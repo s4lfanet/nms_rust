@@ -2,6 +2,7 @@
 # Salfanet NMS dengan backend Rust — installer untuk VPS Ubuntu 22.04/24.04 (x86_64).
 #
 #   bash install-vps.sh [domain]   pasang / perbarui
+#   bash install-vps.sh --uninstall   hapus seluruh NMS beserta database
 #   bash install-vps.sh --python   sementara lewati Rust (Nginx langsung ke Python)
 #   bash install-vps.sh --rust     pakai Rust lagi
 #
@@ -16,6 +17,7 @@ SERVICE=salfanet-nms-rust
 BIN=/usr/local/bin/salfanet-nms-rust
 SITE=/etc/nginx/sites-available/salfanet-nms
 PYTHON_INSTALLER=https://raw.githubusercontent.com/s4lfanet/nms-ztec320/main/install-vps.sh
+PYTHON_UNINSTALLER=https://raw.githubusercontent.com/s4lfanet/nms-ztec320/main/uninstall-vps.sh
 RELEASE=${NMS_RUST_RELEASE:-https://github.com/s4lfanet/nms_rust/releases/latest/download}
 ASSET=salfanet-nms-linux-x86_64
 
@@ -50,6 +52,17 @@ case "${1:-}" in
     --rust)
         wait_for http://127.0.0.1:5080/api/rust/status || die "Layanan $SERVICE belum jalan."
         point_nginx 5080; echo "Nginx sekarang lewat Rust."; exit 0 ;;
+    --uninstall)
+        echo "Ini menghapus SELURUH NMS (Rust dan Python) termasuk database di $APP_DIR."
+        read -r -p "Ketik 'yes' untuk melanjutkan: " answer || answer=
+        [ "$answer" = yes ] || { echo "Dibatalkan."; exit 0; }
+        # Unduh dulu: bila gagal, belum ada yang dihapus.
+        script=$(curl -fsSL "$PYTHON_UNINSTALLER") || die "Uninstaller Python tidak bisa diunduh."
+        systemctl disable --now "$SERVICE" 2>/dev/null || true
+        rm -f "/etc/systemd/system/$SERVICE.service" "$BIN"
+        systemctl daemon-reload
+        bash -c "$script" <<<yes
+        exit 0 ;;
     -*) die "Pilihan tidak dikenal: $1" ;;
 esac
 

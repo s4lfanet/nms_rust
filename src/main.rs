@@ -26,6 +26,7 @@ mod limit;
 mod live_detail;
 mod misc;
 mod monitor;
+mod notify_test;
 mod olt;
 mod olt_admin;
 mod olt_cmd;

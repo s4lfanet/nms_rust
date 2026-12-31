@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import threading
+import urllib.parse
 import socket
 import os
 import shutil
@@ -6080,6 +6081,85 @@ def upload_tests(db, env):
     print('OK sama unggah foto dan arsip log')
 
 
+def notify_tests(db, env):
+    """Tes notifikasi: permintaan ke gateway tiruan dan jawabannya sama dengan Python."""
+    import threading
+    state = {'calls': [], 'status': 200, 'body': b''}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def handle_any(self):
+            raw = self.rfile.read(int(self.headers.get('content-length') or 0)).decode()
+            kind = self.headers.get('content-type')
+            if kind == 'application/json':
+                raw = json.loads(raw)
+            elif kind:
+                raw = urllib.parse.parse_qsl(raw, keep_blank_values=True)
+            heads = {h: self.headers.get(h) for h in (
+                'authorization', 'apikey', 'x-api-key', 'd360-api-key', 'content-type', 'user-agent')}
+            state['calls'].append((self.command, self.path, heads, raw))
+            self.send_response(state['status'])
+            self.send_header('Content-Length', str(len(state['body'])))
+            self.end_headers()
+            self.wfile.write(state['body'])
+
+        do_GET = do_POST = handle_any
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{web.server_port}/x'
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    saved = [tuple(r) for r in db.execute('SELECT * FROM bot_config')]
+    db.execute('DELETE FROM bot_config')
+    db.commit()
+
+    def both(path, body, engine=True):
+        got = []
+        for port in (PY, RS):
+            state['calls'].clear()
+            status, headers, data = request(port, 'POST', path, cookie, body, {'X-Requested-With': 'x'})
+            if port == RS and engine:
+                assert headers.get('x-nms-engine') == 'rust', (body, status, data[:300])
+            got.append((status, json.loads(data), list(state['calls'])))
+        assert got[0] == got[1], (body, got)
+        return got[1]
+
+    wa = '/api/bot-config/whatsapp/test'
+    telegram = '/api/bot-config/telegram/test'
+    both(telegram, None)
+    db.execute("INSERT INTO bot_config (bot_type, enabled, chat_id) VALUES ('telegram', 1, '')")
+    db.commit()
+    both(telegram, None)
+    both(wa, {})
+    for name in ('fonnte', 'wablas', 'mpwa', 'starsender', 'onesender', 'ruangwa', 'whacenter', 'dripsender',
+                 'woowa', 'kirimi', 'zenziva', 'waha', 'gowa', 'callmebot', 'greenapi', 'meta', '360dialog',
+                 'wati', 'twilio', 'ultramsg', 'custom'):
+        for key, sender, phone in (('kunci', '', '0812 3456'), ('u:p', '+62:dev 1', '+628999'), ('', 's', '12@g.us')):
+            answer = both(wa, {'api_url': base, 'provider': name, 'api_key': key, 'sender': sender,
+                               'phone_number': phone})
+            assert len(answer[2]) == 1, (name, answer)
+    body = {'api_url': base, 'provider': 'custom', 'api_key': 'kunci', 'phone_number': '0811, 0822'}
+    assert len(both(wa, body)[2]) == 2
+    assert len(both(wa, dict(body, provider='fonnte'))[2]) == 1
+    both(wa, dict(body, phone_number=' , '))
+    for status, reply in ((200, {'status': False, 'reason': 'kuota'}), (200, {'success': False, 'error': 'e'}),
+                          (200, {'error': {'message': 'salah'}}), (201, {'detail': 'antre'}), (200, 'teks biasa'),
+                          (401, {'message': 'ditolak'}), (500, '')):
+        state['status'], state['body'] = status, (reply if isinstance(reply, str) else json.dumps(reply)).encode()
+        both(wa, dict(body, phone_number='0811'))
+    web.shutdown()
+    web.server_close()
+    db.execute('DELETE FROM bot_config')
+    for row in saved:
+        db.execute(f'INSERT INTO bot_config VALUES ({", ".join("?" * len(row))})', row)
+    db.commit()
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6167,6 +6247,7 @@ def main():
         signal_tests(db, env)
         traffic_tests(db, env)
         upload_tests(db, env)
+        notify_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

@@ -2114,6 +2114,11 @@ def telnet_tests(db, env):
                                        subnet_mask='255.255.255.0', vlan_profile='net', vlan_mode='qinq')],
               enable_tr069='true', tr069_vlan_mode='untag', lan_vlans=['10', '', '30', '']),
         multi('ZTEGUJI00103', [service(service_type='bridge', profile_upload='DITOLAK')], lan_vlans=[]),
+        # Untag (wizard mengirim vlan 0) dan IPTV tanpa MVLAN.
+        {**multi('ZTEGUJI00104', [service(vlan_mode='untag', vlans=[], cvlan=''),
+                                  service(service_type='bridge', vlan_mode='untag', vlans=[]),
+                                  service(service_type='iptv', vlans=['600'], mvlan='', cvlan='')],
+                 lan_vlans=[]), 'vlan': 0},
     ]
     # Template nokia: baris VLAN, peta port, dan semua mode WAN.
     def nokia(serial, **extra):

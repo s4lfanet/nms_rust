@@ -83,6 +83,8 @@ pub struct Service {
     pub vlan_mode: String,
     pub vlan: i64,
     pub cvlan: i64,
+    /// Untag tanpa VLAN: port LAN tidak di-tag.
+    pub untagged: bool,
     pub mvlan: i64,
     pub wan_mode: String,
     pub wan_ip_mode: String,
@@ -148,14 +150,18 @@ fn service(
             Some(first) => vlan_id(first)?,
         },
     };
-    // Python memakai int() hanya untuk jenis yang memerlukannya.
+    let no_vlans = entry
+        .get("vlans")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    // Kosong = 0; MVLAN hanya dipakai IPTV.
     let mvlan = match entry.get("mvlan") {
-        Some(value) if kind == "iptv" => vlan_id(value)?,
+        Some(value) if kind == "iptv" && value.as_str() != Some("") => vlan_id(value)?,
         _ => 0,
     };
     let cvlan = match entry.get("cvlan") {
-        Some(value) => vlan_id(value)?,
-        None => 0,
+        Some(value) if value.as_str() != Some("") => vlan_id(value)?,
+        _ => 0,
     };
     let or = |key: &str, fallback: &str| {
         let value = text(entry, key, "")?;
@@ -170,6 +176,7 @@ fn service(
         return None;
     }
     Some(Service {
+        untagged: no_vlans && text(entry, "vlan_mode", "tag")? == "untag",
         vlan_mode: text(entry, "vlan_mode", "tag")?,
         wan_mode: text(entry, "wan_mode", "webpage")?,
         wan_ip_mode: text(entry, "wan_ip_mode", "PPPoE")?,

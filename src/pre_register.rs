@@ -150,7 +150,13 @@ fn parse(data: &Map<String, Value>) -> Option<Request> {
         kind = "ALL-EPON".into();
     }
     let tcont = text(data, "tcont_profile", 32)?;
-    let vlan = number(data, "vlan", 100).filter(|v| (1..=4094).contains(v))?;
+    let mut vlan = number(data, "vlan", 100)?;
+    // Wizard mengirim 0 bila service pertama untag; VLAN per service tetap
+    // diambil dari extra.services.
+    if vlan == 0 && many && !epon {
+        vlan = 100;
+    }
+    (1..=4094).contains(&vlan).then_some(())?;
     let template = if many {
         // Template GPON; EPON tetap di Python.
         if epon {
@@ -475,7 +481,7 @@ fn multi(s: &mut Session, m: &Multi, onu: &str, veip: bool) -> Result<(), String
         let profile = &service.vlan_profile;
         let ping = format!("wan-ip {n} ping-response enable traceroute-response enable");
         match kind {
-            "bridge" if !veip => {
+            "bridge" if !veip && !service.untagged => {
                 for port in 1..=4 {
                     s.optional(&format!(
                         "vlan port eth_0/{port} mode hybrid def-vlan {carried}"
@@ -541,7 +547,7 @@ fn multi(s: &mut Session, m: &Multi, onu: &str, veip: bool) -> Result<(), String
     // Port LAN: daftar eksplisit, atau mengikuti VLAN service (tanpa tr069).
     if m.lan_vlans.is_empty() {
         for (index, service) in m.services.iter().filter(|s| s.kind != "tr069").enumerate() {
-            if index < 4 && service.kind != "bridge" {
+            if index < 4 && service.kind != "bridge" && !service.untagged {
                 s.optional(&format!(
                     "vlan port eth_0/{} mode tag vlan {}",
                     index + 1,

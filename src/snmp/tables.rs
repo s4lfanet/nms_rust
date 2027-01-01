@@ -21,7 +21,7 @@ const PORT: &str =
     overage_rate, in_err_rate, out_err_rate, in_errors, out_errors, in_pps, out_pps, dom_rx_dbm,
     dom_tx_dbm, dom_rx_loss, sfp_info, counter_at FROM snmp_ports WHERE id = ?1";
 
-fn int(row: &Row, key: &str) -> i64 {
+pub(super) fn int(row: &Row, key: &str) -> i64 {
     row.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
@@ -29,18 +29,18 @@ fn float(row: &Row, key: &str) -> f64 {
     row.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn word<'a>(row: &'a Row, key: &str) -> &'a str {
+pub(super) fn word<'a>(row: &'a Row, key: &str) -> &'a str {
     row.get(key).map_or("", text)
 }
 
-fn iso(value: &Value) -> Value {
+pub(super) fn iso(value: &Value) -> Value {
     let mut row = Row::new();
     row.insert("at".into(), value.clone());
     utc(&mut row, "at", "+00:00");
     row.remove("at").unwrap_or_default()
 }
 
-fn rounded(value: f64, places: usize) -> f64 {
+pub(super) fn rounded(value: f64, places: usize) -> f64 {
     format!("{value:.places$}").parse().unwrap_or(0.0)
 }
 
@@ -178,20 +178,20 @@ pub fn summary(conn: &Connection) -> Sql<Value> {
 
 // ─── Penautan OLT ───
 
-struct Link {
-    id: Value,
-    olt: i64,
-    device: Value,
-    port: Value,
-    source: &'static str,
+pub(super) struct Link {
+    pub(super) id: Value,
+    pub(super) olt: i64,
+    pub(super) device: Value,
+    pub(super) port: Value,
+    pub(super) source: &'static str,
 }
 
-fn normal(text: &str) -> String {
+pub(super) fn normal(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
 /// snmp_topology.olt_links: manual dulu; OLT tanpa penautan dicari otomatis.
-fn links(conn: &Connection, olts: &[Row]) -> Sql<Vec<Link>> {
+pub(super) fn links(conn: &Connection, olts: &[Row]) -> Sql<Vec<Link>> {
     let mut out = Vec::new();
     if olts.is_empty() {
         return Ok(out);

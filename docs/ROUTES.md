@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-395 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+396 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -488,7 +488,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/reports/olt-sla.<fmt>` | ya |
 | GET | `/api/reports/poor-rx.<fmt>` | ya |
 
-## routes_snmp (25/40)
+## routes_snmp (26/40)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -531,7 +531,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/snmp/settings` | - |
 | GET | `/api/snmp/summary` | ya |
 | POST | `/api/snmp/test` | - |
-| GET | `/api/snmp/topology` | - |
+| GET | `/api/snmp/topology` | ya |
 
 ## routes_syslog (3/4)
 

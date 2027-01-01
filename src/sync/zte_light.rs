@@ -127,7 +127,7 @@ fn pon_position(pon: i64) -> (i64, i64) {
     (1, (pon - BOARD1_BASE).div_euclid(PON_INCREMENT))
 }
 
-fn onu_index(frame: i64, slot: i64, port: i64, onu: i64) -> i64 {
+pub(crate) fn onu_index(frame: i64, slot: i64, port: i64, onu: i64) -> i64 {
     if (0..100).contains(&onu) && (0..100).contains(&port) {
         frame * 100_000 + slot * 10_000 + port * 100 + onu
     } else {

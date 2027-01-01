@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-384 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+386 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,7 +159,7 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (57/59)
+## routes_ftth (58/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -173,7 +173,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/export` | ya |
 | GET | `/api/ftth/export.json` | ya |
 | GET | `/api/ftth/impact/<node_type>/<int:node_id>` | ya |
-| POST | `/api/ftth/import` | - |
+| POST | `/api/ftth/import` | ya |
 | GET | `/api/ftth/jc` | ya |
 | POST | `/api/ftth/jc` | ya |
 | DELETE | `/api/ftth/jc/<int:jc_id>` | ya |
@@ -223,7 +223,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
-## routes_genieacs (24/30)
+## routes_genieacs (25/30)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -233,7 +233,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/genieacs/bulk/jobs/<int:job_id>` | ya |
 | POST | `/api/genieacs/bulk/jobs/<int:job_id>/cancel` | - |
 | GET | `/api/genieacs/bulk/options` | ya |
-| POST | `/api/genieacs/bulk/preview` | - |
+| POST | `/api/genieacs/bulk/preview` | ya |
 | POST | `/api/genieacs/bulk/run` | - |
 | GET | `/api/genieacs/faults` | ya |
 | DELETE | `/api/genieacs/faults/<path:fault_id>` | ya |

@@ -47,6 +47,8 @@ pub enum GenieOp {
     /// GET /api/genieacs/bulk/jobs/<id> dan /bulk/options.
     BulkJob(i64),
     BulkOptions,
+    /// POST /api/genieacs/bulk/preview: hanya membaca basis data.
+    BulkPreview,
 }
 
 impl GenieOp {
@@ -70,6 +72,18 @@ fn number(text: &str) -> Option<i64> {
     digits.then(|| text.parse().ok()).flatten()
 }
 
+/// Nilai yang dianggap kosong oleh Python.
+fn blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(b) => !b,
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+    }
+}
+
 pub fn route(method: &str, path: &str) -> Option<GenieOp> {
     if method == "DELETE" {
         let raw = path.strip_prefix("/api/genieacs/faults/")?;
@@ -86,6 +100,9 @@ pub fn route(method: &str, path: &str) -> Option<GenieOp> {
     }
     if method != "POST" {
         return None;
+    }
+    if path == "/api/genieacs/bulk/preview" {
+        return Some(GenieOp::BulkPreview);
     }
     if path == "/api/genieacs/test" {
         return Some(GenieOp::Test);
@@ -630,7 +647,7 @@ fn task(op: &GenieOp, server: &Nbi, device: &str, data: &Map<String, Value>) -> 
             )
         }
         GenieOp::Test | GenieOp::DeleteFault(_) => None,
-        GenieOp::BulkJob(_) | GenieOp::BulkOptions => None,
+        GenieOp::BulkJob(_) | GenieOp::BulkOptions | GenieOp::BulkPreview => None,
         GenieOp::AddWan(_) | GenieOp::WanBind(_) => None,
     }
 }
@@ -755,6 +772,115 @@ fn bulk_options(conn: &Connection, server: Option<&Nbi>) -> Sql<Option<Reply>> {
     })))
 }
 
+/// `acs_bulk.preview`. Filter node FTTH atau tipe tak lazim → Python.
+fn bulk_preview(conn: &Connection, data: &Map<String, Value>) -> Sql<Option<Reply>> {
+    const MAX_TARGETS: usize = 500;
+    let empty = Map::new();
+    let filters = match data.get("filters") {
+        None | Some(Value::Null) => &empty,
+        Some(Value::Object(f)) => f,
+        Some(_) => return Ok(None),
+    };
+    let set = |name: &str| filters.get(name).filter(|v| !blank(v));
+    if set("node_type").is_some() && set("node_id").is_some() {
+        return Ok(None);
+    }
+    let whole = |v: &Value| match v {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => number(s),
+        _ => None,
+    };
+    let mut sql = String::from(
+        "SELECT o.id, o.name, o.olt_id, o.actual_type, o.onu_type, m.device_id, m.last_inform
+         FROM onus o JOIN genieacs_device_map m ON m.onu_id = o.id WHERE 1 = 1",
+    );
+    let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(ids) = set("onu_ids") {
+        let Some(ids) = ids
+            .as_array()
+            .and_then(|a| a.iter().map(whole).collect::<Option<Vec<_>>>())
+        else {
+            return Ok(None);
+        };
+        if ids.len() > 900 {
+            return Ok(None);
+        }
+        sql.push_str(&format!(
+            " AND o.id IN ({})",
+            vec!["?"; ids.len()].join(",")
+        ));
+        values.extend(ids.into_iter().map(Into::into));
+    }
+    if let Some(olt) = set("olt_id") {
+        let Some(olt) = whole(olt) else {
+            return Ok(None);
+        };
+        sql.push_str(" AND o.olt_id = ?");
+        values.push(olt.into());
+    }
+    if let Some(model) = set("model") {
+        let Some(model) = model.as_str() else {
+            return Ok(None);
+        };
+        sql.push_str(
+            " AND (o.actual_type = ? OR ((o.actual_type IS NULL OR o.actual_type = '')
+             AND o.onu_type = ?))",
+        );
+        values.extend([model.to_string().into(), model.to_string().into()]);
+    }
+    let status = match filters.get("status") {
+        None => Some("online"),
+        Some(v) if blank(v) => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(_) => return Ok(None),
+    };
+    if let Some(status) = status.filter(|s| *s != "all") {
+        sql.push_str(" AND o.status = ?");
+        values.push(status.to_string().into());
+    }
+    sql.push_str(" ORDER BY o.name");
+    let olts: std::collections::HashMap<i64, Value> =
+        crate::olt::rows(conn, "SELECT id, name FROM olts", [])?
+            .into_iter()
+            .filter_map(|r| Some((r.get("id")?.as_i64()?, r.get("name")?.clone())))
+            .collect();
+    let cutoff = db::timestamps(time::OffsetDateTime::now_utc() - time::Duration::hours(24)).0;
+    let found = crate::olt::rows(conn, &sql, rusqlite::params_from_iter(values))?;
+    let mut stale_count = 0;
+    let mut items = Vec::new();
+    for row in &found {
+        let cell = |name: &str| row.get(name).cloned().unwrap_or(Value::Null);
+        let inform = cell("last_inform");
+        let inform = inform.as_str().filter(|s| !s.is_empty());
+        let stale = inform.is_some_and(|s| s < cutoff.as_str());
+        stale_count += usize::from(stale);
+        if items.len() < 200 {
+            let actual = cell("actual_type");
+            let model = if blank(&actual) {
+                cell("onu_type")
+            } else {
+                actual
+            };
+            let olt = cell("olt_id")
+                .as_i64()
+                .and_then(|id| olts.get(&id).cloned());
+            let inform = inform.map(|s| {
+                let s = s.replacen(' ', "T", 1);
+                format!("{}Z", s.strip_suffix(".000000").unwrap_or(&s))
+            });
+            items.push(
+                json!({"onu_id": cell("id"), "name": cell("name"), "olt": olt,
+                "model": model, "device_id": cell("device_id"), "last_inform": inform,
+                "stale": stale}),
+            );
+        }
+    }
+    Ok(admin::ok(
+        json!({"success": true, "count": found.len(), "stale": stale_count,
+        "too_many": found.len() > MAX_TARGETS, "max": MAX_TARGETS, "items": items}),
+    ))
+}
+
 pub fn run(
     conn: &Connection,
     cfg: &Config,
@@ -767,6 +893,9 @@ pub fn run(
     }
     if let GenieOp::BulkJob(id) = op {
         return bulk_job(conn, *id);
+    }
+    if *op == GenieOp::BulkPreview {
+        return bulk_preview(conn, data);
     }
     let server = nbi(conn, cfg)?;
     if matches!(server, Server::Unsupported) {
@@ -781,7 +910,7 @@ pub fn run(
     }
     let onu = match op {
         GenieOp::Test => return Ok(test(server.as_ref())),
-        GenieOp::BulkJob(_) | GenieOp::BulkOptions => return Ok(None),
+        GenieOp::BulkJob(_) | GenieOp::BulkOptions | GenieOp::BulkPreview => return Ok(None),
         GenieOp::DeleteFault(id) => return Ok(delete_fault(server.as_ref(), id)),
         GenieOp::Reboot(onu)
         | GenieOp::Refresh(onu)

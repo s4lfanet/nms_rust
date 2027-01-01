@@ -6160,6 +6160,72 @@ def notify_tests(db, env):
     db.commit()
 
 
+def import_tests(db, env):
+    """Import CSV FTTH dan pratinjau bulk GenieACS: jawaban dan baris sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('ftth_pon_port', 'ftth_otb', 'ftth_odc', 'ftth_odp', 'ftth_odp_port')
+    marks = {t: db.execute(f'SELECT COALESCE(MAX(id), 0) FROM {t}').fetchone()[0] for t in tables}
+    text = '\r\n'.join((
+        '=== PON PORTS ===', 'id,olt,f,s,p,pon,otb,core,desc', '1,OLT A,1,2,3,gpon-olt_1/2/3,Imp OTB,,ket', '',
+        '=== OTB/ODF ===', 'h', '1,Imp OTB,,M,"Jl, A",-7.5,None,,"dua\nbaris"', '',
+        '=== ODC ===', 'h', '1,Imp ODC,M,L,,112.25,Imp OTB,2,16,1:8,', 'pendek,saja', '',
+        '=== ODP ===', 'h', '1,Imp ODP,M,L,-7,112,Imp ODC,3,4,1:4,d', '',
+        '=== ODP PORTS ===', 'h', f'1,{marks["ftth_odp"] + 1},9,,Budi,0812,x,x,drop', '2,abc,1,,a,b,c,d,e',
+        '3,0,1,,a,b,c,d,e')) + '\r\n'
+
+    def upload(port, field, content):
+        body = (f'--B\r\nContent-Disposition: form-data; name="{field}"; filename="a.csv"\r\n'
+                'Content-Type: text/csv\r\n\r\n').encode() + content + b'\r\n--B--\r\n'
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
+        conn.request('POST', '/api/ftth/import', body=body, headers={
+            'Cookie': cookie, 'X-Requested-With': 'x', 'Content-Type': 'multipart/form-data; boundary=B'})
+        res = conn.getresponse()
+        answer = res.read()
+        assert port == PY or res.headers.get('x-nms-engine') == 'rust', (res.status, answer[:300])
+        conn.close()
+        return res.status, json.loads(answer)
+
+    got = []
+    for port in (PY, RS):
+        answers = [upload(port, 'file', text.encode()), upload(port, 'lain', b'x')]
+        rows = {}
+        for table in tables:
+            names = [c[1] for c in db.execute(f'PRAGMA table_info({table})') if c[1] != 'created_at']
+            rows[table] = [tuple(r) for r in db.execute(
+                f'SELECT {", ".join(names)} FROM {table} WHERE id > ? ORDER BY id', (marks[table],))]
+        got.append((answers, rows))
+        for table in reversed(tables):
+            db.execute(f'DELETE FROM {table} WHERE id > ?', (marks[table],))
+        db.commit()
+    assert got[0] == got[1], got
+    assert got[1][0][0][1]['imported'] == {'pon_ports': 1, 'otbs': 1, 'odcs': 1, 'odps': 1, 'odp_ports': 1}, got[1][0]
+
+    onus = [r[0] for r in db.execute('SELECT id FROM onus ORDER BY id LIMIT 3')]
+    assert onus, 'perlu ONU uji'
+    mark = db.execute('SELECT COALESCE(MAX(id), 0) FROM genieacs_device_map').fetchone()[0]
+    for number, (onu, inform) in enumerate(zip(onus, ('2000-01-02 03:04:05.000000', '2999-01-02 03:04:05.120000', None))):
+        db.execute("INSERT INTO genieacs_device_map (onu_id, device_id, match_method, pinned, last_inform) "
+                   "VALUES (?, ?, 'serial', 0, ?)", (onu, f'uji-{number}', inform))
+    db.commit()
+    olt, model = db.execute('SELECT olt_id, COALESCE(NULLIF(actual_type, \'\'), onu_type) FROM onus WHERE id = ?',
+                            (onus[0],)).fetchone()
+    for body in ({}, {'filters': {}}, {'filters': {'status': 'all'}}, {'filters': {'status': ''}},
+                 {'filters': {'onu_ids': onus[:2], 'status': 'all'}}, {'filters': {'olt_id': str(olt), 'status': 'all'}},
+                 {'filters': {'model': model or 'x', 'status': 'all'}}, {'filters': {'status': 'offline'}}):
+        answers = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'POST', '/api/genieacs/bulk/preview', cookie, body,
+                                            {'X-Requested-With': 'x'})
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (body, status, data[:300])
+            answers.append((status, json.loads(data)))
+        assert answers[0] == answers[1], (body, answers)
+    db.execute('DELETE FROM genieacs_device_map WHERE id > ?', (mark,))
+    db.commit()
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6248,6 +6314,7 @@ def main():
         traffic_tests(db, env)
         upload_tests(db, env)
         notify_tests(db, env)
+        import_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

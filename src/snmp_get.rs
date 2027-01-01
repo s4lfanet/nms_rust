@@ -3,7 +3,7 @@
 use std::net::UdpSocket;
 use std::time::Duration;
 
-fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut out = vec![tag];
     match body.len() {
         n @ 0..=127 => out.push(n as u8),
@@ -14,7 +14,7 @@ fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
 }
 
 /// (tag, isi, sisa).
-fn take(data: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+pub(crate) fn take(data: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let (&tag, rest) = data.split_first()?;
     let (&first, mut rest) = rest.split_first()?;
     let mut length = first as usize;
@@ -29,7 +29,7 @@ fn take(data: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     (rest.len() >= length).then(|| (tag, &rest[..length], &rest[length..]))
 }
 
-fn number(body: &[u8]) -> u64 {
+pub(crate) fn number(body: &[u8]) -> u64 {
     body.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
 }
 
@@ -104,7 +104,7 @@ pub fn string(host: &str, port: u16, community: &str, oid: &str) -> Option<Strin
     (tag == 0x04).then(|| value.into_iter().map(char::from).collect())
 }
 
-fn encode(oid: &str) -> Option<Vec<u8>> {
+pub(crate) fn encode(oid: &str) -> Option<Vec<u8>> {
     let parts: Vec<u64> = oid
         .split('.')
         .map(|p| p.parse().ok())
@@ -164,7 +164,7 @@ fn next_answer(packet: &[u8], id: [u8; 4]) -> Option<Option<Bind>> {
 }
 
 /// Arc OID dari isi BER.
-fn arcs(body: &[u8]) -> Option<Vec<u64>> {
+pub(crate) fn arcs(body: &[u8]) -> Option<Vec<u64>> {
     let (&first, rest) = body.split_first()?;
     let mut out = vec![u64::from(first / 40), u64::from(first % 40)];
     let mut value = 0u64;

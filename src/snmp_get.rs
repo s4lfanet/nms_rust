@@ -228,3 +228,102 @@ pub fn walk(host: &str, port: u16, community: &str, oid: &str) -> Option<Vec<Ent
         current = next;
     }
 }
+
+/// Nilai GET SNMPv2c.
+#[derive(Debug, PartialEq)]
+pub enum Value {
+    Int(i128),
+    Bytes(Vec<u8>),
+    Oid(String),
+    /// noSuchObject/noSuchInstance/endOfMibView/Null, atau jenis lain.
+    Missing,
+}
+
+fn value(tag: u8, body: &[u8]) -> Value {
+    let unsigned = || {
+        body.iter()
+            .fold(0i128, |n, b| n.wrapping_shl(8) | i128::from(*b))
+    };
+    match tag {
+        0x02 => {
+            let sign = if body.first().is_some_and(|b| b & 0x80 != 0) {
+                -1
+            } else {
+                0
+            };
+            Value::Int(body.iter().fold(sign, |n, b| n << 8 | i128::from(*b)))
+        }
+        0x41 | 0x42 | 0x43 | 0x46 if body.len() <= 9 => Value::Int(unsigned()),
+        0x04 => Value::Bytes(body.to_vec()),
+        0x06 => arcs(body).map_or(Value::Missing, |a| {
+            let parts: Vec<String> = a.iter().map(u64::to_string).collect();
+            Value::Oid(parts.join("."))
+        }),
+        _ => Value::Missing,
+    }
+}
+
+/// Satu GET SNMPv2c untuk beberapa OID (≤10), tanpa pengulangan. `None` = tidak
+/// terjawab, galat, atau jawabannya tidak cocok.
+pub fn get_v2(
+    host: &str,
+    port: u16,
+    community: &str,
+    oids: &[&str],
+    wait: Duration,
+) -> Option<Vec<Value>> {
+    let wanted: Vec<Vec<u8>> = oids.iter().map(|o| encode(o)).collect::<Option<_>>()?;
+    let mut id = [0; 4];
+    getrandom::getrandom(&mut id).ok()?;
+    id[0] = id[0] & 0x3f | 0x40;
+    let binds: Vec<u8> = wanted
+        .iter()
+        .flat_map(|o| tlv(0x30, &[tlv(0x06, o), tlv(0x05, &[])].concat()))
+        .collect();
+    let pdu = [
+        tlv(0x02, &id),
+        tlv(0x02, &[0]),
+        tlv(0x02, &[0]),
+        tlv(0x30, &binds),
+    ]
+    .concat();
+    let body = [
+        tlv(0x02, &[1]),
+        tlv(0x04, community.as_bytes()),
+        tlv(0xa0, &pdu),
+    ]
+    .concat();
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect((host, port)).ok()?;
+    socket.set_read_timeout(Some(wait)).ok()?;
+    socket.send(&tlv(0x30, &body)).ok()?;
+    let mut buffer = [0; 8192];
+    let size = socket.recv(&mut buffer).ok()?;
+    values(&buffer[..size], id, &wanted)
+}
+
+fn values(packet: &[u8], id: [u8; 4], wanted: &[Vec<u8>]) -> Option<Vec<Value>> {
+    let (_, message, _) = take(packet)?;
+    let (_, _, rest) = take(message)?; // versi
+    let (_, _, rest) = take(rest)?; // community
+    let (tag, pdu, _) = take(rest)?;
+    let (_, got, rest) = take(pdu)?;
+    let (_, status, rest) = take(rest)?;
+    let (_, _, rest) = take(rest)?;
+    if tag != 0xa2 || number(got) != number(&id) || number(status) != 0 {
+        return None;
+    }
+    let (_, mut list, _) = take(rest)?;
+    let mut out = Vec::new();
+    for oid in wanted {
+        let (_, bind, next) = take(list)?;
+        let (_, name, rest) = take(bind)?;
+        if name != oid.as_slice() {
+            return None;
+        }
+        let (tag, body, _) = take(rest)?;
+        out.push(value(tag, body));
+        list = next;
+    }
+    Some(out)
+}

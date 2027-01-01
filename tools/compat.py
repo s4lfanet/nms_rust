@@ -6659,6 +6659,166 @@ def backup_create_tests(db, env):
     print(f'OK sama buat backup database ({len(got[0][2])} berkas lama disimpan)')
 
 
+def snmp_live_tests(db, env, source):
+    """Uji SNMP v2c dan counter port Live terhadap agen tiruan: jawaban sama dengan Python."""
+    import socket
+    import time
+    import threading
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    secret = '-'.join(('komunitas', 'uji'))
+    mib = {}
+
+    def tlv(tag, body):
+        n = len(body)
+        head = bytes([n]) if n < 128 else bytes([0x82, n >> 8, n & 255])
+        return bytes([tag]) + head + body
+
+    def take(d):
+        tag, n, i = d[0], d[1], 2
+        if n & 0x80:
+            count = n & 0x7f
+            n = int.from_bytes(d[2:2 + count], 'big')
+            i = 2 + count
+        return tag, d[i:i + n], d[i + n:]
+
+    def arcs(body):
+        out, v = [body[0] // 40, body[0] % 40], 0
+        for b in body[1:]:
+            v = v << 7 | (b & 0x7f)
+            if not b & 0x80:
+                out.append(v)
+                v = 0
+        return '.'.join(map(str, out))
+
+    def encode_oid(text):
+        parts = [int(x) for x in text.split('.')]
+        out = bytearray([parts[0] * 40 + parts[1]])
+        for p in parts[2:]:
+            chunk = [p & 0x7f]
+            p >>= 7
+            while p:
+                chunk.append(p & 0x7f | 0x80)
+                p >>= 7
+            out += bytes(reversed(chunk))
+        return bytes(out)
+
+    def encode(v):
+        if isinstance(v, bytes):
+            return tlv(0x04, v)
+        if isinstance(v, str):
+            return tlv(0x06, encode_oid(v))
+        tag, n = v
+        return tlv(tag, n.to_bytes(n.bit_length() // 8 + 1, 'big'))
+
+    agent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    agent.bind(('127.0.0.1', 0))
+
+    def serve():
+        while True:
+            try:
+                packet, peer = agent.recvfrom(4096)
+            except OSError:
+                return
+            _, message, _ = take(packet)
+            _, version, rest = take(message)
+            _, community, rest = take(rest)
+            if community.decode() != secret:
+                continue
+            _, pdu, _ = take(rest)
+            _, rid, rest = take(pdu)
+            _, _, rest = take(rest)
+            _, _, rest = take(rest)
+            _, binds, _ = take(rest)
+            out = b''
+            while binds:
+                _, bind, binds = take(binds)
+                _, oid, _ = take(bind)
+                value = mib.get(arcs(oid))
+                out += tlv(0x30, tlv(0x06, oid) + (tlv(0x80, b'') if value is None else encode(value)))
+            reply = tlv(0x02, rid) + tlv(0x02, b'\x00') + tlv(0x02, b'\x00') + tlv(0x30, out)
+            agent.sendto(tlv(0x30, tlv(0x02, version) + tlv(0x04, community) + tlv(0xa2, reply)), peer)
+
+    threading.Thread(target=serve, daemon=True).start()
+    port = agent.getsockname()[1]
+    encrypted = subprocess.run(
+        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\n"
+         f"with app.app_context(): print('HASIL=' + encrypt_field({secret!r}))"],
+        cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
+    tables = ('snmp_devices', 'snmp_ports')
+    before = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+    add('snmp_devices', id=9501, name='Rt', host='127.0.0.1', port=port, snmp_version='2c',
+        community=encrypted, enabled=1)
+    for pid, index in ((9551, 3), (9552, 7), (9553, 9)):
+        add('snmp_ports', id=pid, device_id=9501, if_index=index, name=f'p{index}', speed_mbps=1000, deleted=0)
+    db.commit()
+    base, x = '1.3.6.1.2.1.2.2.1', '1.3.6.1.2.1.31.1.1.1'
+    mib.update({f'{x}.6.3': (0x46, 2 ** 63 + 5), f'{x}.10.3': (0x46, 12345678901), f'{x}.7.3': (0x46, 0),
+                f'{x}.11.3': (0x46, 200), f'{base}.8.3': (0x02, 1), f'{base}.14.3': (0x41, 4294967295),
+                f'{base}.10.7': (0x41, 111), f'{base}.16.7': (0x41, 222), f'{base}.11.7': (0x41, 3),
+                f'{base}.8.7': (0x02, 2)})
+
+    def system(descr, oid, name=b'router-uji'):
+        mib.update({'1.3.6.1.2.1.1.5.0': name, '1.3.6.1.2.1.1.1.0': descr, '1.3.6.1.2.1.1.2.0': oid})
+
+    def both(method, path, body=None, native=True):
+        out = []
+        for p in (PY, RS):
+            if p == RS and not native and path.endswith('/live'):
+                time.sleep(1.1)  # diteruskan ke Python yang sama: lewati pembatasnya
+            status, headers, data = request(p, method, path, cookie, body,
+                                            {'X-Requested-With': 'x'} if method != 'GET' else None)
+            answer = json.loads(data)
+            answer.pop('ts', None)
+            answer.pop('ms', None)
+            if p == RS and native:
+                assert headers.get('x-nms-engine') == 'rust', (path, body, answer)
+            out.append((status, answer))
+        assert out[0] == out[1], (path, body, out)
+        return out[1]
+
+    for pid in (9551, 9552):
+        status, answer = both('GET', f'/api/snmp/ports/{pid}/live')
+        assert status == 200, answer
+    assert both('GET', '/api/snmp/ports/9551/live')[0] == 429
+    both('GET', '/api/snmp/ports/9553/live', native=False)
+    both('GET', '/api/snmp/ports/4040/live', native=False)
+    count = 5
+    for descr, oid in ((b'RouterOS CCR1072', '1.3.6.1.4.1.14988.1'), (b'Linux host 5.15 x', '1.3.6.1.4.1.9999'),
+                       (b'Cisco IOS Software, Version 15.1', '1.3.6.1.4.1.9.1'),
+                       (b'ZXA10 C320 \x00 V2.1 ' + b'p' * 400, '1.3.6.1.4.1.3902.1012'),
+                       (b'Hardware: Windows', '1.3.6.1.4.1.311.1'), (b'', '1.3.6.1.4.1.5875.800')):
+        system(descr, oid)
+        assert both('POST', '/api/snmp/test', {'device_id': 9501})[1]['ok'] is True
+        both('POST', '/api/snmp/test', {'host': '127.0.0.1', 'port': port, 'community': f' {secret} '})
+        count += 2
+    both('POST', '/api/snmp/test', {'device_id': 9501, 'port': str(port), 'snmp_version': '2c'})
+    both('POST', '/api/snmp/test', {'host': '', 'community': secret}, native=False)
+    both('POST', '/api/snmp/test', {'host': '127.0.0.1', 'port': port, 'community': 'salah'}, native=False)
+    both('POST', '/api/snmp/test', {'host': '127.0.0.1', 'port': 70000}, native=False)
+    mib.clear()
+    both('POST', '/api/snmp/test', {'device_id': 9501}, native=False)
+    agent.close()
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama uji SNMP dan port live ({count + 5} permintaan)')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6755,6 +6915,7 @@ def main():
         topology_tests(db)
         acs_tag_tests(db)
         backup_create_tests(db, env)
+        snmp_live_tests(db, env, source)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

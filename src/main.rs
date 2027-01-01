@@ -68,6 +68,7 @@ mod settings_read;
 mod settings_write;
 mod snmp;
 mod snmp_get;
+mod snmp_live;
 mod snmp_read;
 mod snmp_report;
 mod spa;

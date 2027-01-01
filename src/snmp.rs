@@ -13,6 +13,7 @@ type Row = Map<String, Value>;
 
 mod search;
 mod tables;
+mod topology;
 pub mod write;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -25,6 +26,8 @@ pub enum SnmpPage {
     Maintenance(i64),
     Summary,
     OltLinks,
+    /// Saring menurut jalur perangkat.
+    Topology(Option<i64>),
     Tables(i64),
     Port(i64),
     Search(String),
@@ -43,6 +46,14 @@ pub fn page(path: &str, query: Option<&str>) -> Option<SnmpPage> {
         ["devices"] => SnmpPage::Devices,
         ["summary"] => SnmpPage::Summary,
         ["olt-links"] => SnmpPage::OltLinks,
+        ["topology"] => {
+            let found = form_urlencoded::parse(query.unwrap_or("").as_bytes())
+                .find(|(k, _)| k == "device_id");
+            SnmpPage::Topology(match found {
+                Some((_, v)) => Some(number(&v)?),
+                None => None,
+            })
+        }
         ["search"] => {
             let found =
                 form_urlencoded::parse(query.unwrap_or("").as_bytes()).find(|(k, _)| k == "q");
@@ -427,6 +438,7 @@ pub fn render(
         SnmpPage::Summary => ok(tables::summary(conn)?),
         SnmpPage::Search(q) => search::search(conn, q)?.and_then(ok),
         SnmpPage::OltLinks => ok(tables::olt_links(conn)?),
+        SnmpPage::Topology(id) => ok(topology::build(conn, *id, now)?),
         SnmpPage::Tables(id) => tables::tables(conn, *id)?.and_then(ok),
         SnmpPage::Port(id) => tables::port_detail(conn, *id)?.and_then(ok),
         SnmpPage::Device(id) => detail(conn, cfg, *id, manage)?,

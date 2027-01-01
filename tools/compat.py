@@ -6472,6 +6472,86 @@ def acs_remote_tests(db, env, source):
     web.shutdown()
 
 
+def topology_tests(db):
+    """Peta topologi: node, garis, jalur, dan penanda sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('snmp_devices', 'snmp_ports', 'snmp_arp', 'snmp_fdb', 'snmp_neighbors', 'snmp_olt_links',
+              'snmp_sensor_rules', 'snmp_maintenance', 'olts')
+    before = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    db.execute('PRAGMA foreign_keys = OFF')
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+    now = '2026-03-04 05:06:07.000000'
+    for i, extra in enumerate((dict(name='Core', host='10.7.0.1', status='up', enabled=1, vendor='mikrotik'),
+                               dict(name='Dist', host='10.7.0.2', status='down', enabled=1, parent_id=9601),
+                               dict(name='Akses', host='10.7.0.3', status='up', enabled=0),
+                               dict(name='Sendiri', host='10.7.0.4', status='up', enabled=1),
+                               dict(name='Anak', host='10.7.0.5', status='up', enabled=1, parent_id=9604),
+                               dict(name='Lepas', host='10.7.0.6', status='up', enabled=1)), 9601):
+        add('snmp_devices', id=i, **extra)
+    add('snmp_ports', id=9701, device_id=9601, if_index=1, name='sfp1', alias='ke dist', speed_mbps=1000,
+        in_bps=123456789, out_bps=5, oper_status='up')
+    add('snmp_ports', id=9702, device_id=9602, if_index=2, name='ether2', speed_mbps=0, oper_status='down')
+    add('snmp_ports', id=9703, device_id=9602, if_index=3, name='ether3', speed_mbps=10000, in_bps=1,
+        out_bps=2500000000, oper_status='up')
+    nb = lambda i, dev, **kw: add('snmp_neighbors', id=i, device_id=dev, first_seen=now, last_seen=now, **kw)
+    nb(1, 9601, protocol='lldp', local_if_index=1, port_id=9701, remote_name='Dist', remote_device_id=9602,
+       remote_port_id=9702, remote_port='ether2')
+    nb(2, 9602, protocol='mndp', local_if_index=2, port_id=9702, remote_name='Core', remote_device_id=9601,
+       remote_port_id=9701)
+    nb(3, 9602, protocol='cdp', local_if_index=2, port_id=9702, remote_name='Core', remote_device_id=9601,
+       remote_port='sfp1')
+    nb(4, 9602, protocol='lldp', local_if_index=3, port_id=9703, remote_name='  Tetangga ',
+       remote_chassis='aa:bb:cc:dd:ee:01', remote_port='ge-0', remote_ip='10.7.9.9', remote_platform='X 1')
+    nb(5, 9603, protocol='lldp', local_if_index=None, remote_name='', remote_chassis='',
+       remote_ip='10.7.9.10', remote_port_descr='uplink')
+    nb(6, 9999, protocol='lldp', local_if_index=1, remote_name='hantu')
+    olts = [row[0] for row in db.execute('SELECT id FROM olts')]
+    for i, (oid, online, ip) in enumerate(((9801, 1, '10.8.0.1'), (9802, 0, '10.8.0.2'), (9803, 1, '10.8.0.3'))):
+        add('olts', id=oid, name=f'OLT {i}', ip_address=ip, is_online=online, vendor='zte',
+            model='C320' if i else None, online_onu=3, total_onu=None)
+    add('snmp_olt_links', id=9901, olt_id=9801, device_id=9601, port_id=9701)
+    add('snmp_olt_links', id=9902, olt_id=9801, device_id=9602, port_id=None)
+    add('snmp_olt_links', id=9903, olt_id=9802, device_id=4040, port_id=None)
+    add('snmp_arp', id=1, device_id=9601, ip='10.8.0.3', mac='AA:00:00:00:00:03', last_seen=now)
+    add('snmp_fdb', id=1, device_id=9604, port_id=9702, if_index=2, mac='aa:00:00:00:00:03',
+        first_seen=now, last_seen=now)
+    for i, (dev, kind, on) in enumerate(((9601, 'warning', 1), (9601, 'down', 1), (9601, 'down', 0),
+                                         (9602, 'ok', 1)), 1):
+        add('snmp_sensor_rules', id=i, device_id=dev, status=kind, enabled=on, name='r', metric='cpu:cpu')
+    add('snmp_maintenance', id=1, device_id=9602, start_time='2000-01-01 00:00:00.000000',
+        end_time='2999-01-01 00:00:00.000000')
+    db.commit()
+    paths = ['/api/snmp/topology'] + [f'/api/snmp/topology?device_id={i}' for i in (0, 9601, 9604, 9606, 12345)]
+    size = 0
+    for path in paths:
+        a = request(PY, 'GET', path, cookie)
+        b = request(RS, 'GET', path, cookie)
+        assert b[1].get('x-nms-engine') == 'rust', (path, b[0], b[2][:500])
+        x, y = json.loads(a[2]), json.loads(b[2])
+        assert a[0] == b[0] == 200 and x == y, (path, json.dumps(x, sort_keys=True)[:900],
+                                                json.dumps(y, sort_keys=True)[:900])
+        size += len(x['nodes']) + len(x['links'])
+    assert size > 30, size
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama topologi SNMP ({len(paths)} permintaan)')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6565,6 +6645,7 @@ def main():
         mt_security_tests(db, env)
         spa_tests(env)
         acs_remote_tests(db, env, source)
+        topology_tests(db)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

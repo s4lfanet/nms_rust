@@ -95,14 +95,14 @@ fn config_value(conn: &Connection, key: &str) -> Sql<String> {
 
 // ─── Info IP (ip_info.cached, tanpa jaringan) ───
 
-enum Scope {
+pub(crate) enum Scope {
     Public,
     Local(&'static str),
     Invalid,
 }
 
 /// None = klasifikasi Python tidak pasti di sini.
-fn scope(ip: &str) -> Option<Scope> {
+pub(crate) fn scope(ip: &str) -> Option<Scope> {
     let Ok(address) = ip.parse::<IpAddr>() else {
         return (!ip.contains('%')).then_some(Scope::Invalid);
     };
@@ -130,7 +130,7 @@ fn scope(ip: &str) -> Option<Scope> {
 }
 
 /// (provider, has_token)
-fn lookup_config(conn: &Connection, cfg: &Config) -> Sql<(String, bool)> {
+pub(crate) fn lookup_config(conn: &Connection, cfg: &Config) -> Sql<(String, bool)> {
     let token = olt::decrypt(cfg, &config_value(conn, "ip_lookup_token")?);
     let has_token = !token.is_empty();
     let mut provider = config_value(conn, "ip_lookup_provider")?;
@@ -144,7 +144,7 @@ fn lookup_config(conn: &Connection, cfg: &Config) -> Sql<(String, bool)> {
 }
 
 /// None = Python perlu memulai pencarian di latar.
-fn ip_infos(conn: &Connection, ips: &[String], active: bool) -> Sql<Option<Row>> {
+pub(crate) fn ip_infos(conn: &Connection, ips: &[String], active: bool) -> Sql<Option<Row>> {
     let mut out = Row::new();
     let now = OffsetDateTime::now_utc();
     let ok = db::timestamps(now - Duration::days(30)).0;

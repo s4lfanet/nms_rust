@@ -42,6 +42,7 @@ pub enum MiscPage {
     GenieFaults,
     GenieTasks(i64),
     GenieParams(i64),
+    MtSecurity(Option<String>),
     GenieStale(Option<i64>),
     SyncLogs(i64, usize),
 }
@@ -124,6 +125,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
+        ["mikrotik", "security"] => MiscPage::MtSecurity(query.map(String::from)),
         ["mikrotik", "mac-match"] => MiscPage::MacMatch(query.map(String::from)),
         ["ip-lookup", "settings"] => MiscPage::IpLookup,
         ["olt-models"] => MiscPage::OltModels,
@@ -550,6 +552,7 @@ pub fn render(
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
         | MiscPage::MtBlocked
+        | MiscPage::MtSecurity(_)
         | MiscPage::Syslog(_)
         | MiscPage::Rack(_)
         | MiscPage::MacMatch(_) => "settings_ip_olts",
@@ -610,6 +613,12 @@ pub fn render(
         },
         MiscPage::GenieParams(onu) => {
             return crate::genieacs::params::detail(conn, cfg, *onu);
+        }
+        MiscPage::MtSecurity(query) => {
+            match crate::mt_security::summary(conn, cfg, query.as_deref(), now)? {
+                Some(body) => body,
+                None => return Ok(None),
+            }
         }
         MiscPage::WaRead(path) => match crate::wa::read(path) {
             Some(body) => body,

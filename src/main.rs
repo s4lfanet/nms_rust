@@ -69,6 +69,7 @@ mod snmp;
 mod snmp_get;
 mod snmp_read;
 mod snmp_report;
+mod spa;
 mod syslog;
 mod telnet;
 mod trace;
@@ -223,6 +224,9 @@ async fn handle(
             }
             req = Request::from_parts(parts, Body::from(bytes));
         }
+    }
+    if let Some(res) = spa::handle(&app.cfg.dist, req.method(), req.uri().path(), req.headers()) {
+        return res;
     }
     proxy::forward(&app.client, &app.cfg.backend, ip, req).await
 }

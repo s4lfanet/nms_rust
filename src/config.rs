@@ -26,6 +26,8 @@ pub struct Config {
     /// Folder `instance` Flask (foto OLT). Di server NMS sama dengan data_dir/instance.
     pub instance: PathBuf,
     pub cookie_secure: bool,
+    /// Hasil build frontend (NMS_FRONTEND_DIST). Di server NMS: data_dir/../frontend/dist.
+    pub dist: PathBuf,
     pub cookie_samesite: String,
     /// Dengan Redis, hitungan percobaan login dipegang Python.
     pub redis: bool,
@@ -59,6 +61,10 @@ impl Config {
         };
         let listen = get("NMS_RUST_LISTEN").unwrap_or_else(|| "127.0.0.1:5080".into());
         Ok(Config {
+            dist: get("NMS_FRONTEND_DIST").map_or_else(
+                || data_dir.parent().unwrap_or(&data_dir).join("frontend/dist"),
+                PathBuf::from,
+            ),
             assets: get("NMS_STATIC_DIR").map_or_else(|| data_dir.join("static"), PathBuf::from),
             sync_log: get("SYNC_LOG_PATH")
                 .map_or_else(|| "/var/log/salfanet-sync.log".into(), PathBuf::from),

@@ -6,5 +6,6 @@ pub mod config;
 pub mod epon;
 pub mod probe;
 pub mod save;
+pub mod uplink;
 pub mod walk;
 pub mod zte_light;

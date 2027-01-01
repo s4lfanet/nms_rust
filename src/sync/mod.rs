@@ -3,4 +3,5 @@
 #![allow(dead_code)]
 
 pub mod save;
+pub mod walk;
 pub mod zte_light;

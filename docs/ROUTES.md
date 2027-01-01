@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-390 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+395 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -44,7 +44,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/onu/<int:onu_id>/acs/config` | - |
 | POST | `/api/onu/<int:onu_id>/acs/tasks/<int:task_id>/cancel` | - |
 
-## routes_acs_admin (7/15)
+## routes_acs_admin (12/15)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -53,13 +53,13 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/acs/devices/<int:device_id>/cr` | ya |
 | PUT | `/api/acs/devices/<int:device_id>/label` | ya |
 | PUT | `/api/acs/devices/<int:device_id>/tags` | - |
-| GET | `/api/acs/enrolment` | - |
-| POST | `/api/acs/enrolment/<action>` | - |
+| GET | `/api/acs/enrolment` | ya |
+| POST | `/api/acs/enrolment/<action>` | ya |
 | GET | `/api/acs/faults` | ya |
 | POST | `/api/acs/faults/ack` | ya |
-| GET | `/api/acs/overview` | - |
-| GET | `/api/acs/settings` | - |
-| PUT | `/api/acs/settings` | - |
+| GET | `/api/acs/overview` | ya |
+| GET | `/api/acs/settings` | ya |
+| PUT | `/api/acs/settings` | ya |
 | GET | `/api/acs/tags` | ya |
 | POST | `/api/acs/tags/bulk` | - |
 | GET | `/api/acs/tasks` | ya |

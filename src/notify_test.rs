@@ -43,11 +43,11 @@ pub fn route(method: &str, path: &str) -> Option<NotifyOp> {
 }
 
 #[derive(Debug, PartialEq)]
-struct Request {
-    method: &'static str,
-    url: String,
-    headers: Vec<(&'static str, String)>,
-    body: Vec<u8>,
+pub(crate) struct Request {
+    pub(crate) method: &'static str,
+    pub(crate) url: String,
+    pub(crate) headers: Vec<(&'static str, String)>,
+    pub(crate) body: Vec<u8>,
 }
 
 fn normalize(phone: &str) -> String {
@@ -359,7 +359,7 @@ fn request(
     }
 }
 
-enum Sent {
+pub(crate) enum Sent {
     /// Belum ada yang dikirim.
     Never,
     Failed(String),
@@ -381,7 +381,7 @@ fn target(url: &str) -> Option<(bool, String, u16, String)> {
 }
 
 /// Satu pertukaran HTTP/1.1; `redirect` berisi alamat lanjutan bila 301/302/303.
-fn exchange(req: &Request, redirect: &mut Option<String>) -> Sent {
+pub(crate) fn exchange(req: &Request, redirect: &mut Option<String>) -> Sent {
     let Some((secure, host, port, path)) = target(&req.url) else {
         return Sent::Never;
     };

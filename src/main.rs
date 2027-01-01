@@ -2,6 +2,7 @@
 //! diteruskan ke NMS Python.
 
 mod acs;
+mod acs_remote;
 mod actions;
 mod admin;
 mod alerts;

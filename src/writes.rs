@@ -6,7 +6,7 @@
 //! belum ada yang tersimpan, jadi pesan penolakannya tetap dari Python.
 
 use crate::{
-    acs,
+    acs, acs_remote,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
     db, dd, extras, field, files, ftth_write, genieacs, notify_test, olt, olt_admin, olt_cmd,
@@ -45,6 +45,7 @@ pub enum Write {
     Files(files::Files),
     Genie(genieacs::GenieOp),
     Wa(wa::WaOp),
+    AcsRemote(acs_remote::AcsOp),
     Notify(notify_test::NotifyOp),
     Olt(olt_admin::OltOp),
     TestOlt(Option<i64>),
@@ -125,6 +126,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .or_else(|| files::route(method, path).map(Files))
             .or_else(|| genieacs::route(method.as_str(), path).map(Genie))
             .or_else(|| wa::route(method.as_str(), path).map(Wa))
+            .or_else(|| acs_remote::route(method.as_str(), path).map(AcsRemote))
             .or_else(|| notify_test::route(method.as_str(), path).map(Notify))
             .or_else(|| olt_admin::route(method.as_str(), path).map(Olt))
             .or_else(|| vps_routes::route(method.as_str(), path).map(Vps))
@@ -192,6 +194,7 @@ pub async fn handle(
             Write::Files(write) => files::run(conn, &cfg, me, write, &data),
             Write::Genie(op) => genieacs::run(conn, &cfg, me, &op, &data),
             Write::Wa(op) => wa::run(conn, me, op),
+            Write::AcsRemote(op) => acs_remote::run(conn, &cfg, me, op, &data),
             Write::Notify(op) => notify_test::run(conn, &cfg, me, op, &data),
             Write::OnuStatus(onu) => onu_status::get_status(conn, &cfg, me, onu),
             Write::ScanOnu => onu_scan::run(conn, &cfg, me, &data),
@@ -655,7 +658,7 @@ fn run(
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) | Notify(_) => return Ok(None),
+        | Settings(_) | Snmp(_) | Notify(_) | AcsRemote(_) => return Ok(None),
     };
     if !me.has(permission) {
         return Ok(None);
@@ -835,6 +838,6 @@ fn run(
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) | Notify(_) => None,
+        | Settings(_) | Snmp(_) | Notify(_) | AcsRemote(_) => None,
     })
 }

@@ -219,6 +219,29 @@ fn default(column: &Column) -> Cell {
     }
 }
 
+/// Nilai bawaan kolom (bawaan ORM Python) untuk baris hasil import.
+pub(crate) fn node_defaults(kind: &str) -> Vec<(&'static str, Cell)> {
+    let mut values: Vec<(&str, Cell)> = Vec::new();
+    if kind == "odp_port" {
+        values.extend([
+            ("status", Cell::Text("available".into())),
+            ("customer_name", Cell::Text(String::new())),
+            ("customer_phone", Cell::Text(String::new())),
+            ("description", Cell::Text(String::new())),
+            ("feed_source", Cell::Text("direct".into())),
+            ("cable_attenuation_per_km", Cell::Real(0.35)),
+        ]);
+    } else if let Some(node) = node(kind) {
+        values.extend(columns(node).iter().map(|c| (c.0, default(c))));
+        for name in ["cable_label", "cable_type", "cable_route"] {
+            values.push((name, Cell::Text(String::new())));
+        }
+        values.push(("node_status", Cell::Text("active".into())));
+    }
+    values.push(("created_at", Cell::Text(db::now_stored())));
+    values
+}
+
 // ─── _apply_field_info ───
 
 fn iso_date(text: &str) -> Option<String> {
@@ -301,7 +324,7 @@ fn set(conn: &Connection, table: &str, id: i64, column: &str, value: &Cell) -> S
     )
 }
 
-fn insert(conn: &Connection, table: &str, values: &[(&str, Cell)]) -> Sql<i64> {
+pub(crate) fn insert(conn: &Connection, table: &str, values: &[(&str, Cell)]) -> Sql<i64> {
     let names: Vec<&str> = values.iter().map(|(n, _)| *n).collect();
     let marks: Vec<String> = (1..=values.len()).map(|i| format!("?{i}")).collect();
     conn.execute(

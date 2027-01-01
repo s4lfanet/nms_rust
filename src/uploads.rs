@@ -5,6 +5,7 @@ use crate::admin::{self, Me, Note, Reply};
 use crate::config::Config;
 use crate::db;
 use crate::ftth::export::photo_name;
+use crate::ftth_import;
 use crate::olt::{self, rows};
 use crate::App;
 use axum::{
@@ -31,6 +32,7 @@ pub enum Upload {
     Ftth(&'static str, i64),
     Incident(i64),
     Archive,
+    FtthImport,
 }
 
 pub fn route(method: &Method, path: &str) -> Option<Upload> {
@@ -50,6 +52,7 @@ pub fn route(method: &Method, path: &str) -> Option<Upload> {
         }
         ["incidents", id, "photos"] => Upload::Incident(number(id)?),
         ["action-logs", "archive"] => Upload::Archive,
+        ["ftth", "import"] => Upload::FtthImport,
         _ => return None,
     })
 }
@@ -58,6 +61,8 @@ pub fn route(method: &Method, path: &str) -> Option<Upload> {
 struct Form {
     /// (nama berkas, isi) dari kolom `photo`.
     photo: Option<(String, Vec<u8>)>,
+    /// Isi kolom `file` (import CSV).
+    file: Option<Vec<u8>>,
     note: Option<String>,
 }
 
@@ -74,6 +79,9 @@ async fn form(headers: &HeaderMap, body: &Bytes) -> Option<Form> {
         match (name.as_str(), file) {
             ("photo", Some(file)) if !file.is_empty() && out.photo.is_none() => {
                 out.photo = Some((file, part.bytes().await.ok()?.to_vec()));
+            }
+            ("file", Some(file)) if !file.is_empty() && out.file.is_none() => {
+                out.file = Some(part.bytes().await.ok()?.to_vec());
             }
             ("note", None) if out.note.is_none() => out.note = part.text().await.ok(),
             _ => {}
@@ -368,6 +376,11 @@ pub async fn handle(
             Upload::Ftth(kind, id) => ftth(conn, &cfg, kind, id, form),
             Upload::Incident(id) => incident(conn, &cfg, me, id, form),
             Upload::Archive => Ok(None),
+            Upload::FtthImport if !me.has("settings_ip_olts") => Ok(None),
+            Upload::FtthImport => match form.file {
+                Some(data) => ftth_import::run(conn, &data),
+                None => Ok(fail(StatusCode::BAD_REQUEST, "No file uploaded")),
+            },
         },
     )
     .await

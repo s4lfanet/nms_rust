@@ -19,6 +19,7 @@ mod field;
 mod files;
 mod flow;
 mod ftth;
+mod ftth_import;
 mod ftth_write;
 mod genieacs;
 mod insight;

@@ -95,3 +95,15 @@ sudo bash install-vps.sh
 - Jangan pakai halaman System Update: ia mengembalikan Nginx ke Python. Bila sudah
   terlanjur, jalankan `sudo bash install-vps.sh --rust`.
 - Menghapus semuanya (termasuk database): `sudo bash install-vps.sh --uninstall`.
+
+## Uji sync OLT (baca saja)
+
+Membaca OLT ZTE C320 lewat SNMP memakai kode Rust, lalu membandingkannya dengan database. Tidak menulis apa pun; community tidak dicetak. Beban ke OLT setara satu light sync.
+
+```bash
+cd /tmp
+sudo -u salfanet NMS_DATA_DIR=/opt/salfanet-nms/backend salfanet-nms-rust --uji-sync        # daftar OLT
+sudo -u salfanet NMS_DATA_DIR=/opt/salfanet-nms/backend salfanet-nms-rust --uji-sync 1      # uji OLT id 1
+```
+
+Jalankan sebagai user aplikasi (`salfanet`), bukan root.

@@ -1,7 +1,8 @@
-//! Port sync OLT, bertahap. Belum dipasang ke rute mana pun: sync masih
-//! dikerjakan Python.
+//! Port sync OLT, bertahap. Baru dipakai `--uji-sync` (baca saja); sync
+//! yang berjalan masih dikerjakan Python.
 #![allow(dead_code)]
 
+pub mod probe;
 pub mod save;
 pub mod walk;
 pub mod zte_light;

@@ -6268,6 +6268,69 @@ def import_tests(db, env):
     db.commit()
 
 
+def mt_security_tests(db, env):
+    """Ringkasan Keamanan MikroTik sama dengan Python untuk peristiwa, daftar firewall, dan alert."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('mikrotik_devices', 'mt_sec_events', 'mt_sec_alerts', 'mt_sec_audits', 'mt_sec_fw_seen',
+              'mt_sec_state', 'onu_link_states', 'ip_info')
+    saved = {t: [tuple(r) for r in db.execute(f'SELECT * FROM {t}')] for t in tables}
+    provider = db.execute("SELECT value FROM system_config WHERE key = 'ip_lookup_provider'").fetchall()
+    for table in tables:
+        db.execute(f'DELETE FROM {table}')
+    db.execute("DELETE FROM system_config WHERE key = 'ip_lookup_provider'")
+    db.execute("INSERT INTO system_config (key, value) VALUES ('ip_lookup_provider', 'off')")
+
+    def ago(hours):
+        return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M:%S.%f')
+
+    def add(table, **row):
+        names = ', '.join(f'"{k}"' for k in row)
+        db.execute(f'INSERT INTO {table} ({names}) VALUES ({", ".join("?" * len(row))})', tuple(row.values()))
+
+    for ident, name, ok in ((901, 'B-router', 1), (902, 'A-router', 0)):
+        add('mikrotik_devices', id=ident, name=name, host=f'10.9.0.{ident - 900}', enabled=1, last_ok=ok,
+            ping_enabled=0, api_user='x', api_password='', api_mode='api', api_port=8728, api_ssl=0)
+    add('mt_sec_state', device_id=901, baseline_at=ago(48), last_read_at=ago(2), last_error='')
+    for number in range(30):
+        ip = ('8.8.8.8', '1.1.1.1', '192.168.1.5', '', '100.64.0.7')[number % 5 if number < 20 else 0]
+        add('mt_sec_events', device_id=901 + number % 2, kind=('login_fail', 'login_ok', 'user_change')[number % 7 % 3],
+            user=f'u{number % 11}', ip=ip, via='ssh' if number % 3 else '', by='', new_ip=number % 2,
+            message=f'm{number}', created_at=ago(number), alerted=0)
+    for number in range(40):
+        add('mt_sec_fw_seen', device_id=901 + number % 2, list=('nms-portscan', 'nms-portscan-lan')[number % 3 % 2],
+            address=('9.9.9.9', '192.168.1.5', '10.0.0.2', '8.8.4.4')[number % 4] + ('' if number < 4 else f'/{number}'), comment='' if number % 2 else 'c',
+            first_seen=ago(50), last_seen=ago(number / 3), times=number % 3)
+    add('onu_link_states', onu_id=db.execute('SELECT id FROM onus LIMIT 1').fetchone()[0], pppoe_ip='192.168.1.5',
+        pppoe_user='budi@x', session_up=1, fail_count=0, link_state='up')
+    for number, closed in enumerate((None, ago(1), None)):
+        add('mt_sec_alerts', device_id=901 + number % 2, kind='bruteforce', key='8.8.8.8', severity='warning',
+            count=number, detail='d', opened_at=ago(number * 30), last_seen_at=ago(1), closed_at=closed, ai_text=None)
+    add('mt_sec_audits', device_id=902, at=ago(3), score=70, version='7.1', findings='[{"id": "a"}]', error=None)
+    add('ip_info', ip='8.8.8.8', asn='AS15169', as_name='Google', as_domain='google.com', country_code='US',
+        country='United States', region='', city='', error='', fetched_at=ago(1))
+    db.commit()
+    for query in ('', '?hours=720', '?hours=1', '?hours=0', '?device_id=901', '?device_id=902&hours=48'):
+        answers = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', '/api/mikrotik/security' + query, cookie)
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (query, status, data[:300])
+            answers.append((status, json.loads(data)))
+        assert answers[0] == answers[1], (query, answers)
+    body = answers[1][1]
+    assert body['events'] and body['attackers'] and body['fw_lists'] and body['alerts'], body
+    for table in tables:
+        db.execute(f'DELETE FROM {table}')
+        for row in saved[table]:
+            db.execute(f'INSERT INTO {table} VALUES ({", ".join("?" * len(row))})', row)
+    db.execute("DELETE FROM system_config WHERE key = 'ip_lookup_provider'")
+    for (value,) in provider:
+        db.execute("INSERT INTO system_config (key, value) VALUES ('ip_lookup_provider', ?)", (value,))
+    db.commit()
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6357,6 +6420,7 @@ def main():
         upload_tests(db, env)
         notify_tests(db, env)
         import_tests(db, env)
+        mt_security_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

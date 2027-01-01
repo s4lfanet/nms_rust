@@ -72,6 +72,7 @@ mod snmp_live;
 mod snmp_read;
 mod snmp_report;
 mod spa;
+mod sync;
 mod syslog;
 mod telnet;
 mod trace;

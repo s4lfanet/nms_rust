@@ -3350,6 +3350,41 @@ def snmp_report_tests(db):
     print(f'OK sama laporan SNMP ({total} permintaan)')
 
 
+def tr069_docs():
+    """Dokumen perangkat TR-098 dan TR-181 tiruan, termasuk yang jarang terisi."""
+    def v(value):
+        return {'_value': value, '_timestamp': 't'}
+
+    igd = {'DeviceInfo': {'SoftwareVersion': v('1.2'), 'UpTime': v(3600), 'ModelName': v(''), 'Manufacturer': v('ZTE')},
+           'LANDevice': {'1': {
+               'Hosts': {'Host': {'10': {'HostName': v('hp'), 'IPAddress': v('192.168.1.10'), 'MACAddress': v('aa'),
+                                         'InterfaceType': v('802.11'), 'Active': v(True)},
+                                  '2': {'HostName': v('pc'), 'Layer2Interface': v('eth0'), 'Active': v('0')},
+                                  '3': {'HostName': v('x')}, '_object': True}},
+               'WLANConfiguration': {'1': {'SSID': v('Rumah'), 'Enable': v(True), 'SSIDAdvertisementEnabled': v(1),
+                                           'Channel': v(6)},
+                                     '5': {'SSID': v('Rumah5'), 'Enable': v(False)}, '2': {'SSID': v('')}}}},
+           'WANDevice': {'1': {'X_GponInterfaceConfig': {'RXPower': v(-21500)},
+                               'WANConnectionDevice': {'1': {
+                                   'WANIPConnection': {'1': {'ExternalIPAddress': v(''), 'Enable': v(False)}},
+                                   'WANPPPConnection': {'2': {'Username': v('budi'), 'ExternalIPAddress': v('10.1.1.2'),
+                                                              'ConnectionStatus': v('Connected'), 'Enable': v(True)}}}}}}}
+    tr181 = {'DeviceInfo': {'SoftwareVersion': v('3'), 'UpTime': v(5)},
+             'PPP': {'Interface': {'1': {'Username': v('ani'), 'Enable': v(True), 'IPCP': {'LocalIPAddress': v('')}}}},
+             'IP': {'Interface': {'1': {'IPv4Address': {'1': {'IPAddress': v('192.168.1.1')}}},
+                                  '2': {'IPv4Address': {'1': {'IPAddress': v('100.64.0.9')}}}}},
+             'WiFi': {'Radio': {'1': {'OperatingFrequencyBand': v('2.4GHz'), 'Channel': v(11)},
+                                '2': {'OperatingFrequencyBand': v('5GHz')}},
+                      'AccessPoint': {'2': {'SSIDAdvertisementEnabled': v(False)}},
+                      'SSID': {'1': {'SSID': v('A'), 'Enable': v(True), 'LowerLayers': v('Device.WiFi.Radio.1.')},
+                               '2': {'SSID': v('B'), 'Enable': v(True), 'LowerLayers': v('Device.WiFi.Radio.2.')},
+                               '3': {'SSID': v('C'), 'Enable': v(True)}}},
+             'Optical': {'Interface': {'1': {'OpticalSignalLevel': v(-19870)}}},
+             'Hosts': {'Host': {'1': {'HostName': v('tv'), 'PhysAddress': v('bb'), 'Layer1Interface': v('Device.WiFi.SSID.1')}}}}
+    return [{'InternetGatewayDevice': igd, '_lastInform': '2026-01-01T00:00:00Z'}, {'Device': tr181},
+            {'InternetGatewayDevice': {}}, None]
+
+
 def genieacs_tests(db, env):
     """Aksi GenieACS ke server NBI tiruan: permintaan yang dikirim, jawaban, dan log sama."""
     import threading
@@ -3387,6 +3422,8 @@ def genieacs_tests(db, env):
                     {'_id': 'D-2:a', 'device': 'D-2', 'message': 'gagal'}])
             if path == '/tasks':
                 return self.reply(state['status'], [{'_id': str(i), 'name': 'reboot', '_timestamp': 't'} for i in range(12)])
+            if 'full' in state:
+                return self.reply(state['status'], [state['full']] if state['full'] is not None else [])
             return self.reply(state['status'], [{'InternetGatewayDevice': state['doc']}])
 
         def do_POST(self):
@@ -3445,6 +3482,11 @@ def genieacs_tests(db, env):
         call('POST', f'{base}/add-object', {'object_name': 'InternetGatewayDevice.X.'})
         call('GET', f'{base}/tasks')
         call('GET', '/api/genieacs/faults')
+        for full in tr069_docs():
+            state['full'] = full
+            call('GET', base)
+        del state['full']
+        call('GET', '/api/onu/999999/tr069')
         call('POST', '/api/genieacs/test')
         call('DELETE', '/api/genieacs/faults/D-1%3Adefault')
         ppp = {'WANDevice': {'1': {'WANConnectionDevice': {'2': {'WANPPPConnection': {

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-386 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+387 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -223,7 +223,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/ftth/tree` | ya |
 | POST | `/api/onu/<int:onu_id>/map-lock` | ya |
 
-## routes_genieacs (25/30)
+## routes_genieacs (26/30)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -243,7 +243,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/genieacs/status` | ya |
 | POST | `/api/genieacs/sync` | - |
 | POST | `/api/genieacs/test` | ya |
-| GET | `/api/onu/<int:onu_id>/tr069` | - |
+| GET | `/api/onu/<int:onu_id>/tr069` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/add-object` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/add-wan` | ya |
 | POST | `/api/onu/<int:onu_id>/tr069/del-object` | ya |

@@ -230,7 +230,8 @@ fn concurrency() -> usize {
 }
 
 /// Ambil delapan tabel (paralel terbatas), ulangi berurutan yang tak lengkap.
-pub fn collect_light(agent: &Agent) -> Vec<Onu> {
+/// Juga mengembalikan (jumlah baris, terpotong) tiap tabel pada hasil akhir.
+pub fn collect_light(agent: &Agent) -> (Vec<Onu>, Vec<(usize, bool)>) {
     let tables = zte_light::TABLES.len();
     let mut first: Vec<Option<(Vec<Row>, bool)>> = (0..tables).map(|_| None).collect();
     let all: Vec<usize> = (0..tables).collect();
@@ -251,33 +252,41 @@ pub fn collect_light(agent: &Agent) -> Vec<Onu> {
         });
     }
     let mut paused = false;
-    zte_light::collect(|table, again| {
+    let mut seen = vec![(0, false); tables];
+    let onus = zte_light::collect(|table, again| {
         if !again {
-            return first[table].take().unwrap_or_default();
+            let (rows, cut) = first[table].take().unwrap_or((Vec::new(), true));
+            seen[table] = (rows.len(), cut);
+            return (rows, cut);
         }
         if !paused {
             std::thread::sleep(agent.retry_pause);
             paused = true;
         }
-        bulk_walk(agent, &zte_light::table_oid(table))
-    })
+        let (rows, cut) = bulk_walk(agent, &zte_light::table_oid(table));
+        if rows.len() > seen[table].0 {
+            seen[table] = (rows.len(), cut);
+        }
+        (rows, cut)
+    });
+    (onus, seen)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::Value;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    type Table = Vec<(Vec<u64>, u8, Vec<u8>)>;
+    pub(crate) type Table = Vec<(Vec<u64>, u8, Vec<u8>)>;
 
-    fn golden() -> Value {
+    pub(crate) fn golden() -> Value {
         serde_json::from_str(include_str!("../../tests/golden/zte_light.json")).unwrap()
     }
 
     /// Isi kasus pertama sebagai MIB terurut.
-    fn mib(case: &Value) -> Table {
+    pub(crate) fn mib(case: &Value) -> Table {
         let mut out = Table::new();
         for (table, rows) in case["first"].as_object().unwrap() {
             let root =
@@ -316,7 +325,7 @@ mod tests {
     }
 
     /// Agen tiruan. Diam bila diminta lebih dari `most` baris.
-    fn agent(table: Table, most: u64, stop: Arc<AtomicBool>) -> u16 {
+    pub(crate) fn agent(table: Table, most: u64, stop: Arc<AtomicBool>) -> u16 {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket
             .set_read_timeout(Some(Duration::from_millis(100)))
@@ -363,7 +372,7 @@ mod tests {
         port
     }
 
-    fn fast(port: u16) -> Agent {
+    pub(crate) fn fast(port: u16) -> Agent {
         let mut out = Agent::new("127.0.0.1", port, "uji");
         out.repetitions = 50;
         out.short_wait = Duration::from_millis(150);
@@ -378,6 +387,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let port = agent(mib(case), most, Arc::clone(&stop));
         let onus: Vec<Value> = collect_light(&fast(port))
+            .0
             .iter()
             .map(Onu::to_json)
             .collect();

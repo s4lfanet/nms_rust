@@ -54,6 +54,11 @@ impl Config {
         let data_dir = PathBuf::from(std::env::var("NMS_DATA_DIR").map_err(|_| {
             "NMS_DATA_DIR wajib diisi (folder backend NMS, tempat .env dan instance/)".to_string()
         })?);
+        Self::from_dir(&data_dir)
+    }
+
+    pub fn from_dir(data_dir: &std::path::Path) -> Result<Self, String> {
+        let data_dir = data_dir.to_path_buf();
         let file = std::fs::read_to_string(data_dir.join(".env"))
             .map(|t| parse_env_file(&t))
             .unwrap_or_default();

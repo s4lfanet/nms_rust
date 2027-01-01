@@ -243,6 +243,26 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    // Uji sync baca saja: `--uji-sync` (daftar OLT) atau `--uji-sync <id>`.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|a| a == "--uji-sync") {
+        let id = match args.get(at + 1).map(|v| v.parse::<i64>()) {
+            None => None,
+            Some(Ok(id)) => Some(id),
+            Some(Err(_)) => {
+                eprintln!("pemakaian: --uji-sync <id OLT>");
+                std::process::exit(2);
+            }
+        };
+        match sync::probe::run(&cfg, id) {
+            Ok(text) => print!("{text}"),
+            Err(e) => {
+                eprintln!("uji sync gagal: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Satu putaran pemantau lalu keluar, untuk memeriksa hasil di server.
     if std::env::args().any(|a| a == "--dd-cycle") {
         match poll::once(&cfg) {

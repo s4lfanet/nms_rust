@@ -1,15 +1,15 @@
 # Status migrasi rute
 
-388 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+390 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
-## app (0/3)
+## app (2/3)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/` | - |
-| GET | `/<path:path>` | - |
+| GET | `/` | ya |
+| GET | `/<path:path>` | ya |
 | GET | `/metrics` | - |
 
 ## flask.app (0/1)

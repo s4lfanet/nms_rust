@@ -100,6 +100,36 @@ pub fn json(
     res
 }
 
+/// Jawaban berkas frontend: header keamanan yang sama, tanpa aturan cache API.
+pub fn page(request: &HeaderMap, body: Body) -> Response<Body> {
+    let mut res = Response::new(body);
+    let headers = res.headers_mut();
+    for (name, value) in [
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("x-xss-protection", "1; mode=block"),
+        ("referrer-policy", "strict-origin-when-cross-origin"),
+        (
+            "permissions-policy",
+            "geolocation=(self), microphone=(self), camera=()",
+        ),
+        ("content-security-policy", CSP),
+        ("x-nms-engine", "rust"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    if request
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v == "https")
+    {
+        headers.insert(
+            "strict-transport-security",
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    res
+}
+
 pub fn is_json(headers: &HeaderMap) -> bool {
     let kind = headers
         .get(header::CONTENT_TYPE)

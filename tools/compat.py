@@ -6331,6 +6331,34 @@ def mt_security_tests(db, env):
     db.commit()
 
 
+def spa_tests(env):
+    """Berkas frontend: status, isi, dan header sama dengan Python."""
+    dist = Path(env['NMS_FRONTEND_DIST'])
+    files = [str(f.relative_to(dist)) for f in sorted(dist.rglob('*')) if f.is_file()]
+    assert len(files) > 20, 'frontend/dist kosong'
+    names = ('content-type', 'content-length', 'content-disposition', 'cache-control', 'pragma', 'expires',
+             'x-frame-options', 'x-content-type-options', 'referrer-policy', 'permissions-policy',
+             'content-security-policy', 'strict-transport-security')
+    wanted = ['/', '/dashboard', '/olt/3/onus', '/login?next=1']
+    wanted += [f'/{f}' for f in files if f != 'manifest.webmanifest']
+    for path in wanted:
+        answers = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', path, None, None, {'X-Forwarded-Proto': 'https'})
+            assert port == PY or headers.get('x-nms-engine') == 'rust', (path, status)
+            answers.append((status, data, {n: headers.get(n) for n in names}))
+        assert answers[0] == answers[1], (path, answers[0][0], answers[1][0], answers[0][2], answers[1][2])
+    # Tetap Python: berkas hilang, naik folder, dan rute Flask lain.
+    for path in ('/assets/tidak-ada.js', '/assets/..%2F..%2Fbackend%2Fapp.py', '/assets', '/manifest.webmanifest',
+                 '/static/tidak-ada.png', '/metrics', '/api/tidak-ada'):
+        answers = []
+        for port in (PY, RS):
+            status, headers, data = request(port, 'GET', path)
+            assert headers.get('x-nms-engine') != 'rust', path
+            answers.append(status)
+        assert answers[0] == answers[1], (path, answers)
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6339,7 +6367,8 @@ def main():
     env = dict(os.environ, NMS_DATA_DIR=str(data), SESSION_COOKIE_SECURE='0',
                INTERNAL_API_KEY='-'.join(('kunci', 'uji')), NMS_RUST_TELNET='1',
                FLASK_ENV='development', NMS_RUST_LISTEN=f'127.0.0.1:{RS}',
-               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_STATIC_DIR=str(source / 'static'), NMS_INSTANCE_DIR=str(source / 'instance'))
+               NMS_PYTHON_BACKEND=f'127.0.0.1:{PY}', SYNC_LOG_PATH=str(data / 'sync.log'), NMS_STATIC_DIR=str(source / 'static'), NMS_INSTANCE_DIR=str(source / 'instance'),
+               NMS_FRONTEND_DIST=str(source.parent / 'frontend' / 'dist'))
     env.pop('DATABASE_URL', None)
     env.pop('SECRET_KEY', None)
     procs = []
@@ -6421,6 +6450,7 @@ def main():
         notify_tests(db, env)
         import_tests(db, env)
         mt_security_tests(db, env)
+        spa_tests(env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

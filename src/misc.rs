@@ -129,6 +129,11 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["acs", "overview"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Overview),
         ["acs", "settings"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Settings),
         ["acs", "enrolment"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Enrolment),
+        ["acs", "devices", id, "cr"]
+            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            MiscPage::AcsRemote(crate::acs_remote::AcsRead::Cr(id.parse().ok()?))
+        }
         ["mikrotik", "security"] => MiscPage::MtSecurity(query.map(String::from)),
         ["mikrotik", "mac-match"] => MiscPage::MacMatch(query.map(String::from)),
         ["ip-lookup", "settings"] => MiscPage::IpLookup,

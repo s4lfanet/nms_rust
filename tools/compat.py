@@ -6552,6 +6552,68 @@ def topology_tests(db):
     print(f'OK sama topologi SNMP ({len(paths)} permintaan)')
 
 
+def acs_tag_tests(db):
+    """Tag modem (tanpa server ACS terpisah) dan kredensial Connection Request sama dengan Python."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('acs_devices', 'acs_device_tag', 'acs_device_cr', 'system_config')
+    before = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})'):
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    db.execute("DELETE FROM system_config WHERE key IN ('acs_remote_url', 'acs_remote_token')")
+    for name in tables[:-1]:
+        db.execute(f'DELETE FROM {name}')
+    for i in (1, 2, 3):
+        add('acs_devices', id=i, device_key=f'K-{i}')
+    add('acs_device_cr', device_id=1, username='cpe', password_enc='x', updated_at='2026-01-02 03:04:05.000000')
+    db.commit()
+    seeded = db.execute('SELECT * FROM acs_device_tag').fetchall()
+    full = [f't{i}' for i in range(19)]
+    steps = [('PUT', '/api/acs/devices/1/tags', {'tags': ['  Lantai   DUA ', 'vip', 'vip', '']}),
+             ('PUT', '/api/acs/devices/2/tags', {'tags': full}),
+             ('PUT', '/api/acs/devices/9/tags', {'tags': ['a']}),
+             ('PUT', '/api/acs/devices/1/tags', {'tags': ['-salah']}),
+             ('PUT', '/api/acs/devices/1/tags', {'tags': 'vip'}),
+             ('POST', '/api/acs/tags/bulk', {'device_ids': [1, 2, 3, 3, 99], 'add': ['baru', 'lagi'], 'remove': ['vip']}),
+             ('POST', '/api/acs/tags/bulk', {'device_ids': [2], 'remove': ['t1', 'tidak-ada']}),
+             ('POST', '/api/acs/tags/bulk', {'device_ids': [], 'add': ['a']}),
+             ('POST', '/api/acs/tags/bulk', {'device_ids': [1]}),
+             ('PUT', '/api/acs/devices/1/tags', {'tags': []}),
+             ('GET', '/api/acs/devices/1/cr', None), ('GET', '/api/acs/devices/2/cr', None),
+             ('GET', '/api/acs/devices/9/cr', None)]
+    results = []
+    for port in (PY, RS):
+        db.execute('DELETE FROM acs_device_tag')
+        db.commit()
+        out = []
+        for method, path, body in steps:
+            mark = last_log(db)
+            status, headers, data = request(port, method, path, cookie, body,
+                                            {'X-Requested-With': 'x'} if method != 'GET' else None)
+            rows = db.execute('SELECT device_id, tag, created_by FROM acs_device_tag ORDER BY device_id, tag').fetchall()
+            out.append((status, json.loads(data), rows, log_rows(db, mark)))
+            if port == RS and status == 200:
+                assert headers.get('x-nms-engine') == 'rust', (path, data[:200])
+        results.append(out)
+    for step, a, b in zip(steps, *results):
+        assert a == b, (step, a, b)
+    assert not seeded
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama tag modem ACS ({len(steps)} permintaan)')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6646,6 +6708,7 @@ def main():
         spa_tests(env)
         acs_remote_tests(db, env, source)
         topology_tests(db)
+        acs_tag_tests(db)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

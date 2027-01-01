@@ -31,6 +31,8 @@ pub enum AcsRead {
     Overview,
     Settings,
     Enrolment,
+    /// Kredensial Connection Request satu modem.
+    Cr(i64),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,6 +40,8 @@ pub enum AcsOp {
     Settings,
     Approve,
     Dismiss,
+    TagsPut(i64),
+    TagsBulk,
 }
 
 pub fn route(method: &str, path: &str) -> Option<AcsOp> {
@@ -45,6 +49,17 @@ pub fn route(method: &str, path: &str) -> Option<AcsOp> {
         ("PUT", "/api/acs/settings") => Some(AcsOp::Settings),
         ("POST", "/api/acs/enrolment/approve") => Some(AcsOp::Approve),
         ("POST", "/api/acs/enrolment/dismiss") => Some(AcsOp::Dismiss),
+        ("POST", "/api/acs/tags/bulk") => Some(AcsOp::TagsBulk),
+        ("PUT", _) => {
+            let id = path
+                .strip_prefix("/api/acs/devices/")?
+                .strip_suffix("/tags")?;
+            let digits = !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit());
+            digits
+                .then(|| id.parse().ok())
+                .flatten()
+                .map(AcsOp::TagsPut)
+        }
         _ => None,
     }
 }
@@ -256,6 +271,26 @@ pub fn read(
 ) -> Sql<Option<(StatusCode, Value)>> {
     let ok = |body| Some((StatusCode::OK, body));
     match page {
+        AcsRead::Cr(id) => {
+            let known = count(conn, "SELECT COUNT(*) FROM acs_devices WHERE id = ?1", [id])?;
+            if known == 0 {
+                return Ok(None);
+            }
+            let found: Option<(Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT username, password_enc FROM acs_device_cr WHERE device_id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let (user, secret) = match found {
+                Some((u, p)) => (json!(u), p.is_some_and(|p| !p.is_empty())),
+                None => (json!(""), false),
+            };
+            Ok(ok(
+                json!({"success": true, "username": user, "has_password": secret}),
+            ))
+        }
         AcsRead::Overview => Ok(overview(conn, cfg, now)?.and_then(ok)),
         AcsRead::Settings => {
             let (base, token) = target(conn, cfg)?;
@@ -329,6 +364,9 @@ pub fn run(
     if !me.has("genieacs_manage") {
         return Ok(None);
     }
+    if matches!(op, AcsOp::TagsPut(_) | AcsOp::TagsBulk) {
+        return tags(conn, cfg, me, op, data);
+    }
     let Some(key) = data
         .get("device_key")
         .and_then(Value::as_str)
@@ -380,4 +418,157 @@ pub fn run(
         ),
         Answer::Delegate => None,
     })
+}
+
+const MAX_TAGS: usize = 20;
+
+/// `_norm_tags`; `None` = ditolak (Python yang menyusun pesannya).
+fn clean(value: Option<&Value>) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in value?.as_array()? {
+        let words: Vec<&str> = raw.as_str()?.split_whitespace().collect();
+        let tag = words.join(" ").to_lowercase();
+        if tag.is_empty() {
+            continue;
+        }
+        let first = tag.as_bytes()[0];
+        let fine = tag.len() <= 32
+            && (first.is_ascii_lowercase() || first.is_ascii_digit())
+            && tag
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b" ._-".contains(&b));
+        if !fine {
+            return None;
+        }
+        if !out.contains(&tag) {
+            out.push(tag);
+        }
+    }
+    (out.len() <= MAX_TAGS).then_some(out)
+}
+
+/// Daftar seperti `repr()` Python untuk tag (tanpa tanda kutip di dalamnya).
+fn listed(tags: &[String]) -> String {
+    let quoted: Vec<String> = tags.iter().map(|t| format!("'{t}'")).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
+fn tags(
+    conn: &Connection,
+    cfg: &Config,
+    me: &Me,
+    op: AcsOp,
+    data: &Map<String, Value>,
+) -> Sql<Option<Reply>> {
+    // Mode remote: tag harus dikirim ke ACS di bawah kunci sinkronisasi Python.
+    let (_, token) = target(conn, cfg)?;
+    if cfg.acs_env.is_none() && !token.is_empty() {
+        return Ok(None);
+    }
+    let now = db::timestamps(OffsetDateTime::now_utc()).0;
+    let known = |id: i64| {
+        count(conn, "SELECT COUNT(*) FROM acs_devices WHERE id = ?1", [id]).map(|n| n > 0)
+    };
+    let add_tag = |id: i64, tag: &str| {
+        conn.execute(
+            "INSERT INTO acs_device_tag (device_id, tag, created_at, created_by)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![id, tag, now, me.username],
+        )
+    };
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let (body, action, target_name, detail) = if let AcsOp::TagsPut(id) = op {
+        let (true, Some(list)) = (known(id)?, clean(data.get("tags"))) else {
+            return Ok(None);
+        };
+        conn.execute("DELETE FROM acs_device_tag WHERE device_id = ?1", [id])?;
+        for tag in &list {
+            add_tag(id, tag)?;
+        }
+        let mut detail: String = list.join(", ").chars().take(200).collect();
+        if detail.is_empty() {
+            detail = "-".into();
+        }
+        (
+            json!({"success": true, "tags": list}),
+            "acs_tags",
+            id.to_string(),
+            detail,
+        )
+    } else {
+        let ids: Option<Vec<i64>> = data
+            .get("device_ids")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty() && a.len() <= 500)
+            .and_then(|a| a.iter().map(Value::as_i64).collect());
+        let empty = json!([]);
+        let pick = |key| clean(data.get(key).filter(|v| !v.is_null()).or(Some(&empty)));
+        let (Some(ids), Some(add), Some(remove)) = (ids, pick("add"), pick("remove")) else {
+            return Ok(None);
+        };
+        if add.is_empty() && remove.is_empty() {
+            return Ok(None);
+        }
+        let mut valid = std::collections::BTreeSet::new();
+        for id in ids {
+            if known(id)? {
+                valid.insert(id);
+            }
+        }
+        let (mut added, mut removed, mut skipped) = (0, 0, 0);
+        for &id in &valid {
+            let mut have: std::collections::HashSet<String> = rows(
+                conn,
+                "SELECT tag FROM acs_device_tag WHERE device_id = ?1",
+                [id],
+            )?
+            .iter()
+            .map(|r| olt::text(&r["tag"]).to_string())
+            .collect();
+            for tag in &add {
+                if have.contains(tag) {
+                    continue;
+                }
+                if have.len() >= MAX_TAGS {
+                    skipped += 1;
+                    continue;
+                }
+                add_tag(id, tag)?;
+                have.insert(tag.clone());
+                added += 1;
+            }
+            for tag in &remove {
+                if have.remove(tag) {
+                    conn.execute(
+                        "DELETE FROM acs_device_tag WHERE device_id = ?1 AND tag = ?2",
+                        rusqlite::params![id, tag],
+                    )?;
+                    removed += 1;
+                }
+            }
+        }
+        let detail = format!(
+            "+{} -{} pada {} modem",
+            listed(&add),
+            listed(&remove),
+            valid.len()
+        );
+        (
+            json!({"success": true, "devices": valid.len(), "added": added,
+                "removed": removed, "skipped": skipped}),
+            "acs_tags_bulk",
+            String::new(),
+            detail.chars().take(200).collect(),
+        )
+    };
+    tx.commit()?;
+    Ok(admin::saved(
+        body,
+        Note {
+            action,
+            category: "acs",
+            target: target_name,
+            detail,
+        },
+    ))
 }

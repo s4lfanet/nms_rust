@@ -26,6 +26,8 @@ pub struct Config {
     /// Folder `instance` Flask (foto OLT). Di server NMS sama dengan data_dir/instance.
     pub instance: PathBuf,
     pub cookie_secure: bool,
+    /// (ACS_INTERNAL_URL, ACS_INTERNAL_TOKEN) bila token diisi lewat environment.
+    pub acs_env: Option<(String, String)>,
     /// Hasil build frontend (NMS_FRONTEND_DIST). Di server NMS: data_dir/../frontend/dist.
     pub dist: PathBuf,
     pub cookie_samesite: String,
@@ -65,6 +67,10 @@ impl Config {
                 || data_dir.parent().unwrap_or(&data_dir).join("frontend/dist"),
                 PathBuf::from,
             ),
+            acs_env: get("ACS_INTERNAL_TOKEN")
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .map(|t| (get("ACS_INTERNAL_URL").unwrap_or_default(), t)),
             assets: get("NMS_STATIC_DIR").map_or_else(|| data_dir.join("static"), PathBuf::from),
             sync_log: get("SYNC_LOG_PATH")
                 .map_or_else(|| "/var/log/salfanet-sync.log".into(), PathBuf::from),

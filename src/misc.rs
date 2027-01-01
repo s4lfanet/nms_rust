@@ -42,6 +42,7 @@ pub enum MiscPage {
     GenieFaults,
     GenieTasks(i64),
     GenieParams(i64),
+    AcsRemote(crate::acs_remote::AcsRead),
     MtSecurity(Option<String>),
     GenieStale(Option<i64>),
     SyncLogs(i64, usize),
@@ -125,6 +126,9 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
+        ["acs", "overview"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Overview),
+        ["acs", "settings"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Settings),
+        ["acs", "enrolment"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Enrolment),
         ["mikrotik", "security"] => MiscPage::MtSecurity(query.map(String::from)),
         ["mikrotik", "mac-match"] => MiscPage::MacMatch(query.map(String::from)),
         ["ip-lookup", "settings"] => MiscPage::IpLookup,
@@ -548,6 +552,8 @@ pub fn render(
         ) => "settings_ip_olts",
         MiscPage::VerifyLogs => "manage_users",
         MiscPage::LiveDetail(_) => "view_onus",
+        MiscPage::AcsRemote(crate::acs_remote::AcsRead::Enrolment) => "genieacs_manage",
+        MiscPage::AcsRemote(_) => "view_onus",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
@@ -619,6 +625,9 @@ pub fn render(
                 Some(body) => body,
                 None => return Ok(None),
             }
+        }
+        MiscPage::AcsRemote(page) => {
+            return crate::acs_remote::read(conn, cfg, *page, now);
         }
         MiscPage::WaRead(path) => match crate::wa::read(path) {
             Some(body) => body,

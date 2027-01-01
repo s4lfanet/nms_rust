@@ -6359,6 +6359,119 @@ def spa_tests(env):
         assert answers[0] == answers[1], (path, answers)
 
 
+def acs_remote_tests(db, env, source):
+    """Halaman ACS yang memanggil Native ACS (server tiruan): permintaan, jawaban, dan log sama."""
+    import threading
+    from datetime import datetime, timedelta, timezone
+    state = {'calls': [], 'code': 200, 'body': None}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self, body=None):
+            if not self.path.startswith('/api/v1/sync/'):
+                state['calls'].append((self.command, self.path, self.headers.get('authorization'), body))
+            if self.path == '/api/v1/enrolment':
+                good = {'policy': 'approve', 'pending': [{'device_key': 'X-1'}]}
+            elif self.path == '/api/v1/status':
+                good = {'version': '1.0', 'devices': 2}
+            else:
+                good = {'ok': True}
+            data = json.dumps(good).encode() if state['body'] is None else state['body']
+            self.send_response(404 if self.path.startswith('/api/v1/sync/') else state['code'])
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.answer()
+
+        def do_POST(self):
+            self.answer(json.loads(self.rfile.read(int(self.headers['content-length']))))
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    token = '-'.join(('token', 'acs', 'uji', 'yang', 'cukup', 'panjang'))
+    encrypted = subprocess.run(
+        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\n"
+         f"with app.app_context(): print('HASIL=' + encrypt_field({token!r}))"],
+        cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
+    tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_config_change', 'system_config')
+    saved = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
+
+    def add(table, **values):
+        for _, name, kind, notnull, default, _pk in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if notnull and default is None and name != 'id' and name not in values:
+                values[name] = 0 if any(k in kind for k in ('INT', 'BOOL', 'FLOAT')) else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    ago = lambda **k: (now - timedelta(**k)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    for n in tables[:-1]:
+        db.execute(f'DELETE FROM {n}')
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    for i, (hours, maker) in enumerate(((0.2, 'ZTE'), (5, 'ZTE'), (300, 'HW'), (None, 'HW')), 1):
+        add('acs_devices', id=i, device_key=f'K-{i}', manufacturer=maker, product_class='P',
+            profile_key='' if i == 1 else 'zte', profile_status='ok',
+            last_inform_at=None if hours is None else ago(hours=hours))
+    add('acs_device_map', device_id=1, onu_id=onu, stale=1)
+    for i, kind in enumerate(('failed', 'unknown', 'completed', 'queued', 'failed'), 1):
+        add('acs_tasks', id=i, device_key='K-1', rpc='Reboot', status=kind, created_by='admin',
+            created_at=ago(hours=1 if i < 5 else 24 * 8), finished_at=ago(hours=1) if i % 2 else None)
+    add('acs_config_change', device_id=1, status='pending', created_at=ago(hours=1))
+    db.commit()
+
+    def configure(url, secret):
+        db.execute("DELETE FROM system_config WHERE key IN ('acs_remote_url', 'acs_remote_token', 'acs_map_minutes')")
+        for key, value in (('acs_remote_url', url), ('acs_remote_token', secret)):
+            if value:
+                add('system_config', key=key, value=value)
+        db.commit()
+
+    def both(method, path, body=None):
+        out = []
+        for port in (PY, RS):
+            state['calls'] = []
+            after = last_log(db)
+            status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'x'} if method != 'GET' else None)
+            log = log_rows(db, after)
+            out.append((status, json.loads(data), state['calls'], log, headers.get('x-nms-engine')))
+        assert out[0][:4] == out[1][:4], (method, path, body, out[0][:4], out[1][:4])
+        return out[1][4]
+
+    reads = ('/api/acs/overview', '/api/acs/settings', '/api/acs/enrolment')
+    url = f'http://127.0.0.1:{web.server_address[1]}'
+    configure('', '')
+    for path in reads:
+        assert both('GET', path) == 'rust', path
+    configure(url, encrypted)
+    for code, body in ((200, None), (500, None), (401, b'{}'), (403, b'{"error": "dilarang"}'), (404, b'bukan json')):
+        state['code'], state['body'] = code, body
+        for path in reads:
+            assert both('GET', path) == 'rust', (path, code)
+    for code, body in ((200, None), (409, b'{"error": "sudah ada"}'), (500, b'{}')):
+        state['code'], state['body'] = code, body
+        for action in ('approve', 'dismiss'):
+            assert both('POST', f'/api/acs/enrolment/{action}', {'device_key': ' X-1 '}) == 'rust', (action, code)
+    state['code'], state['body'] = 200, None
+    both('POST', '/api/acs/enrolment/approve', {'device_key': ''})
+    both('POST', '/api/acs/enrolment/hapus', {'device_key': 'X'})
+    for value in (15, '20', 99999, -3, 'abc'):
+        both('PUT', '/api/acs/settings', {'map_minutes': value})
+    for table, rows_ in saved.items():
+        db.execute(f'DELETE FROM {table}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    web.shutdown()
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6451,6 +6564,7 @@ def main():
         import_tests(db, env)
         mt_security_tests(db, env)
         spa_tests(env)
+        acs_remote_tests(db, env, source)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

@@ -26,6 +26,8 @@ pub struct Config {
     /// Folder `instance` Flask (foto OLT). Di server NMS sama dengan data_dir/instance.
     pub instance: PathBuf,
     pub cookie_secure: bool,
+    /// BACKUP_REMOTE_SCP_TARGET diisi: unggahan backup tetap dikerjakan Python.
+    pub backup_remote: bool,
     /// (ACS_INTERNAL_URL, ACS_INTERNAL_TOKEN) bila token diisi lewat environment.
     pub acs_env: Option<(String, String)>,
     /// Hasil build frontend (NMS_FRONTEND_DIST). Di server NMS: data_dir/../frontend/dist.
@@ -67,6 +69,7 @@ impl Config {
                 || data_dir.parent().unwrap_or(&data_dir).join("frontend/dist"),
                 PathBuf::from,
             ),
+            backup_remote: get("BACKUP_REMOTE_SCP_TARGET").is_some_and(|v| !v.trim().is_empty()),
             acs_env: get("ACS_INTERNAL_TOKEN")
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())

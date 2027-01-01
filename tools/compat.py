@@ -6614,6 +6614,51 @@ def acs_tag_tests(db):
     print(f'OK sama tag modem ACS ({len(steps)} permintaan)')
 
 
+def backup_create_tests(db, env):
+    """Buat backup: isi salinan, retensi, jawaban, dan log sama dengan Python."""
+    import time
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    folder = Path(env['NMS_DATA_DIR']) / 'instance' / 'backups'
+    folder.mkdir(parents=True, exist_ok=True)
+    got = []
+    for port in (PY, RS):
+        for old in folder.iterdir():
+            old.unlink()
+        base = time.time()
+        # 30 backup lama: beberapa hari, beberapa per hari, plus sisa yang gagal.
+        for i in range(30):
+            name = folder / f'nms_db_backup_lama_{i:02d}.db'
+            name.write_bytes(b'x')
+            os.utime(name, (base - 3600 - i * 30000, base - 3600 - i * 30000))
+        for name, age in (('nms_db_backup_rusak.db-journal', 1000), ('nms_db_backup_baru.db-wal', 5), ('lain.txt', 99)):
+            (folder / name).write_bytes(b'x')
+            os.utime(folder / name, (base - age, base - age))
+        db.commit()
+        mark = last_log(db)
+        status, headers, data = request(port, 'POST', '/api/system/backup-db', cookie, {}, {'X-Requested-With': 'x'})
+        answer = json.loads(data)
+        assert status == 200, (port, answer)
+        assert port == PY or headers.get('x-nms-engine') == 'rust', answer
+        made = folder / answer.pop('filename')
+        assert made.stat().st_size == answer.pop('size_bytes')
+        assert made.stat().st_mode & 0o777 == 0o600
+        copy = sqlite3.connect(made)
+        tables = [r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+        counts = {t: copy.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+                  for t in tables if t not in ('action_logs',)}
+        copy.close()
+        kept = sorted(f.name for f in folder.iterdir() if f != made)
+        log = [(r[0], r[1], r[2], r[3].split()[0:2], r[4]) for r in log_rows(db, mark)]
+        got.append((answer, counts, kept, log))
+    assert got[0] == got[1], got
+    for old in folder.iterdir():
+        old.unlink()
+    print(f'OK sama buat backup database ({len(got[0][2])} berkas lama disimpan)')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6709,6 +6754,7 @@ def main():
         acs_remote_tests(db, env, source)
         topology_tests(db)
         acs_tag_tests(db)
+        backup_create_tests(db, env)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

@@ -18,6 +18,7 @@ const SIDE_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
 pub enum Files {
     DeleteBackup(String),
     Cleanup,
+    CreateBackup,
     ResetLogo,
     DeleteOltImage(i64),
     DeleteModelImage(String),
@@ -59,6 +60,9 @@ pub fn route(method: &Method, path: &str) -> Option<Files> {
         ("POST", ["onu", onu, "tr069", "pin"]) => return id(onu).map(Files::Pin),
         ("POST", ["onu", onu, "tr069", "unpin"]) => return id(onu).map(Files::Unpin),
         _ => {}
+    }
+    if method.as_str() == "POST" && path == "/api/system/backup-db" {
+        return Some(Files::CreateBackup);
     }
     let name = path.strip_prefix("/api/system/backups/")?;
     match method.as_str() {
@@ -208,6 +212,7 @@ pub fn run(
     let dir = folder(cfg);
     Ok(match files {
         Files::Pin(onu) => return pin(conn, onu, data),
+        Files::CreateBackup => return create(conn, cfg),
         Files::Unpin(onu) => {
             conn.execute(
                 "UPDATE genieacs_device_map SET pinned = 0 WHERE onu_id = ?1",
@@ -340,4 +345,136 @@ pub fn sync_logs(
         }
     };
     Ok(Some((StatusCode::OK, body)))
+}
+
+const TELEMETRY: [&str; 4] = [
+    "flow_buckets",
+    "flow_client_hours",
+    "snmp_samples",
+    "acs_device_events",
+];
+
+/// Sisa ruang (byte) di filesystem folder itu.
+fn free_space(dir: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(dir)
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let line = text.lines().nth(1)?;
+    let blocks: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
+    Some(blocks * 1024)
+}
+
+/// Salinan ramping yang sudah lolos pemeriksaan. `None` = gagal, berkas dibersihkan.
+fn snapshot(conn: &Connection, dest: &Path) -> Option<u64> {
+    use std::os::unix::fs::PermissionsExt;
+    conn.execute("VACUUM INTO ?1", [dest.to_str()?]).ok()?;
+    let copy = Connection::open(dest).ok()?;
+    for table in TELEMETRY {
+        let there = copy
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()?;
+        if there.is_some() {
+            copy.execute(&format!("DELETE FROM \"{table}\""), []).ok()?;
+        }
+    }
+    copy.execute_batch("VACUUM").ok()?;
+    let check: String = copy
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .ok()?;
+    drop(copy);
+    if check != "ok" {
+        return None;
+    }
+    std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600)).ok()?;
+    Some(std::fs::metadata(dest).ok()?.len())
+}
+
+/// Retensi `prune_old_db_backups`: 12 terbaru, lalu satu per hari untuk 7 hari.
+fn prune(conn: &Connection, dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(modified) = std::fs::metadata(entry.path()).and_then(|m| m.modified()) else {
+            continue;
+        };
+        if name.starts_with("nms_db_backup_") && !is_backup(&name) {
+            // Sisa backup yang gagal.
+            if modified.elapsed().is_ok_and(|age| age.as_secs() > 600) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        } else if is_backup(&name) {
+            let since = modified.duration_since(UNIX_EPOCH).unwrap_or_default();
+            found.push((since, entry.path()));
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let mut days = std::collections::HashSet::new();
+    for (since, path) in found.into_iter().skip(12) {
+        let day: Sql<String> = conn.query_row(
+            "SELECT date(?1, 'unixepoch', 'localtime')",
+            [since.as_secs() as i64],
+            |r| r.get(0),
+        );
+        let Ok(day) = day else {
+            return;
+        };
+        if days.len() < 7 && !days.contains(&day) {
+            days.insert(day);
+            continue;
+        }
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// `None` = kondisi yang pesannya disusun Python (belum ada yang ditulis).
+fn create(conn: &Connection, cfg: &Config) -> Sql<Option<Reply>> {
+    if cfg.backup_remote {
+        return Ok(None);
+    }
+    let Some(database) = cfg.sqlite.as_ref() else {
+        return Ok(None);
+    };
+    let dir = folder(cfg);
+    let size = std::fs::metadata(database).map(|m| m.len()).unwrap_or(0);
+    let room = std::fs::create_dir_all(&dir)
+        .ok()
+        .and_then(|()| free_space(&dir));
+    if size == 0 || room.is_none_or(|free| free < size + size * 3 / 10) {
+        return Ok(None);
+    }
+    let stamp: String = conn.query_row(
+        "SELECT strftime('%Y%m%d_%H%M%S', 'now', 'localtime')",
+        [],
+        |r| r.get(0),
+    )?;
+    let name = format!("nms_db_backup_{stamp}.db");
+    let dest = dir.join(&name);
+    // Backup pada detik yang sama ditimpa, sama seperti Python.
+    delete(&dir, &name);
+    let Some(bytes) = snapshot(conn, &dest) else {
+        delete(&dir, &name);
+        return Ok(None);
+    };
+    prune(conn, &dir);
+    Ok(admin::saved(
+        json!({"success": true, "filename": name, "size_bytes": bytes,
+            "integrity_check": "ok", "remote_uploaded": false, "remote_error": ""}),
+        note(
+            "backup_database",
+            format!("DB backup {name} ({bytes} bytes)"),
+        ),
+    ))
 }

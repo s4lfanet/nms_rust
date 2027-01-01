@@ -13,6 +13,7 @@ use crate::{
     },
 };
 
+mod audit;
 mod match_mac;
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::{json, Map, Value};
@@ -33,6 +34,7 @@ pub enum RouterOp {
     MacApply,
     Ping(i64),
     VpsTest,
+    Audit(i64),
 }
 
 pub fn route(method: &str, path: &str) -> Option<RouterOp> {
@@ -54,7 +56,10 @@ pub fn route(method: &str, path: &str) -> Option<RouterOp> {
         "security/block" => Some(RouterOp::Block),
         "security/unblock" => Some(RouterOp::Unblock),
         "mac-match" => Some(RouterOp::MacApply),
-        _ => number(rest.strip_suffix("/test")?).map(RouterOp::Test),
+        _ => match rest.strip_prefix("security/audit/") {
+            Some(id) => number(id).map(RouterOp::Audit),
+            None => number(rest.strip_suffix("/test")?).map(RouterOp::Test),
+        },
     }
 }
 
@@ -384,6 +389,10 @@ pub fn run(
         RouterOp::Ping(onu) => ping_onu(conn, cfg, *onu),
         RouterOp::VpsTest => Ok(vps_test(data)),
         RouterOp::Test(id) => test(conn, cfg, *id),
+        RouterOp::Audit(id) => match devices(conn, cfg, false)?.into_iter().find(|d| d.id == *id) {
+            Some(d) => audit::run(conn, d.id, &d.name, &d.router),
+            None => Ok(None),
+        },
         RouterOp::Block => block(conn, cfg, me, data),
         RouterOp::Unblock => unblock(conn, cfg, data),
     }

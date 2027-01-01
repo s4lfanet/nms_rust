@@ -173,9 +173,11 @@ pub async fn handle(
         Write::OltSystem(olt_system::SystemOp::Discover(_)) => &Method::DELETE,
         Write::Extra(extras::Extra::ResetColumns)
         | Write::Files(files::Files::Unpin(_))
-        | Write::Router(router_ops::RouterOp::Test(_) | router_ops::RouterOp::Ping(_)) => {
-            &Method::DELETE
-        }
+        | Write::Router(
+            router_ops::RouterOp::Test(_)
+            | router_ops::RouterOp::Ping(_)
+            | router_ops::RouterOp::Audit(_),
+        ) => &Method::DELETE,
         // Hapus tanpa isi; pengulangan setelah konfirmasi membawa JSON.
         Write::OmciWan(_, _, true) if body.is_empty() => &Method::DELETE,
         Write::OmciWan(_, _, true) => &Method::POST,

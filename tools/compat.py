@@ -6819,6 +6819,102 @@ def snmp_live_tests(db, env, source):
     print(f'OK sama uji SNMP dan port live ({count + 5} permintaan)')
 
 
+def mt_audit_tests(db):
+    """Audit keamanan router tiruan (REST): temuan, skor, peristiwa, dan log sama dengan Python."""
+    import threading
+    state = {'menus': {}, 'broken': None}
+
+    class Router(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            path = self.path.removeprefix('/rest/').split('?')[0]
+            body = json.dumps(state['menus'].get(path, [])).encode()
+            self.send_response(400 if path == state['broken'] else 200)
+            self.send_header('content-type', 'application/json')
+            self.send_header('content-length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Router)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    tables = ('mikrotik_devices', 'mt_sec_audits', 'mt_sec_events')
+    before = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+    for name in tables:
+        db.execute(f'DELETE FROM {name}')
+    db.commit()
+    status, _, data = request(PY, 'POST', '/api/mikrotik', cookie,
+                              {'name': 'Audit', 'host': '127.0.0.1', 'api_mode': 'rest',
+                               'api_port': web.server_address[1], 'api_user': 'uji',
+                               'api_password': '-'.join(('sandi', 'router'))}, {'X-Requested-With': 'uji'})
+    assert status == 200, data
+    dev = json.loads(data)['device']['id']
+
+    bad = {
+        'system/resource': {'version': '6.40.3 (stable)', 'board-name': 'x'},
+        'ip/service': [{'name': n, 'port': str(p), 'address': '', 'disabled': d} for n, p, d in
+                       (('telnet', 23, 'false'), ('winbox', 8291, 'false'), ('ssh', 22, 'true'), ('lain', 1, 'false'))],
+        'user': [{'name': 'admin', 'group': 'full', 'disabled': 'false'},
+                 {'name': 'ops', 'group': 'full', 'address': '10.0.0.0/8', 'disabled': 'false'}],
+        'ip/dns': {'allow-remote-requests': 'true'},
+        'ip/proxy': {'enabled': 'true', 'port': '8080'},
+        'ip/socks': {'enabled': True},
+        'tool/bandwidth-server': {'enabled': 'true', 'authenticate': 'false'},
+        'ip/upnp': {'enabled': 'yes'},
+        'system/scheduler': [{'name': 'jahat', 'on-event': '/tool fetch url=http://x', 'disabled': 'false'},
+                             {'name': 'mati', 'on-event': 'import a.rsc', 'disabled': 'true'}],
+        'system/script': [{'name': 's1', 'source': '/user add name=x'}, {'name': 's2', 'source': ':log info a'}],
+        'ip/firewall/filter': [{'chain': 'input', 'action': 'drop', 'disabled': 'true'}],
+    }
+    good = {
+        'system/resource': {'version': '7.16'},
+        'ip/service': [{'name': 'winbox', 'port': '8291', 'address': '10.0.0.0/8', 'disabled': 'false'}],
+        'ip/firewall/filter': [{'chain': 'input', 'action': 'drop', 'dst-port': '53'}],
+        'ip/dns': {'allow-remote-requests': 'true'},
+    }
+    middle = dict(good, **{'system/resource': {'version': '6.48.6'},
+                           'ip/service': [{'name': 'www', 'port': '80', 'disabled': 'false'}]})
+
+    def run(port):
+        db.execute('DELETE FROM mt_sec_audits')
+        db.execute('DELETE FROM mt_sec_events')
+        db.commit()
+        out = []
+        for menus, broken, native in ((bad, None, True), (bad, None, True), (good, None, True),
+                                      (middle, None, True), (bad, None, True), (good, 'ip/upnp', False)):
+            state.update(menus=menus, broken=broken)
+            mark = last_log(db)
+            status, headers, data = request(port, 'POST', f'/api/mikrotik/security/audit/{dev}', cookie, None,
+                                            {'X-Requested-With': 'uji'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (status, data[:500])
+            answer = json.loads(data)
+            stamp = answer['audit'].pop('at')
+            assert stamp.endswith('Z') and stamp[10] == 'T', stamp
+            row = db.execute('SELECT score, version, error, findings FROM mt_sec_audits').fetchone()
+            events = db.execute('SELECT device_id, kind, "user", ip, via, "by", new_ip, message, log_time, alerted'
+                                ' FROM mt_sec_events ORDER BY id').fetchall()
+            out.append((status, answer, row[:3], json.loads(row[3]), events, log_rows(db, mark)))
+        return out
+
+    python, rust = run(PY), run(RS)
+    for i, (a, b) in enumerate(zip(python, rust)):
+        assert a == b, ('audit', i, a, b)
+    assert python[0][1]['audit']['score'] == 0 and python[2][1]['audit']['score'] == 100, python[2][1]
+    web.shutdown()
+    for name, rows_ in before.items():
+        db.execute(f'DELETE FROM {name}')
+        for row in rows_:
+            db.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print(f'OK sama audit MikroTik ({len(python)} audit)')
+
+
 def main():
     source = Path(sys.argv[1]).resolve() / 'backend'
     binary = Path(sys.argv[2]).resolve()
@@ -6916,6 +7012,7 @@ def main():
         acs_tag_tests(db)
         backup_create_tests(db, env)
         snmp_live_tests(db, env, source)
+        mt_audit_tests(db)
         olt_connection_tests(db, env)
         olt_create_tests(db, env)
         vps_route_tests(db, env)

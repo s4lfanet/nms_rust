@@ -42,6 +42,7 @@ pub enum MiscPage {
     GenieFaults,
     GenieTasks(i64),
     GenieParams(i64),
+    SnmpLive(i64),
     AcsRemote(crate::acs_remote::AcsRead),
     MtSecurity(Option<String>),
     GenieStale(Option<i64>),
@@ -128,6 +129,11 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
         ["acs", "overview"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Overview),
         ["acs", "settings"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Settings),
+        ["snmp", "ports", id, "live"]
+            if !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            MiscPage::SnmpLive(id.parse().ok()?)
+        }
         ["acs", "enrolment"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Enrolment),
         ["acs", "devices", id, "cr"]
             if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) =>
@@ -633,6 +639,9 @@ pub fn render(
         }
         MiscPage::AcsRemote(page) => {
             return crate::acs_remote::read(conn, cfg, *page, now);
+        }
+        MiscPage::SnmpLive(id) => {
+            return crate::snmp_live::live(conn, cfg, *id);
         }
         MiscPage::WaRead(path) => match crate::wa::read(path) {
             Some(body) => body,

@@ -10,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 NATIVE = {
+    ('GET', '/api/system/update/check'),
     ('GET', '/api/cloudflare/status'),
     ('GET', '/api/cloudflare/logs'),
     ('POST', '/api/cloudflare/install'),

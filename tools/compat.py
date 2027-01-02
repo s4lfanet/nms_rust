@@ -6631,6 +6631,36 @@ def topology_tests(db):
     print(f'OK sama topologi SNMP ({len(paths)} permintaan)')
 
 
+def cloudflare_tests(db):
+    """Cloudflare Tunnel: status, log, start/stop, dan penolakan konfigurasi sama.
+
+    Pasang dan konfigurasi yang berhasil tidak diuji: keduanya mengubah sistem."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+
+    def logs():
+        return [tuple(r) for r in db.execute(
+            "SELECT action, category, target, detail FROM action_logs WHERE action LIKE 'cf_%' ORDER BY id")]
+
+    cases = [('GET', '/api/cloudflare/status', None), ('GET', '/api/cloudflare/logs', None),
+             ('POST', '/api/cloudflare/start', {}), ('POST', '/api/cloudflare/stop', {}),
+             ('POST', '/api/cloudflare/configure', {}),
+             ('POST', '/api/cloudflare/configure', {'tunnel_token': 'x', 'domain': '  '})]
+    for method, path, body in cases:
+        seen = []
+        for base in (PY, RS):
+            before = len(logs())
+            status, headers, raw = request(base, method, path, cookie, body=body, headers={'X-Requested-With': 'XMLHttpRequest'})
+            answer = json.loads(raw)
+            answer.pop('logs', None)
+            seen.append((status, answer, logs()[before:]))
+        assert headers.get('x-nms-engine') == 'rust', (path, headers)
+        assert seen[0] == seen[1], (path, seen)
+    print(f'OK sama Cloudflare Tunnel ({len(cases)} permintaan)')
+
+
 def acs_action_tests(db, env, source):
     """Perintah modem & pembatalan tugas (server ACS tiruan): permintaan, jawaban, salinan, dan log sama."""
     import threading
@@ -7240,6 +7270,7 @@ def main():
         settings_write_tests(db)
         acs_tests(db)
         acs_action_tests(db, env, source)
+        cloudflare_tests(db)
         dd_tests(db)
         dd_poller_tests(db, env, source, binary)
         rx_history_tests(db, env, source, binary)

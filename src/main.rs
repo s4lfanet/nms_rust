@@ -14,6 +14,7 @@ mod api;
 mod auth;
 mod branding;
 mod chassis;
+mod cloudflare;
 mod config;
 mod db;
 mod dd;

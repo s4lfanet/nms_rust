@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-428 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+429 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 

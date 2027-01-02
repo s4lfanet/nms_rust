@@ -31,6 +31,8 @@ pub enum AcsRead {
     Overview,
     Settings,
     Enrolment,
+    /// Server ACS terpisah (`_remote_payload`).
+    Remote,
     /// Kredensial Connection Request satu modem.
     Cr(i64),
 }
@@ -42,11 +44,14 @@ pub enum AcsOp {
     Dismiss,
     TagsPut(i64),
     TagsBulk,
+    /// Uji koneksi tanpa menyimpan.
+    Probe,
 }
 
 pub fn route(method: &str, path: &str) -> Option<AcsOp> {
     match (method, path) {
         ("PUT", "/api/acs/settings") => Some(AcsOp::Settings),
+        ("POST", "/api/acs/remote/test") => Some(AcsOp::Probe),
         ("POST", "/api/acs/enrolment/approve") => Some(AcsOp::Approve),
         ("POST", "/api/acs/enrolment/dismiss") => Some(AcsOp::Dismiss),
         ("POST", "/api/acs/tags/bulk") => Some(AcsOp::TagsBulk),
@@ -143,6 +148,76 @@ fn call(base: &str, token: &str, method: &'static str, path: &str, body: Option<
         300.. => Answer::Delegate,
         _ => Answer::Data(data),
     }
+}
+
+fn saved_remote(conn: &Connection, cfg: &Config) -> Sql<(String, String)> {
+    let token = setting(conn, "acs_remote_token")?;
+    let token = if token.is_empty() {
+        token
+    } else {
+        olt::decrypt(cfg, &token)
+    };
+    Ok((setting(conn, "acs_remote_url")?, token))
+}
+
+/// `normalize_url` untuk bentuk polos `http(s)://host[:port]`; selain itu Python.
+fn normalize_url(raw: &str) -> Option<&str> {
+    let url = raw.trim().trim_end_matches('/');
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))?;
+    let (host, port) = rest.split_once(':').unwrap_or((rest, "80"));
+    let plain = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        && port.parse::<u16>().is_ok();
+    plain.then_some(url)
+}
+
+/// `acs_client.probe`: GET saja, jadi aman diulang Python bila gagal tersambung.
+fn probe(conn: &Connection, cfg: &Config, data: &Map<String, Value>) -> Sql<Option<Reply>> {
+    let text = |key: &str| match data.get(key) {
+        None | Some(Value::Null) => Some(""),
+        Some(Value::String(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let (Some(url), Some(token)) = (text("url"), text("token")) else {
+        return Ok(None);
+    };
+    let (saved_url, saved_token) = saved_remote(conn, cfg)?;
+    let Some(url) = normalize_url(if url.is_empty() { &saved_url } else { url }) else {
+        return Ok(None);
+    };
+    let token = match token.trim() {
+        "" => saved_token.as_str(),
+        given => given,
+    };
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Ok(None);
+    }
+    let request = Request {
+        method: "GET",
+        url: format!("{url}/api/v1/status"),
+        headers: vec![("Authorization", format!("Bearer {token}"))],
+        body: Vec::new(),
+    };
+    let Sent::Done(status, _, body) = exchange(&request, &mut None) else {
+        return Ok(None);
+    };
+    let failed = |why: String| json!({"success": false, "error": why});
+    let reply = match status {
+        401 => failed("token ditolak oleh ACS (periksa ACS_INTERNAL_TOKEN di server ACS)".into()),
+        400.. => failed(format!("ACS menjawab HTTP {status}")),
+        300.. => return Ok(None),
+        _ => match serde_json::from_str::<Value>(&body) {
+            Ok(info) => json!({"success": true, "info": info}),
+            Err(_) => failed(
+                "jawaban bukan JSON; pastikan alamat mengarah ke port API internal ACS".into(),
+            ),
+        },
+    };
+    Ok(admin::status(StatusCode::OK, reply))
 }
 
 /// `_service()`
@@ -291,6 +366,17 @@ pub fn read(
                 json!({"success": true, "username": user, "has_password": secret}),
             ))
         }
+        AcsRead::Remote => {
+            let (url, token) = saved_remote(conn, cfg)?;
+            let env = cfg.acs_env.is_some();
+            let sync = serde_json::from_str::<Value>(&setting(conn, "acs_sync_status")?)
+                .unwrap_or_else(|_| json!({}));
+            Ok(ok(
+                json!({"success": true, "url": url, "token_set": !token.is_empty(),
+                "env_override": env, "active": !url.is_empty() && !token.is_empty() && !env,
+                "sync": sync}),
+            ))
+        }
         AcsRead::Overview => Ok(overview(conn, cfg, now)?.and_then(ok)),
         AcsRead::Settings => {
             let (base, token) = target(conn, cfg)?;
@@ -363,6 +449,9 @@ pub fn run(
     }
     if !me.has("genieacs_manage") {
         return Ok(None);
+    }
+    if op == AcsOp::Probe {
+        return probe(conn, cfg, data);
     }
     if matches!(op, AcsOp::TagsPut(_) | AcsOp::TagsBulk) {
         return tags(conn, cfg, me, op, data);

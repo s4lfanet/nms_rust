@@ -4367,7 +4367,7 @@ def acs_tests(db):
     """Integrasi ACS (database saja): baca & simpan sama di Python dan Rust."""
     from datetime import datetime, timedelta, timezone
     tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_label', 'acs_device_tag', 'acs_fault_ack',
-              'acs_map_history', 'system_config')
+              'acs_map_history', 'acs_parameters', 'system_config')
     status, headers, data = request(PY, 'POST', '/api/auth/login',
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
@@ -4399,7 +4399,7 @@ def acs_tests(db):
     add('acs_devices', id=1, device_key='K-1', serial_number='S1', model_name='M1', last_inform_at=ago(hours=1))
     add('acs_devices', id=2, device_key='K-2', serial_number='S2', last_inform_at=ago(days=10))
     add('acs_devices', id=3, device_key='K-3', serial_number='S3', last_inform_at=None)
-    add('acs_device_map', device_id=1, onu_id=onu)
+    add('acs_device_map', device_id=1, onu_id=onu, confidence='exact', linked_at=ago(days=3))
     add('acs_device_label', device_id=2, label='Rumah dua')
     add('acs_device_tag', device_id=1, tag='b', created_at=ago(days=1))
     add('acs_device_tag', device_id=2, tag='b', created_at=ago(days=1))
@@ -4411,6 +4411,10 @@ def acs_tests(db):
     add('acs_fault_ack', task_id=2, acked_at=ago(hours=1), acked_by='x')
     add('acs_map_history', onu_id=onu, device_key='K-1', action='link', at=ago(days=2))
     add('acs_map_history', onu_id=None, device_key='K-2', action='stale', note='n', at=ago(days=1))
+    serial, = db.execute('SELECT serial_number FROM onus WHERE id = ?', (onu,)).fetchone()
+    db.execute('UPDATE acs_devices SET serial_number = ? WHERE id = 3', (serial,))
+    add('acs_parameters', device_id=2, path='InternetGatewayDevice.WANDevice.1.WANPPPConnection.1.Username',
+        value='Pelanggan-Uji', secret=0, updated_at=ago(hours=1))
     db.commit()
     state = snapshot()
 
@@ -4418,9 +4422,10 @@ def acs_tests(db):
              '/api/acs/map-history', f'/api/acs/map-history?onu_id={onu}', '/api/acs/map-history?device_key=K-2',
              '/api/acs/tags', '/api/acs/silent', '/api/acs/tasks', '/api/acs/tasks?status=failed&per_page=2&page=2',
              '/api/acs/tasks?rpc=Reboot', '/api/acs/faults', '/api/acs/faults?acked=1', '/api/acs/faults?code=9001',
-             '/api/acs/faults?per_page=2&page=2']
+             '/api/acs/faults?per_page=2&page=2', '/api/acs/remote']
     long = 'InternetGatewayDevice.DeviceInfo.UpTime'
     writes = [
+        (True, 'POST', '/api/acs/reconcile', None),
         (True, 'POST', '/api/genieacs/settings', {'nbi_url': 'http://nbi:7557/', 'nbi_user': 'u', 'nbi_password': ''}),
         (True, 'POST', '/api/acs/provider', {'provider': 'genieacs'}),
         (False, 'POST', '/api/acs/provider', {'provider': 'lain'}),
@@ -4431,10 +4436,24 @@ def acs_tests(db):
         (True, 'POST', '/api/acs/faults/ack', {'all': True, 'code': 9001}),
         (True, 'POST', '/api/acs/faults/ack', {'all': True}),
         (False, 'POST', '/api/acs/faults/ack', {'task_ids': []}),
+        (True, 'POST', '/api/acs/map', {'device_id': 2, 'onu_id': onu}),
+        (True, 'POST', '/api/acs/map', {'device_id': '2', 'onu_id': onu, 'replace': True}),
+        (True, 'POST', '/api/acs/map', {'device_id': 2, 'onu_id': onu}),
+        (False, 'POST', '/api/acs/map', {'device_id': 99, 'onu_id': onu}),
+        (True, 'DELETE', f'/api/acs/map/{onu}', None),
+        (False, 'DELETE', f'/api/acs/map/{onu}', None),
+        (True, 'POST', '/api/acs/reconcile', None),
+        (True, 'POST', '/api/acs/reconcile', None),
     ]
 
     def clean(rows):
-        return [{k: (v is not None if k in ('updated_at', 'acked_at') else v) for k, v in dict(r).items()} for r in rows]
+        times = ('updated_at', 'acked_at', 'linked_at', 'checked_at', 'at')
+        return [{k: (v is not None if k in times else v) for k, v in dict(r).items()} for r in rows]
+
+    def scrub(value):
+        if isinstance(value, dict):
+            return {k: (v is not None if k in ('linked_at', 'checked_at', 'at') else scrub(v)) for k, v in value.items()}
+        return [scrub(v) for v in value] if isinstance(value, list) else value
 
     def run(port):
         restore(state)
@@ -4445,7 +4464,7 @@ def acs_tests(db):
             status, headers, data = request(port, 'GET', path, cookie)
             if port == RS:
                 assert headers.get('x-nms-engine') == 'rust', (path, status, data[:500])
-            out.append((path, status, json.loads(data)))
+            out.append((path, status, scrub(json.loads(data))))
 
         for path in reads:
             get(path)
@@ -4453,7 +4472,7 @@ def acs_tests(db):
             status, headers, data = request(port, method, path, cookie, body, {'X-Requested-With': 'XMLHttpRequest'})
             if port == RS:
                 assert (headers.get('x-nms-engine') == 'rust') == native, (method, path, body, status, data[:500])
-            out.append((path, status, json.loads(data)))
+            out.append((path, status, scrub(json.loads(data))))
         for path in reads:
             get(path)
         columns = {n: [r[1] for r in db.execute(f'PRAGMA table_info({n})')] for n in tables}

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-413 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+415 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -18,12 +18,12 @@ Dibuat oleh `tools/routes.py`.
 |---|---|---|
 | GET | `/static/<path:filename>` | - |
 
-## routes_acs (9/21)
+## routes_acs (11/21)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| GET | `/api/acs/devices` | - |
-| GET | `/api/acs/devices/<int:device_id>` | - |
+| GET | `/api/acs/devices` | ya |
+| GET | `/api/acs/devices/<int:device_id>` | ya |
 | POST | `/api/acs/devices/<int:device_id>/action` | - |
 | GET | `/api/acs/devices/<int:device_id>/config` | - |
 | POST | `/api/acs/devices/<int:device_id>/config` | - |

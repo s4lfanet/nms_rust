@@ -6791,9 +6791,10 @@ def acs_action_tests(db, env, source):
             body = json.loads(self.rfile.read(int(self.headers['content-length'])))
             if isinstance(body.get('idempotency_key'), str):
                 body['idempotency_key'] = body['idempotency_key'].rsplit('-', 1)[0]
-            command = body.get('request', {}).get('command_key')
-            if command:
-                body['request']['command_key'] = command.rsplit('-', 1)[0]
+            for name in ('command_key', 'parameter_key'):
+                command = body.get('request', {}).get(name)
+                if command:
+                    body['request'][name] = command.rsplit('-', 1)[0]
             self.note(body)
             if self.path.endswith('/connection-request'):
                 return self.send(200, {'status': state['cr'], 'detail': 'ok'})
@@ -6813,7 +6814,7 @@ def acs_action_tests(db, env, source):
          f"with app.app_context(): print('HASIL=' + encrypt_field({token!r}))"],
         cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
     tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_cr', 'acs_config_change',
-              'onu_config_lock', 'system_config')
+              'onu_config_lock', 'acs_parameters', 'system_config')
     saved = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
 
     def restore(state_):
@@ -6845,6 +6846,14 @@ def acs_action_tests(db, env, source):
     add('acs_device_cr', device_id=1, username='cpe', password_enc=encrypted, updated_at=stamp)
     add('acs_tasks', id=9, device_key='K-1', rpc='Reboot', status='queued', idempotency_key='i-70', created_at=stamp)
     add('acs_tasks', id=8, device_key='K-1', rpc='Reboot', status='queued', created_at=stamp)
+    lan = 'InternetGatewayDevice.LANDevice.1.'
+    wan = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.'
+    ssid, phrase = lan + 'WLANConfiguration.1.SSID', lan + 'WLANConfiguration.1.' + ''.join(('Key', 'Pass', 'phrase'))
+    for path, value, kind in ((ssid, 'lama', 'xsd:string'), (phrase, '', 'xsd:string'),
+                              (lan + 'WLANConfiguration.1.Enable', '1', 'xsd:boolean'),
+                              (lan + 'WLANConfiguration.1.Channel', '6', 'xsd:unsignedInt'),
+                              (wan + '1.Username', 'u@uji', 'xsd:string'), (wan + '1.Enable', '1', 'xsd:boolean')):
+        add('acs_parameters', device_id=1, path=path, value=value, xsd_type=kind, writable=1, updated_at=stamp)
     db.commit()
     seeded = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
     one, two = '/api/acs/devices/1', f'/api/onu/{onu}/acs'
@@ -6873,6 +6882,22 @@ def acs_action_tests(db, env, source):
 
         for native, path, body in steps:
             go(native, path, body)
+        yes, config = 'UBAH KONFIGURASI', f'{one}/config'
+        change = [{'name': ssid, 'value': 'baru'}, {'name': phrase, 'value': '-'.join(('sandi', 'wifi', 'uji'))},
+                  {'name': lan + 'WLANConfiguration.1.Enable', 'value': False},
+                  {'name': lan + 'WLANConfiguration.1.Channel', 'value': ' 11 '}]
+        go(True, config, {'confirm': yes, 'set': change})
+        go(True, config, {'confirm': yes, 'add': [wan], 'delete': [wan + '1.'], 'confirm_delete': 'HAPUS OBJEK'})
+        for bad in ({}, {'confirm': yes}, {'confirm': yes, 'set': 'x'},
+                    {'confirm': yes, 'set': [{'name': 'Lain.X', 'value': '1'}]},
+                    {'confirm': yes, 'set': [{'name': lan + 'WLANConfiguration.1.Channel', 'value': 999}]},
+                    {'confirm': yes, 'add': ['Lain.X.']}, {'confirm': yes, 'delete': [wan + '1.']},
+                    {'confirm': yes, 'delete': [wan + '7.'], 'confirm_delete': 'HAPUS OBJEK'}):
+            go(False, config, bad)
+        for code in (400, 500):
+            state['task_code'] = code
+            go(True, config, {'confirm': yes, 'set': change[:1]})
+        state['task_code'] = 200
         for code in (400, 409, 500):
             state['task_code'] = code
             go(True, f'{one}/action', {'action': 'reboot'})

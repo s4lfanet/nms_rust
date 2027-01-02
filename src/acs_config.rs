@@ -14,14 +14,14 @@ const SECRET_LEAF: [&str; 6] = [
     "community",
 ];
 
-struct Param {
+pub(crate) struct Param {
     value: String,
     xsd: String,
     writable: Option<bool>,
     secret: bool,
 }
 
-type Params = HashMap<String, Param>;
+pub(crate) type Params = HashMap<String, Param>;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
@@ -50,7 +50,7 @@ fn natural(s: &str) -> Vec<Part> {
     }
 }
 
-fn load(conn: &Connection, device: i64) -> Sql<Params> {
+pub(crate) fn load(conn: &Connection, device: i64) -> Sql<Params> {
     let mut stmt = conn.prepare(
         "SELECT path, value, xsd_type, writable, secret FROM acs_parameters WHERE device_id = ?1",
     )?;
@@ -284,7 +284,7 @@ fn admin_sections(ps: &Params) -> Sql<Vec<Value>> {
     Ok(out)
 }
 
-fn build(model: &str, ps: &Params) -> Sql<Vec<Value>> {
+pub(crate) fn build(model: &str, ps: &Params) -> Sql<Vec<Value>> {
     let mut out = Vec::new();
     for (key, pattern, leaves) in specs(model) {
         let rx = regex::Regex::new(&format!("^({pattern})")).expect("pola tetap");

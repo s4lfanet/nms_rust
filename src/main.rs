@@ -3,6 +3,7 @@
 
 mod acs;
 mod acs_action;
+mod acs_apply;
 mod acs_config;
 mod acs_devices;
 mod acs_map;

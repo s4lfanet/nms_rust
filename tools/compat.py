@@ -4433,6 +4433,25 @@ def acs_tests(db):
                                        ('optical.tx_power', '2', 0, ago(hours=1)), ('aaa.lain', None, 1, ago(hours=1))):
         add('acs_device_state', device_id=1, domain=domain, value=value, valid=valid, raw_path=domain,
             raw_value='r', updated_at=when)
+    wlan = root + 'LANDevice.1.WLANConfiguration.1.'
+    wan = root + 'WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.'
+    web = root + 'DeviceInfo.X_UJI_ServiceManage.X_UJI_WebUserInfo.'
+    for path, value, kind, writable in (
+            (wlan + 'SSID', 'rumah', 'xsd:string', 1), (wlan + 'Enable', '1', 'xsd:boolean', 1),
+            (wlan + 'PreSharedKey.1.' + field, '', 'string', 1), (wlan + 'PreSharedKey.1.PreSharedKey', '', 'string', 1),
+            (wlan + 'Channel', '6', 'unsignedInt', None), (wlan + 'BSSID', 'aa:bb', 'string', 0),
+            (root + 'LANDevice.1.WLANConfiguration.10.SSID', 'sepuluh', 'string', 1),
+            (root + 'LANDevice.1.WLANConfiguration.2.SSID', 'dua', 'string', 0),
+            (wan + 'Username', 'plg', 'string', 1), (wan + 'VLANID', '100', 'unsignedInt', 1),
+            (web + 'UserName', 'admin', 'string', 1), (web + 'Enable', 'true', 'boolean', 1),
+            (web + 'Lain', 'z', 'string', 1),
+            (root + 'LANDevice.1.Hosts.Host.2.HostName', '', 'string', 0),
+            (root + 'LANDevice.1.Hosts.Host.2.IPAddress', '192.168.1.3', 'string', 0),
+            (root + 'LANDevice.1.Hosts.Host.2.Active', '0', 'boolean', 0),
+            (root + 'LANDevice.1.Hosts.Host.10.X_HostName', 'hp', 'string', 0),
+            (root + 'LANDevice.1.Hosts.Host.10.Active', 'TRUE', 'boolean', 0)):
+        add('acs_parameters', device_id=1, path=path, value=value, xsd_type=kind, secret=0,
+            **({} if writable is None else {'writable': writable}), updated_at=ago(hours=1))
     add('acs_device_events', device_id=1, code='2 PERIODIC', command_key='', at=ago(hours=1))
     db.execute("UPDATE acs_tasks SET result = ? WHERE id = 1", ('{"params": [1, 2], "x": 1}',))
     db.execute("UPDATE acs_tasks SET result = ? WHERE id = 4", ('[1]',))
@@ -4448,6 +4467,7 @@ def acs_tests(db):
              '/api/acs/tasks?rpc=Reboot', '/api/acs/faults', '/api/acs/faults?acked=1', '/api/acs/faults?code=9001',
              '/api/acs/faults?per_page=2&page=2', '/api/acs/remote', '/api/acs/devices', '/api/acs/devices/1',
              '/api/acs/devices/2', '/api/acs/devices/3']
+    reads += [f'/api/acs/devices/{i}/config' for i in (1, 2, 3)]
     reads += [f'/api/acs/devices?{q}' for q in (
         'filter=mapped', 'filter=unmapped', 'filter=stale', 'filter=manual', 'filter=silent', 'filter=silent&days=30',
         'filter=online', 'filter=offline', 'tag=B', 'q=aabb.cc00', 'q=rumah', 'q=zte', 'q=s2', 'sort=model',
@@ -4507,6 +4527,9 @@ def acs_tests(db):
         columns = {n: [r[1] for r in db.execute(f'PRAGMA table_info({n})')] for n in tables}
         rows = {n: clean(dict(zip(columns[n], r)) for r in db.execute(f'SELECT * FROM {n} ORDER BY id'))
                 for n in tables}
+        # Poller Python menulis kunci lain kapan saja; bandingkan hanya kunci ACS.
+        rows['system_config'] = [{k: v for k, v in r.items() if k != 'id'} for r in rows['system_config']
+                                 if str(r['key']).startswith(('acs_', 'genieacs_'))]
         for r in rows['system_config']:
             if r['key'] == 'genieacs_nbi_password':
                 r['value'] = bool(r['value'])
@@ -6608,6 +6631,143 @@ def topology_tests(db):
     print(f'OK sama topologi SNMP ({len(paths)} permintaan)')
 
 
+def acs_action_tests(db, env, source):
+    """Perintah modem & pembatalan tugas (server ACS tiruan): permintaan, jawaban, salinan, dan log sama."""
+    import threading
+    from datetime import datetime, timedelta, timezone
+    state = {'calls': [], 'task_code': 200, 'cr': 'sent'}
+
+    def task(number, status):
+        return {'id': number, 'device_key': 'K-1', 'rpc': 'Reboot', 'status': status, 'attempts': 0,
+                'max_attempts': 3, 'priority': 0, 'payload': '{}', 'payload_encrypted': False,
+                'idempotency_key': f'i-{number}', 'created_at': '2026-01-02 03:04:05', 'asing': 1}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, code, data):
+            raw = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def note(self, body=None):
+            state['calls'].append((self.command, self.path.split('&since=')[0], self.headers.get('authorization'), body))
+
+        def do_GET(self):
+            self.note()
+            if self.path.startswith('/api/v1/sync/tasks'):
+                return self.send(200, {'rows': [task(70, 'queued'), task(71, 'completed'), task(72, 'cancelled')],
+                                       'server_time': '2026-01-02 03:04:05'})
+            if self.path == '/api/v1/profiles/zte':
+                return self.send(200, {'refresh': ['InternetGatewayDevice.DeviceInfo.', 'Device.X.', 5]})
+            self.send(404, {'error': 'tidak ada'})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            if isinstance(body.get('idempotency_key'), str):
+                body['idempotency_key'] = body['idempotency_key'].rsplit('-', 1)[0]
+            command = body.get('request', {}).get('command_key')
+            if command:
+                body['request']['command_key'] = command.rsplit('-', 1)[0]
+            self.note(body)
+            if self.path.endswith('/connection-request'):
+                return self.send(200, {'status': state['cr'], 'detail': 'ok'})
+            if state['task_code'] != 200:
+                return self.send(state['task_code'], {'error': 'ditolak uji'})
+            self.send(200, {'id': 55, 'status': 'queued'})
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    token = '-'.join(('token', 'acs', 'uji', 'yang', 'cukup', 'panjang'))
+    encrypted = subprocess.run(
+        [sys.executable, '-c', "from app import app\nfrom models import encrypt_field\n"
+         f"with app.app_context(): print('HASIL=' + encrypt_field({token!r}))"],
+        cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
+    tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_cr', 'acs_config_change',
+              'onu_config_lock', 'system_config')
+    saved = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+
+    def restore(state_):
+        for n, rows_ in state_.items():
+            db.execute(f'DELETE FROM {n}')
+            for row in rows_:
+                db.execute(f"INSERT INTO {n} VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def add(table, **values):
+        for _, name, kind, required, default, key in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if required and default is None and not key and name not in values:
+                values[name] = 0 if 'INT' in kind.upper() or 'BOOL' in kind.upper() else ''
+        db.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                   tuple(values.values()))
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    stamp = (now - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S.%f')
+    for n in tables[:-1]:
+        db.execute(f'DELETE FROM {n}')
+    db.execute("DELETE FROM system_config WHERE key LIKE 'acs_%'")
+    for key, value in (('acs_remote_url', f'http://127.0.0.1:{web.server_address[1]}'), ('acs_remote_token', encrypted),
+                       ('acs_sync_cursor', json.dumps({'tasks': {'since': '2026-01-01 00:00:00'}}))):
+        add('system_config', key=key, value=value)
+    onu = db.execute('SELECT id FROM onus ORDER BY id LIMIT 1').fetchone()[0]
+    add('acs_devices', id=1, device_key='K-1', data_model='tr098', profile_key='zte')
+    add('acs_devices', id=2, device_key='K-2')
+    add('acs_device_map', device_id=1, onu_id=onu, confidence='exact', linked_at=stamp)
+    add('acs_device_cr', device_id=1, username='cpe', password_enc=encrypted, updated_at=stamp)
+    add('acs_tasks', id=9, device_key='K-1', rpc='Reboot', status='queued', idempotency_key='i-70', created_at=stamp)
+    add('acs_tasks', id=8, device_key='K-1', rpc='Reboot', status='queued', created_at=stamp)
+    db.commit()
+    seeded = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
+    one, two = '/api/acs/devices/1', f'/api/onu/{onu}/acs'
+    steps = [(True, f'{one}/action', {'action': 'refresh'}), (True, f'{one}/action', {'action': 'reboot'}),
+             (True, f'{two}/action', {'action': 'factory_reset', 'confirm': 'FACTORY RESET'}),
+             (False, f'{one}/action', {'action': 'factory_reset'}), (False, f'{one}/action', {'action': 'x'}),
+             (False, '/api/acs/devices/9/action', {'action': 'reboot'}),
+             (False, '/api/acs/devices/2/action', {'action': 'refresh'}),
+             (True, f'{one}/tasks/8/cancel', None), (True, f'{two}/tasks/70/cancel', None),
+             (False, '/api/acs/devices/2/tasks/8/cancel', None), (False, f'{two}/tasks/999/cancel', None)]
+
+    def run(port):
+        restore(seeded)
+        out = []
+
+        def go(native, path, body):
+            mark = last_log(db)
+            state['calls'].clear()
+            status, headers, data = request(port, 'POST', path, cookie, body, {'X-Requested-With': 'x'})
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (path, body, status, data[:500])
+            rows = db.execute('SELECT id, device_key, rpc, status, idempotency_key, created_at, payload_encrypted '
+                              'FROM acs_tasks ORDER BY id').fetchall()
+            out.append((path, body, status, json.loads(data), list(state['calls']), [tuple(r) for r in rows],
+                        log_rows(db, mark)))
+
+        for native, path, body in steps:
+            go(native, path, body)
+        for code in (400, 409, 500):
+            state['task_code'] = code
+            go(True, f'{one}/action', {'action': 'reboot'})
+            go(True, f'{one}/tasks/70/cancel', None)
+        state['task_code'], state['cr'] = 200, 'failed'
+        go(True, f'{one}/action', {'action': 'reboot'})
+        state['cr'] = 'sent'
+        return out
+
+    results = run(PY), run(RS)
+    for a, b in zip(*results):
+        assert a == b, ('perintah ACS', a, b)
+    restore(saved)
+    web.shutdown()
+    print(f'OK sama perintah ACS ({len(results[0])} permintaan)')
+
+
 def acs_tag_tests(db):
     """Tag modem (tanpa server ACS terpisah) dan kredensial Connection Request sama dengan Python."""
     status, headers, data = request(PY, 'POST', '/api/auth/login',
@@ -7079,6 +7239,7 @@ def main():
         settings_tests(db)
         settings_write_tests(db)
         acs_tests(db)
+        acs_action_tests(db, env, source)
         dd_tests(db)
         dd_poller_tests(db, env, source, binary)
         rx_history_tests(db, env, source, binary)

@@ -3,6 +3,7 @@
 //! perintah yang sudah terkirim tidak pernah diulang.
 
 use crate::{
+    acs_action::{self, Target as Command},
     admin::{self, Me, Note, Reply},
     config::Config,
     db,
@@ -46,6 +47,10 @@ pub enum AcsOp {
     TagsBulk,
     /// Uji koneksi tanpa menyimpan.
     Probe,
+    /// Perintah ke modem.
+    Action(Command),
+    /// Batalkan tugas.
+    Cancel(Command, i64),
 }
 
 pub fn route(method: &str, path: &str) -> Option<AcsOp> {
@@ -65,6 +70,27 @@ pub fn route(method: &str, path: &str) -> Option<AcsOp> {
                 .flatten()
                 .map(AcsOp::TagsPut)
         }
+        ("POST", _) => command(path),
+        _ => None,
+    }
+}
+
+/// `/api/{acs/devices|onu}/<id>/[acs/]action` atau `.../tasks/<id>/cancel`.
+fn command(path: &str) -> Option<AcsOp> {
+    let id = |t: &str| {
+        (!t.is_empty() && t.len() <= 9 && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse::<i64>().ok())
+            .flatten()
+    };
+    let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
+    let (target, tail) = match parts.as_slice() {
+        ["acs", "devices", n, tail @ ..] => (Command::Device(id(n)?), tail),
+        ["onu", n, "acs", tail @ ..] => (Command::Onu(id(n)?), tail),
+        _ => return None,
+    };
+    match tail {
+        ["action"] => Some(AcsOp::Action(target)),
+        ["tasks", task, "cancel"] => Some(AcsOp::Cancel(target, id(task)?)),
         _ => None,
     }
 }
@@ -81,7 +107,7 @@ fn setting(conn: &Connection, key: &str) -> Sql<String> {
 }
 
 /// (url, token): environment, lalu pengaturan web. Token kosong = belum diatur.
-fn target(conn: &Connection, cfg: &Config) -> Sql<(String, String)> {
+pub(crate) fn target(conn: &Connection, cfg: &Config) -> Sql<(String, String)> {
     if let Some((url, token)) = &cfg.acs_env {
         let url = if url.is_empty() { DEFAULT_URL } else { url };
         return Ok((url.trim_end_matches('/').into(), token.clone()));
@@ -95,7 +121,7 @@ fn target(conn: &Connection, cfg: &Config) -> Sql<(String, String)> {
     })
 }
 
-enum Answer {
+pub(crate) enum Answer {
     /// Belum ada yang dikirim, atau jawaban yang tidak bisa ditiru.
     Delegate,
     /// Terkirim tetapi tidak terjawab.
@@ -105,7 +131,13 @@ enum Answer {
     Failed(u16, String),
 }
 
-fn call(base: &str, token: &str, method: &'static str, path: &str, body: Option<Value>) -> Answer {
+pub(crate) fn call(
+    base: &str,
+    token: &str,
+    method: &'static str,
+    path: &str,
+    body: Option<Value>,
+) -> Answer {
     let mut headers = vec![("Authorization", format!("Bearer {token}"))];
     if body.is_some() {
         headers.push(("Content-Type", "application/json".into()));
@@ -462,6 +494,11 @@ pub fn run(
     }
     if !me.has("genieacs_manage") {
         return Ok(None);
+    }
+    match op {
+        AcsOp::Action(target) => return acs_action::action(conn, cfg, me, target, data),
+        AcsOp::Cancel(target, task) => return acs_action::cancel(conn, cfg, me, target, task),
+        _ => {}
     }
     if op == AcsOp::Probe {
         return probe(conn, cfg, data);

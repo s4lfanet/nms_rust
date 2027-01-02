@@ -160,6 +160,19 @@ fn saved_remote(conn: &Connection, cfg: &Config) -> Sql<(String, String)> {
     Ok((setting(conn, "acs_remote_url")?, token))
 }
 
+pub(crate) fn token(conn: &Connection, cfg: &Config) -> Sql<String> {
+    Ok(target(conn, cfg)?.1)
+}
+
+/// `acs_sync.status()` bila mode remote aktif, selain itu null.
+pub(crate) fn sync_status(conn: &Connection, cfg: &Config) -> Sql<Value> {
+    let (url, token) = saved_remote(conn, cfg)?;
+    if cfg.acs_env.is_some() || url.is_empty() || token.is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_str(&setting(conn, "acs_sync_status")?).unwrap_or_else(|_| json!({})))
+}
+
 /// `normalize_url` untuk bentuk polos `http(s)://host[:port]`; selain itu Python.
 fn normalize_url(raw: &str) -> Option<&str> {
     let url = raw.trim().trim_end_matches('/');

@@ -273,6 +273,8 @@ def ftth_write_tests(db, env):
             out[n] = [scrub(dict(zip(columns, row))) for row in db.execute(f'SELECT * FROM {n} ORDER BY id')]
         out['system_config'] = [{k: v for k, v in r.items() if not k.startswith('gmaps') and k != 'value'}
                                 if str(r['key']).startswith('gmaps') else r for r in out['system_config']]
+        # Poller Python menulis denyutnya sendiri kapan saja; bukan hasil permintaan yang diuji.
+        out['system_config'] = [r for r in out['system_config'] if not str(r.get('key')).startswith('job_beat_')]
         return out
 
     state = snapshot()
@@ -4367,7 +4369,7 @@ def acs_tests(db):
     """Integrasi ACS (database saja): baca & simpan sama di Python dan Rust."""
     from datetime import datetime, timedelta, timezone
     tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_label', 'acs_device_tag', 'acs_fault_ack',
-              'acs_map_history', 'acs_parameters', 'system_config')
+              'acs_map_history', 'acs_parameters', 'acs_device_state', 'acs_device_events', 'system_config')
     status, headers, data = request(PY, 'POST', '/api/auth/login',
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
@@ -4400,7 +4402,7 @@ def acs_tests(db):
     add('acs_devices', id=2, device_key='K-2', serial_number='S2', last_inform_at=ago(days=10))
     add('acs_devices', id=3, device_key='K-3', serial_number='S3', last_inform_at=None)
     add('acs_device_map', device_id=1, onu_id=onu, confidence='exact', linked_at=ago(days=3))
-    add('acs_device_label', device_id=2, label='Rumah dua')
+    add('acs_device_label', device_id=2, label='Rumah dua', updated_at=ago(days=1))
     add('acs_device_tag', device_id=1, tag='b', created_at=ago(days=1))
     add('acs_device_tag', device_id=2, tag='b', created_at=ago(days=1))
     add('acs_device_tag', device_id=2, tag='a', created_at=ago(days=1))
@@ -4415,6 +4417,26 @@ def acs_tests(db):
     db.execute('UPDATE acs_devices SET serial_number = ? WHERE id = 3', (serial,))
     add('acs_parameters', device_id=2, path='InternetGatewayDevice.WANDevice.1.WANPPPConnection.1.Username',
         value='Pelanggan-Uji', secret=0, updated_at=ago(hours=1))
+    root = 'InternetGatewayDevice.'
+    add('acs_parameters', device_id=1, path=root + 'ManagementServer.PeriodicInformInterval', value='300',
+        secret=0, xsd_type='unsignedInt', updated_at=ago(hours=1))
+    add('acs_parameters', device_id=1, path=root + 'LANDevice.1.WLANConfiguration.1.KeyPassphrase', value='',
+        secret=1, updated_at=ago(hours=1))
+    add('acs_parameters', device_id=2, path=root + 'WANDevice.1.WANIPConnection.1.MACAddress',
+        value='AA:BB:CC:00:11:22', secret=0, updated_at=ago(hours=1))
+    db.execute("UPDATE acs_devices SET mac_address = 'aa:bb:cc:00:11:22', manufacturer = 'ZTE', "
+               "data_model = 'tr098', profile_key = 'zte', profile_version = 2, profile_status = 'ok' WHERE id = 1")
+    for domain, value, valid, when in (('optical.rx_power', '-21.5 dBm', 1, ago(hours=1)),
+                                       ('wan.ip', '10.0.0.2', 1, ago(days=3)), ('lan.hosts', 'x', 1, ago(hours=1)),
+                                       ('optical.tx_power', '2', 0, ago(hours=1)), ('aaa.lain', None, 1, ago(hours=1))):
+        add('acs_device_state', device_id=1, domain=domain, value=value, valid=valid, raw_path=domain,
+            raw_value='r', updated_at=when)
+    add('acs_device_events', device_id=1, code='2 PERIODIC', command_key='', at=ago(hours=1))
+    db.execute("UPDATE acs_tasks SET result = ? WHERE id = 1", ('{"params": [1, 2], "x": 1}',))
+    db.execute("UPDATE acs_tasks SET result = ? WHERE id = 4", ('[1]',))
+    db.execute("INSERT INTO system_config (key, value) VALUES ('acs_pinned_params', ?)",
+               (json.dumps([root + 'ManagementServer.PeriodicInformInterval',
+                            root + 'LANDevice.1.WLANConfiguration.1.KeyPassphrase', 'Device.Tidak.Ada']),))
     db.commit()
     state = snapshot()
 
@@ -4422,7 +4444,12 @@ def acs_tests(db):
              '/api/acs/map-history', f'/api/acs/map-history?onu_id={onu}', '/api/acs/map-history?device_key=K-2',
              '/api/acs/tags', '/api/acs/silent', '/api/acs/tasks', '/api/acs/tasks?status=failed&per_page=2&page=2',
              '/api/acs/tasks?rpc=Reboot', '/api/acs/faults', '/api/acs/faults?acked=1', '/api/acs/faults?code=9001',
-             '/api/acs/faults?per_page=2&page=2', '/api/acs/remote']
+             '/api/acs/faults?per_page=2&page=2', '/api/acs/remote', '/api/acs/devices', '/api/acs/devices/1',
+             '/api/acs/devices/2', '/api/acs/devices/3']
+    reads += [f'/api/acs/devices?{q}' for q in (
+        'filter=mapped', 'filter=unmapped', 'filter=stale', 'filter=manual', 'filter=silent', 'filter=silent&days=30',
+        'filter=online', 'filter=offline', 'tag=B', 'q=aabb.cc00', 'q=rumah', 'q=zte', 'q=s2', 'sort=model',
+        'sort=serial', 'sort=vendor', 'per_page=2&page=2')]
     long = 'InternetGatewayDevice.DeviceInfo.UpTime'
     writes = [
         (True, 'POST', '/api/acs/reconcile', None),
@@ -4452,7 +4479,7 @@ def acs_tests(db):
 
     def scrub(value):
         if isinstance(value, dict):
-            return {k: (v is not None if k in ('linked_at', 'checked_at', 'at') else scrub(v)) for k, v in value.items()}
+            return {k: (v is not None if k in ('linked_at', 'checked_at', 'at', 'age_seconds') else scrub(v)) for k, v in value.items()}
         return [scrub(v) for v in value] if isinstance(value, list) else value
 
     def run(port):

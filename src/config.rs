@@ -12,6 +12,8 @@ pub struct Config {
     pub pollers: String,
     /// Rute Telnet OLT dilayani Rust (NMS_RUST_TELNET=1). Bawaan: Python.
     pub telnet: bool,
+    /// Route sync OLT dilayani Rust (NMS_RUST_SYNC=1). Bawaan: Python.
+    pub sync: bool,
     /// Untuk mengirim perubahan ke WebSocket Python (ws_bridge.py).
     pub internal_key: Option<String>,
     pub ws: String,
@@ -35,6 +37,8 @@ pub struct Config {
     pub cookie_samesite: String,
     /// Dengan Redis, hitungan percobaan login dipegang Python.
     pub redis: bool,
+    /// Untuk kunci sync yang sama dengan Python.
+    pub redis_url: Option<String>,
 }
 
 pub fn parse_env_file(text: &str) -> HashMap<String, String> {
@@ -85,6 +89,7 @@ impl Config {
             data: data_dir.clone(),
             pollers: get("NMS_RUST_POLLERS").unwrap_or_default(),
             telnet: get("NMS_RUST_TELNET").is_some_and(|v| v == "1"),
+            sync: get("NMS_RUST_SYNC").is_some_and(|v| v == "1"),
             internal_key: get("INTERNAL_API_KEY"),
             ws: get("NMS_WS_BACKEND").unwrap_or_else(|| "127.0.0.1:8765".into()),
             listen: listen
@@ -100,6 +105,7 @@ impl Config {
                 .then(|| data_dir.join("instance").join("nms.db")),
             cookie_secure: get("SESSION_COOKIE_SECURE").is_none_or(|v| v == "1"),
             redis: get("REDIS_URL").is_some(),
+            redis_url: get("REDIS_URL").filter(|u| !u.is_empty()),
             cookie_samesite: get("SESSION_COOKIE_SAMESITE").unwrap_or_else(|| "Lax".into()),
         })
     }

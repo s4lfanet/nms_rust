@@ -100,7 +100,8 @@ RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true
-PrivateTmp=true
+# /tmp dipakai bersama Python untuk kunci sync per OLT.
+PrivateTmp=false
 
 [Install]
 WantedBy=multi-user.target

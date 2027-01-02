@@ -13,7 +13,7 @@ use rusqlite::{Connection, Result as Sql};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
 
-struct Found {
+pub(crate) struct Found {
     port: String,
     sn: String,
     vendor: String,
@@ -200,7 +200,7 @@ impl Patterns {
     }
 }
 
-fn unregistered(tn: &mut Telnet) -> Option<Vec<Found>> {
+pub(crate) fn unregistered(tn: &mut Telnet) -> Option<Vec<Found>> {
     let patterns = Patterns::new()?;
     let mut output = clean(&tn.command("show pon onu uncfg", 15)?);
     let lower = output.to_lowercase();

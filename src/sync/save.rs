@@ -1,5 +1,4 @@
-//! Simpan hasil "light sync" ke database (`sync_helper.py: _save_sync_result`
-//! dengan `light=True`). Satu transaksi; Python commit tiap 100 ONU.
+//! Simpan hasil sync ke database (`sync_helper.py: _save_sync_result`). Satu transaksi; Python commit tiap 100 ONU.
 //!
 //! Beda yang disengaja: baris ONU usang yang dihapus karena serialnya pindah
 //! posisi ikut dibersihkan data turunannya. Python hanya menghapus barisnya dan
@@ -7,7 +6,9 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Result as Sql};
 use serde_json::Value;
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
+
+use super::save_config;
 
 const VENDORS: [&str; 7] = [
     "zte",
@@ -337,7 +338,7 @@ fn apply(conn: &Connection, olt: i64, id: i64, item: &Value, index: i64, now: &s
 }
 
 /// Kolom OLT yang berasal dari hasil poll.
-fn system(conn: &Connection, olt: i64, result: &Value) -> Sql<()> {
+fn system(conn: &Connection, olt: i64, result: &Value, full: bool) -> Sql<()> {
     let info = &result["system"];
     let flag = |key: &str| result[key].as_bool().unwrap_or(false);
     conn.execute(
@@ -357,6 +358,14 @@ fn system(conn: &Connection, olt: i64, result: &Value) -> Sql<()> {
     if flag("telnet_ok") {
         conn.execute(
             "UPDATE olts SET telnet_status = 'connected' WHERE id = ?1",
+            [olt],
+        )?;
+    } else if full {
+        conn.execute(
+            "UPDATE olts SET telnet_status = CASE
+                 WHEN (coalesce(telnet_enabled, 0) <> 0 OR coalesce(ssh_enabled, 0) <> 0)
+                      AND coalesce(cli_username, '') <> '' THEN 'disconnected'
+                 ELSE 'not_configured' END WHERE id = ?1",
             [olt],
         )?;
     }
@@ -397,6 +406,16 @@ fn counters(conn: &Connection, olt: i64, now: &str) -> Sql<()> {
 /// Mengembalikan jumlah ONU dari hasil poll. Baris yang tak terlihat tidak
 /// dihapus: satu walk SNMP bisa saja terlewat.
 pub fn save_light(conn: &Connection, olt: i64, result: &Value, now: &str) -> Sql<usize> {
+    save(conn, olt, result, now, false)
+}
+
+/// Full sync: konfigurasi ikut ditulis dan ONU yang hilang dihapus, kecuali
+/// hasilnya jauh lebih sedikit dari yang dikenal (dianggap walk tak lengkap).
+pub fn save_full(conn: &Connection, olt: i64, result: &Value, now: &str) -> Sql<usize> {
+    save(conn, olt, result, now, true)
+}
+
+fn save(conn: &Connection, olt: i64, result: &Value, now: &str, full: bool) -> Sql<usize> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     if conn
         .query_row("SELECT 1 FROM olts WHERE id = ?1", [olt], |_| Ok(()))
@@ -405,12 +424,18 @@ pub fn save_light(conn: &Connection, olt: i64, result: &Value, now: &str) -> Sql
     {
         return Ok(0);
     }
-    system(conn, olt, result)?;
+    system(conn, olt, result, full)?;
+    if full {
+        save_config::save(conn, olt, result, now)?;
+    }
     let list = dedupe(result["onus"].as_array().map_or(&[][..], Vec::as_slice));
     let (mut rows, by_serial) = existing(conn, olt)?;
     reconcile(conn, &mut rows, &list)?;
+    let known = rows.len();
+    let mut seen = HashSet::new();
     for (i, item) in list.iter().enumerate() {
         let index = index_of(item, i);
+        seen.insert(index);
         let id = match rows.get(&index) {
             Some(row) => row.id,
             None => {
@@ -439,7 +464,28 @@ pub fn save_light(conn: &Connection, olt: i64, result: &Value, now: &str) -> Sql
         };
         apply(conn, olt, id, item, index, now)?;
     }
+    if full {
+        let incomplete = known >= 20 && (list.len() as f64) < known as f64 * 0.9;
+        if !incomplete {
+            let mut gone: Vec<i64> = rows
+                .values()
+                .filter(|r| !seen.contains(&r.index))
+                .map(|r| r.id)
+                .collect();
+            gone.sort_unstable();
+            for id in gone {
+                delete_onu(conn, id)?;
+            }
+        }
+    }
     counters(conn, olt, now)?;
+    if full {
+        conn.execute(
+            "UPDATE olts SET last_full_sync = ?2 WHERE id = ?1",
+            params![olt, now],
+        )?;
+        save_config::pon_counts(conn, olt)?;
+    }
     tx.commit()?;
     Ok(list.len())
 }
@@ -452,13 +498,14 @@ mod tests {
 
     const OLD: &str = "2020-01-01 00:00:00.000000";
     const NOW: &str = "2027-01-01 10:00:00.000000";
-    const TIMES: [&str; 6] = [
+    const TIMES: [&str; 7] = [
         "created_at",
         "last_seen",
         "last_online",
         "last_offline",
         "polled_at",
         "last_sync",
+        "last_full_sync",
     ];
 
     fn load(case: &Value) -> Connection {
@@ -549,6 +596,21 @@ mod tests {
                 for (a, b) in got.iter().zip(want) {
                     assert_eq!(a, b, "{table}, kasus {}", case["name"]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn full_sama_dengan_python() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../tests/golden/save_full.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let conn = load(case);
+            let count = save_full(&conn, 1, &case["result"], NOW).unwrap();
+            assert_eq!(json!(count), case["count"], "kasus {}", case["name"]);
+            for (table, want) in case["after"].as_object().unwrap() {
+                let got = Value::from(dump(&conn, table));
+                assert_eq!(&got, want, "{table}, kasus {}", case["name"]);
             }
         }
     }

@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod chassis;
+pub mod cli;
 pub mod config;
 pub mod epon;
 pub mod probe;

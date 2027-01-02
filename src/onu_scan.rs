@@ -22,7 +22,7 @@ struct Found {
     epon: bool,
 }
 
-fn vendor(sn: &str) -> String {
+pub(crate) fn vendor(sn: &str) -> String {
     let sn = sn.to_uppercase();
     for (prefix, name) in [
         ("FHTT", "Fiberhome"),

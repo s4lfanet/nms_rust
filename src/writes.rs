@@ -8,6 +8,7 @@
 use crate::{
     acs, acs_map, acs_remote,
     admin::{self, saved, Me, Note, Reply},
+    cloudflare,
     config::Config,
     db, dd, extras, field, files, ftth_write, genieacs, notify_test, olt, olt_admin, olt_cmd,
     olt_copy, olt_prof, olt_system, olt_test, olt_uplink, omci_section, omci_wan, onu_action,
@@ -60,6 +61,7 @@ pub enum Write {
     PreRegister,
     UplinkRefresh(i64),
     Vps(vps_routes::VpsOp),
+    Cloudflare(cloudflare::CfOp),
     OltSystem(olt_system::SystemOp),
     OnuStatus(i64),
     Onu(i64, onu_action::OnuCmd),
@@ -136,6 +138,7 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
             .or_else(|| notify_test::route(method.as_str(), path).map(Notify))
             .or_else(|| olt_admin::route(method.as_str(), path).map(Olt))
             .or_else(|| vps_routes::route(method.as_str(), path).map(Vps))
+            .or_else(|| cloudflare::route(method.as_str(), path).map(Cloudflare))
             .or_else(|| olt_system::route(method.as_str(), path).map(OltSystem))
             .or_else(|| olt_cmd::route(method.as_str(), path).map(OltCmd))
             .or_else(|| onu_migrate::route(method.as_str(), &parts).map(Migrate))
@@ -177,6 +180,9 @@ pub async fn handle(
         Write::OltCmd(op) if op.is_delete() => &Method::POST,
         Write::Vps(vps_routes::VpsOp::Apply(_)) => &Method::DELETE,
         Write::OltSystem(olt_system::SystemOp::Discover(_)) => &Method::DELETE,
+        Write::Cloudflare(
+            cloudflare::CfOp::Install | cloudflare::CfOp::Start | cloudflare::CfOp::Stop,
+        ) => &Method::DELETE,
         Write::Extra(extras::Extra::ResetColumns)
         | Write::Files(files::Files::Unpin(_))
         | Write::Router(
@@ -231,6 +237,7 @@ pub async fn handle(
             Write::Onu(onu, cmd) => onu_action::run(conn, &cfg, me, onu, cmd, &data),
             Write::OltCmd(op) => olt_cmd::run(conn, &cfg, me, op, &data),
             Write::Vps(op) => vps_routes::run(conn, me, op, &data),
+            Write::Cloudflare(op) => cloudflare::run(conn, me, op, &data),
             Write::OltSystem(op) => olt_system::run(conn, &cfg, me, op, &data),
             Write::SlaProfiles(olt) => olt_prof::sla_list(conn, &cfg, olt),
             Write::OmciWan(onu, index, delete) => {
@@ -671,7 +678,9 @@ fn run(
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) | Notify(_) | AcsRemote(_) | SnmpTest => return Ok(None),
+        | Settings(_) | Snmp(_) | Notify(_) | AcsRemote(_) | SnmpTest | Cloudflare(_) => {
+            return Ok(None)
+        }
     };
     if !me.has(permission) {
         return Ok(None);
@@ -851,6 +860,6 @@ fn run(
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
-        | Settings(_) | Snmp(_) | Notify(_) | AcsRemote(_) | SnmpTest => None,
+        | Settings(_) | Snmp(_) | Notify(_) | AcsRemote(_) | SnmpTest | Cloudflare(_) => None,
     })
 }

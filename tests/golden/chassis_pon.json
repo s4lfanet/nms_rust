@@ -1,0 +1,391 @@
+[
+ {
+  "name": "lengkap",
+  "outputs": {
+   "show card": "Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status\n-------------------------------------------------------------------\n1    1     1    GTGO    GTGOG    3    V1      V2      INSERVICE\n1    1     2    ETGO    ETGO     2    V1      V2      inservice\n1    1     3    SMXA    SMXA     2    V1      V2      INSERVICE\n1    1     4    PRAM    OFFLINE\n1    1     x    SMXA    SMXA     2    V1      V2      INSERVICE\nBoard temperature 41 \u00b0C\n",
+   "show fan": "Environment Temperature : 0\n FanUnitId  SpeedLevel  ActualSpeed\n ---------------------------------\n 1          Low         3600\n 2          High        0\n 3\n end of table\n 4          Low         100\n",
+   "show process": "Rack Shelf Slot CPU(5s) CPU(1m) CPU(5m) PhyMem Memory\n1 1 1 10% 12% 11% 512 40%\n1 1 3 5 7 6 2048 55\n1 1 2 x% 1% 1% 512 1%\nx 1 4 1% 1% 1% 512 1%\n",
+   "show gpon onu state gpon-olt_1/1/1": "OnuIndex   Admin State  OMCC State  Phase State  Channel\n--------------------------------------------------------\n1/1/1:1     enable       enable      working      1(GPON)\n1/1/1:2     enable       disable     DyingGasp    1(GPON)\n1/1/1:3     enable       disable     LOS          1(GPON)\n1/1/1:4     enable\nbukan/onu:x a b c\nONU Number: 1/3\n",
+   "show running-config interface gpon-olt_1/1/1": "interface gpon-olt_1/1/1\n  shutdown\n  name  PON Utara\n  name onu-bukan\n  description Jalur utama desa\n  linktrap enable\n!\n",
+   "show interface optical-module-info gpon-olt_1/1/1": "Optical module information:\n---------------------------\n  Vendor-Name : ACME           Vendor-Pn   : C-PLUS\n  Module-Type : GPON           Vendor-Sn   : SN9\n  Wavelength  : 1490(nm)       TxPower     : 4.5(dbm)\n  RxPower-Upper : -8(dbm)      Supply-Vol  : 3.3(v)\n",
+   "show running-config interface gpon-olt_1/1/2": "%Error 20200: Invalid command",
+   "show interface optical-module-info gpon-olt_1/1/2": "Optical module information:\n  Module-Type : GPON\n",
+   "show running-config interface gpon-olt_1/1/3": "pendek\nshutdown",
+   "show epon onu state epon-olt_1/2/1": "OnuIndex          Status    Reason   MAC\nepon-onu_1/2/1:1  online    none     0000.0000.0001\nepon-onu_1/2/1:2  Dying-gasp none    0000.0000.0002\nepon-onu_1/2/1:3  offline   none     0000.0000.0003\n1/2/1:4           online    none     0000.0000.0004\n"
+  },
+  "chassis": {
+   "temperature": 41,
+   "fans": [
+    {
+     "number": 1,
+     "status": "online",
+     "rpm": 3600,
+     "speed_level": "Standard (Low)"
+    },
+    {
+     "number": 2,
+     "status": "offline",
+     "rpm": 0,
+     "speed_level": "Standard (High)"
+    }
+   ],
+   "cards": [
+    {
+     "slot": 1,
+     "rack": 1,
+     "shelf": 1,
+     "type": "GTGOG",
+     "cfg_type": "GTGO",
+     "real_type": "GTGOG",
+     "status": "INSERVICE",
+     "port_count": 3,
+     "cpu": 12,
+     "memory": 40,
+     "memory_total": 512
+    },
+    {
+     "slot": 2,
+     "rack": 1,
+     "shelf": 1,
+     "type": "ETGO",
+     "cfg_type": "ETGO",
+     "real_type": "ETGO",
+     "status": "INSERVICE",
+     "port_count": 2
+    },
+    {
+     "slot": 3,
+     "rack": 1,
+     "shelf": 1,
+     "type": "SMXA",
+     "cfg_type": "SMXA",
+     "real_type": "SMXA",
+     "status": "INSERVICE",
+     "port_count": 2,
+     "cpu": 7,
+     "memory": 55,
+     "memory_total": 2048
+    },
+    {
+     "slot": 4,
+     "rack": 1,
+     "shelf": 1,
+     "type": "OFFLINE",
+     "cfg_type": "PRAM",
+     "real_type": "OFFLINE",
+     "status": "OFFLINE",
+     "port_count": 0
+    }
+   ]
+  },
+  "pon": {
+   "1": [
+    {
+     "port_number": 1,
+     "port_name": "gpon-olt_1/1/1",
+     "admin_status": "down",
+     "name": " PON Utara",
+     "description": "Jalur utama desa",
+     "linktrap": "enable",
+     "onu_count": 3,
+     "onu_online": 1,
+     "onu_offline": 2,
+     "sfp_vendor": "ACME",
+     "sfp_type": "C-PLUS",
+     "sfp_serial": "SN9",
+     "sfp_wavelength": "1490",
+     "sfp_tx_power": "4.5",
+     "sfp_voltage": "3.3"
+    },
+    {
+     "port_number": 2,
+     "port_name": "gpon-olt_1/1/2",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 3,
+     "port_name": "gpon-olt_1/1/3",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    }
+   ],
+   "2": [
+    {
+     "port_number": 1,
+     "port_name": "epon-olt_1/2/1",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 3,
+     "onu_online": 1,
+     "onu_offline": 2
+    },
+    {
+     "port_number": 2,
+     "port_name": "epon-olt_1/2/2",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    }
+   ],
+   "9": [
+    {
+     "port_number": 1,
+     "port_name": "gpon-olt_1/9/1",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 2,
+     "port_name": "gpon-olt_1/9/2",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 3,
+     "port_name": "gpon-olt_1/9/3",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 4,
+     "port_name": "gpon-olt_1/9/4",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 5,
+     "port_name": "gpon-olt_1/9/5",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 6,
+     "port_name": "gpon-olt_1/9/6",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 7,
+     "port_name": "gpon-olt_1/9/7",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 8,
+     "port_name": "gpon-olt_1/9/8",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 9,
+     "port_name": "gpon-olt_1/9/9",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 10,
+     "port_name": "gpon-olt_1/9/10",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 11,
+     "port_name": "gpon-olt_1/9/11",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 12,
+     "port_name": "gpon-olt_1/9/12",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 13,
+     "port_name": "gpon-olt_1/9/13",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 14,
+     "port_name": "gpon-olt_1/9/14",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 15,
+     "port_name": "gpon-olt_1/9/15",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    },
+    {
+     "port_number": 16,
+     "port_name": "gpon-olt_1/9/16",
+     "admin_status": "up",
+     "name": "",
+     "description": "",
+     "linktrap": "disable",
+     "onu_count": 0,
+     "onu_online": 0,
+     "onu_offline": 0
+    }
+   ]
+  }
+ },
+ {
+  "name": "suhu dari show fan",
+  "outputs": {
+   "show card": "Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status\n-------------------------------------------------------------------\n1    1     1    GTGO    GTGOG    3    V1      V2      INSERVICE\n1    1     2    ETGO    ETGO     2    V1      V2      inservice\n1    1     3    SMXA    SMXA     2    V1      V2      INSERVICE\n1    1     4    PRAM    OFFLINE\n1    1     x    SMXA    SMXA     2    V1      V2      INSERVICE\nBoard temperature 41 \u00b0C\n",
+   "show fan": "Environment Temperature: 38\nFanUnitId SpeedLevel ActualSpeed\n1 Low abc\n2 Low 100\n"
+  },
+  "chassis": {
+   "temperature": 38,
+   "fans": [],
+   "cards": [
+    {
+     "slot": 1,
+     "rack": 1,
+     "shelf": 1,
+     "type": "GTGOG",
+     "cfg_type": "GTGO",
+     "real_type": "GTGOG",
+     "status": "INSERVICE",
+     "port_count": 3
+    },
+    {
+     "slot": 2,
+     "rack": 1,
+     "shelf": 1,
+     "type": "ETGO",
+     "cfg_type": "ETGO",
+     "real_type": "ETGO",
+     "status": "INSERVICE",
+     "port_count": 2
+    },
+    {
+     "slot": 3,
+     "rack": 1,
+     "shelf": 1,
+     "type": "SMXA",
+     "cfg_type": "SMXA",
+     "real_type": "SMXA",
+     "status": "INSERVICE",
+     "port_count": 2
+    },
+    {
+     "slot": 4,
+     "rack": 1,
+     "shelf": 1,
+     "type": "OFFLINE",
+     "cfg_type": "PRAM",
+     "real_type": "OFFLINE",
+     "status": "OFFLINE",
+     "port_count": 0
+    }
+   ]
+  },
+  "pon": {}
+ },
+ {
+  "name": "kosong",
+  "outputs": {},
+  "chassis": {
+   "temperature": null,
+   "fans": [],
+   "cards": []
+  },
+  "pon": {}
+ }
+]

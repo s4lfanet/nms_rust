@@ -207,10 +207,11 @@ fn apply_status(info: &mut Value, output: &str) {
     }
 }
 
-/// Data SFP dari `show interface optical-module-info`.
-fn apply_optics(info: &mut Map<String, Value>, output: &str) {
+/// Data SFP dari `show interface optical-module-info`. Seperti Python, hanya
+/// port uplink yang melewati baris garis dan memakai `Module-Type`.
+pub(super) fn apply_optics(info: &mut Map<String, Value>, output: &str, uplink: bool) {
     for line in output.split('\n').map(str::trim) {
-        if line.contains("---") {
+        if uplink && line.contains("---") {
             continue;
         }
         for pair in PAIR.captures_iter(line) {
@@ -228,7 +229,7 @@ fn apply_optics(info: &mut Map<String, Value>, output: &str) {
                 "sfp_type"
             } else if has("vendor-sn") {
                 "sfp_serial"
-            } else if has("module-type") && !info.contains_key("sfp_type") {
+            } else if uplink && has("module-type") && !info.contains_key("sfp_type") {
                 "sfp_type"
             } else if has("wavelength") {
                 "sfp_wavelength"
@@ -316,7 +317,7 @@ pub fn uplinks(mut send: impl FnMut(&str, u64) -> Option<String>) -> Vec<Value> 
                             && o.contains("Optical module")
                     });
                 if let (Some(optics), Some(map)) = (optics, info.as_object_mut()) {
-                    apply_optics(map, &optics);
+                    apply_optics(map, &optics, true);
                 }
                 result.push(info);
             }

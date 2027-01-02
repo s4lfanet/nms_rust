@@ -2,6 +2,7 @@
 //! yang berjalan masih dikerjakan Python.
 #![allow(dead_code)]
 
+pub mod chassis;
 pub mod config;
 pub mod epon;
 pub mod probe;

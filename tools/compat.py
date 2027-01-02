@@ -6684,6 +6684,75 @@ def update_check_tests(env, source):
     print(f"OK sama cek update (success={seen[0][1].get('success')})")
 
 
+def genieacs_sync_tests(db):
+    """Sinkron tautan ONU-GenieACS: jawaban, tabel tautan, dan log sama."""
+    import threading
+    state = {'docs': []}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            raw = json.dumps(state['docs']).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    config = db.execute("SELECT * FROM system_config WHERE key LIKE 'genieacs%'").fetchall()
+    maps = db.execute('SELECT * FROM genieacs_device_map').fetchall()
+    serials = [tuple(r) for r in db.execute('SELECT id, serial_number FROM onus ORDER BY id LIMIT 4')]
+    ids = [r[0] for r in serials]
+    assert len(ids) >= 1
+    new = ['ZTEGSYNC0001', 'AABBCCDDEE10', 'HWTC90D5ADAA', 'ZTEGSYNC0004']
+    for onu, serial in zip(ids, new):
+        db.execute('UPDATE onus SET serial_number = ? WHERE id = ?', (serial, onu))
+    db.execute("DELETE FROM system_config WHERE key LIKE 'genieacs%'")
+    db.execute("INSERT INTO system_config (key, value) VALUES ('genieacs_nbi_url', ?)",
+               (f'http://127.0.0.1:{web.server_address[1]}',))
+    docs = [{'_id': 'A-1', '_props': {'SerialNumber': 'ztegsync0001', 'LastInform': '2026-01-02T03:04:05.123Z'}},
+            {'_id': 'B-2-lain', 'MACAddress': 'aa:bb:cc:dd:ee:11', '_lastInform': '2026-01-02T10:00:00+07:00'},
+            {'_id': '00-F670-4857544390D5ADAA', 'Device': {}}]
+
+    def scenario(port, found, pinned):
+        state['docs'] = found
+        db.execute('DELETE FROM genieacs_device_map')
+        # Baris lama: dipin, atau tautan otomatis yang sudah tidak cocok.
+        db.execute("INSERT INTO genieacs_device_map (onu_id, device_id, match_method, pinned) VALUES (?, ?, 'manual', ?)",
+                   (ids[-1], 'A-1', pinned))
+        db.commit()
+        mark = last_log(db)
+        status, headers, data = request(port, 'POST', '/api/genieacs/sync', cookie, {}, {'X-Requested-With': 'uji'})
+        if port == RS:
+            assert headers.get('x-nms-engine') == 'rust', (status, data[:300])
+        rows = [tuple(r) for r in db.execute(
+            'SELECT onu_id, device_id, match_method, pinned, last_synced_at IS NULL, last_inform'
+            ' FROM genieacs_device_map ORDER BY onu_id')]
+        return status, json.loads(data), rows, log_rows(db, mark)
+
+    for found, pinned in ((docs, 1), (docs, 0), ([], 0)):
+        python, rust = scenario(PY, found, pinned), scenario(RS, found, pinned)
+        assert python == rust, (python, rust)
+    web.shutdown()
+    web.server_close()
+    for onu, serial in serials:
+        db.execute('UPDATE onus SET serial_number = ? WHERE id = ?', (serial, onu))
+    db.execute("DELETE FROM system_config WHERE key LIKE 'genieacs%'")
+    db.execute('DELETE FROM genieacs_device_map')
+    for table, rows in (('system_config', config), ('genieacs_device_map', maps)):
+        for row in rows:
+            db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", tuple(row))
+    db.commit()
+    print('OK sama sinkron GenieACS')
+
+
 def acs_action_tests(db, env, source):
     """Perintah modem & pembatalan tugas (server ACS tiruan): permintaan, jawaban, salinan, dan log sama."""
     import threading
@@ -7264,6 +7333,7 @@ def main():
         download_tests(db, env)
         image_pin_tests(db, env)
         genieacs_tests(db, env)
+        genieacs_sync_tests(db)
         chassis_tests(db, env)
         whatsapp_tests(db, env)
         olt_delete_tests(db, env)

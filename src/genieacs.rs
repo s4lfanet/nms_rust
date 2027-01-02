@@ -49,6 +49,8 @@ pub enum GenieOp {
     BulkOptions,
     /// POST /api/genieacs/bulk/preview: hanya membaca basis data.
     BulkPreview,
+    /// POST /api/genieacs/sync
+    Sync,
 }
 
 impl GenieOp {
@@ -59,6 +61,7 @@ impl GenieOp {
             Self::Test
                 | Self::BulkJob(_)
                 | Self::BulkOptions
+                | Self::Sync
                 | Self::DeleteFault(_)
                 | Self::Reboot(_)
                 | Self::Refresh(_)
@@ -73,6 +76,7 @@ fn number(text: &str) -> Option<i64> {
 }
 
 pub mod params;
+mod sync;
 
 /// Nilai yang dianggap kosong oleh Python.
 fn blank(value: &Value) -> bool {
@@ -105,6 +109,9 @@ pub fn route(method: &str, path: &str) -> Option<GenieOp> {
     }
     if path == "/api/genieacs/bulk/preview" {
         return Some(GenieOp::BulkPreview);
+    }
+    if path == "/api/genieacs/sync" {
+        return Some(GenieOp::Sync);
     }
     if path == "/api/genieacs/test" {
         return Some(GenieOp::Test);
@@ -649,7 +656,7 @@ fn task(op: &GenieOp, server: &Nbi, device: &str, data: &Map<String, Value>) -> 
             )
         }
         GenieOp::Test | GenieOp::DeleteFault(_) => None,
-        GenieOp::BulkJob(_) | GenieOp::BulkOptions | GenieOp::BulkPreview => None,
+        GenieOp::BulkJob(_) | GenieOp::BulkOptions | GenieOp::BulkPreview | GenieOp::Sync => None,
         GenieOp::AddWan(_) | GenieOp::WanBind(_) => None,
     }
 }
@@ -910,9 +917,14 @@ pub fn run(
     if *op == GenieOp::BulkOptions {
         return bulk_options(conn, server.as_ref());
     }
+    if *op == GenieOp::Sync {
+        return sync::run(conn, server.as_ref());
+    }
     let onu = match op {
         GenieOp::Test => return Ok(test(server.as_ref())),
-        GenieOp::BulkJob(_) | GenieOp::BulkOptions | GenieOp::BulkPreview => return Ok(None),
+        GenieOp::BulkJob(_) | GenieOp::BulkOptions | GenieOp::BulkPreview | GenieOp::Sync => {
+            return Ok(None)
+        }
         GenieOp::DeleteFault(id) => return Ok(delete_fault(server.as_ref(), id)),
         GenieOp::Reboot(onu)
         | GenieOp::Refresh(onu)

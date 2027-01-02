@@ -467,6 +467,53 @@ fn reconcile(conn: &Connection, by: &str) -> Sql<Vec<(&'static str, i64)>> {
 }
 
 /// Klasifikasi & 5 kandidat teratas untuk perangkat tanpa tautan.
+fn evidence(conn: &Connection, id: i64) -> Sql<Evidence> {
+    let serial: Option<String> = conn.query_row(
+        "SELECT serial_number FROM acs_devices WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    let mut ev = Evidence {
+        serial: normalize_serial(&serial.unwrap_or_default()),
+        ..Evidence::default()
+    };
+    let mut stmt = conn
+        .prepare("SELECT path, value FROM acs_parameters WHERE device_id = ?1 AND secret IS 0")?;
+    let mut found = stmt.query([id])?;
+    while let Some(r) = found.next()? {
+        let path: String = r.get(0)?;
+        let value: String = r.get::<_, Option<String>>(1)?.unwrap_or_default();
+        add_evidence(&mut ev, &path, &value);
+    }
+    drop(found);
+    drop(stmt);
+    Ok(ev)
+}
+
+/// `candidates_for_onu`: perangkat ACS yang buktinya menunjuk ONU ini.
+pub(crate) fn candidates_for_onu(conn: &Connection, onu: i64) -> Sql<Vec<Value>> {
+    let idx = Index::load(conn)?;
+    let devices: Vec<(i64, String)> = conn
+        .prepare("SELECT id, device_key FROM acs_devices ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Sql<_>>()?;
+    let mut found = Vec::new();
+    for (id, key) in devices {
+        let (_, _, cands) = evaluate(&evidence(conn, id)?, &idx);
+        for (target, rank, reason) in cands {
+            if target == onu {
+                found.push((
+                    rank,
+                    json!({"device_id": id, "device_key": key,
+                    "confidence": label(rank), "reason": reason}),
+                ));
+            }
+        }
+    }
+    found.sort_by_key(|b| std::cmp::Reverse(b.0));
+    Ok(found.into_iter().map(|(_, v)| v).collect())
+}
+
 pub(crate) fn classify(
     conn: &Connection,
     devices: &[i64],
@@ -474,24 +521,7 @@ pub(crate) fn classify(
     let idx = Index::load(conn)?;
     let mut out = HashMap::new();
     for &id in devices {
-        let serial: Option<String> = conn.query_row(
-            "SELECT serial_number FROM acs_devices WHERE id = ?1",
-            [id],
-            |r| r.get(0),
-        )?;
-        let mut ev = Evidence {
-            serial: normalize_serial(&serial.unwrap_or_default()),
-            ..Evidence::default()
-        };
-        let mut stmt = conn.prepare(
-            "SELECT path, value FROM acs_parameters WHERE device_id = ?1 AND secret IS 0",
-        )?;
-        let mut found = stmt.query([id])?;
-        while let Some(r) = found.next()? {
-            let path: String = r.get(0)?;
-            let value: String = r.get::<_, Option<String>>(1)?.unwrap_or_default();
-            add_evidence(&mut ev, &path, &value);
-        }
+        let ev = evidence(conn, id)?;
         let (class, _, cands) = evaluate(&ev, &idx);
         let mut list = Vec::new();
         for (onu, rank, reason) in cands.into_iter().take(5) {

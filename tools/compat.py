@@ -6814,7 +6814,7 @@ def acs_action_tests(db, env, source):
          f"with app.app_context(): print('HASIL=' + encrypt_field({token!r}))"],
         cwd=source, env=env, capture_output=True, text=True, check=True).stdout.split('HASIL=')[1].strip()
     tables = ('acs_devices', 'acs_tasks', 'acs_device_map', 'acs_device_cr', 'acs_config_change',
-              'onu_config_lock', 'acs_parameters', 'system_config')
+              'onu_config_lock', 'acs_parameters', 'onu_config_owner', 'system_config')
     saved = {n: db.execute(f'SELECT * FROM {n}').fetchall() for n in tables}
 
     def restore(state_):
@@ -6897,6 +6897,54 @@ def acs_action_tests(db, env, source):
         for code in (400, 500):
             state['task_code'] = code
             go(True, config, {'confirm': yes, 'set': change[:1]})
+        state['task_code'] = 200
+
+        # Panel halaman ONU dan ubah WiFi/PPPoE per pelanggan.
+        def panel(native=True):
+            state['calls'].clear()
+            status, headers, data = request(port, 'GET', two, cookie)
+            if port == RS:
+                assert (headers.get('x-nms-engine') == 'rust') == native, (status, data[:300])
+            body = json.loads(data)
+            for item in (body.get('config') or {}).get('changes', []):
+                item.pop('created_at'), item.pop('finished_at')
+            body.get('state', {}).pop('now', None)
+            out.append(('panel', None, status, body, [], [], []))
+
+        mine, secret = f'{two}/config', '-'.join(('sandi', 'wifi', 'uji'))
+
+        def apply(native, body):
+            go(native, mine, body)
+            # Waktu pembuatan berbeda antar-proses.
+            if 'change' in out[-1][3]:
+                out[-1][3]['change'].pop('created_at')
+            for name in ('acquired_at', 'expires_at'):
+                out[-1][3].get('lock', {}).pop(name, None)
+
+        def unlock():
+            db.execute('DELETE FROM onu_config_lock')
+            db.execute('DELETE FROM acs_config_change')
+            db.commit()
+
+        panel()
+        for bad in ({}, {'domain': 'wifi', 'key': ssid}, {'domain': 'wifi', 'key': 'x', 'ssid': 'a'},
+                    {'domain': 'wifi', 'key': ssid, 'ssid': 'lama'}, {'domain': 'wan', 'username': 'a'},
+                    {'domain': 'wan', 'confirm': 'UBAH PPPOE', 'username': 'a b'}):
+            apply(False, bad)
+        for good in ({'domain': 'wifi', 'key': ssid, 'ssid': 'Rumah "é"', 'password': secret},
+                     {'domain': 'wifi', 'key': ssid, 'password': secret},
+                     {'domain': 'wan', 'confirm': 'UBAH PPPOE', 'username': 'baru@uji', 'password': secret}):
+            apply(True, good)
+            lock = db.execute('SELECT onu_id, method, operation, holder, ref FROM onu_config_lock').fetchall()
+            out.append(('kunci', None, 0, [tuple(r)[:4] for r in lock], [], [], []))
+            # Selagi tertunda: ubah lagi dan panel dijawab Python.
+            apply(False, good)
+            unlock()
+        for code in (400, 500):
+            state['task_code'] = code
+            apply(True, {'domain': 'wifi', 'key': ssid, 'ssid': 'gagal'})
+            left = db.execute('SELECT (SELECT COUNT(*) FROM onu_config_lock), (SELECT COUNT(*) FROM acs_config_change)')
+            out.append(('sisa', None, 0, list(left.fetchone()), [], [], []))
         state['task_code'] = 200
         for code in (400, 409, 500):
             state['task_code'] = code

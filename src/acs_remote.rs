@@ -53,6 +53,8 @@ pub enum AcsOp {
     Cancel(Command, i64),
     /// POST /api/acs/devices/<id>/config
     Config(i64),
+    /// POST /api/onu/<id>/acs/config
+    OnuConfig(i64),
 }
 
 pub fn route(method: &str, path: &str) -> Option<AcsOp> {
@@ -93,7 +95,7 @@ fn command(path: &str) -> Option<AcsOp> {
     match tail {
         ["config"] => match target {
             Command::Device(id) => Some(AcsOp::Config(id)),
-            Command::Onu(_) => None,
+            Command::Onu(onu) => Some(AcsOp::OnuConfig(onu)),
         },
         ["action"] => Some(AcsOp::Action(target)),
         ["tasks", task, "cancel"] => Some(AcsOp::Cancel(target, id(task)?)),
@@ -505,6 +507,7 @@ pub fn run(
         AcsOp::Action(target) => return acs_action::action(conn, cfg, me, target, data),
         AcsOp::Cancel(target, task) => return acs_action::cancel(conn, cfg, me, target, task),
         AcsOp::Config(id) => return crate::acs_apply::run(conn, cfg, me, id, data),
+        AcsOp::OnuConfig(onu) => return crate::acs_onu_apply::run(conn, cfg, me, onu, data),
         _ => {}
     }
     if op == AcsOp::Probe {

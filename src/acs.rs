@@ -155,7 +155,7 @@ fn config(conn: &Connection, key: &str) -> Sql<String> {
 }
 
 /// acs_provider.current(). None = bergantung token Native ACS (Python).
-fn provider(conn: &Connection) -> Sql<Option<String>> {
+pub(crate) fn provider(conn: &Connection) -> Sql<Option<String>> {
     let chosen = config(conn, "acs_provider")?;
     if chosen == "genieacs" || chosen == "native" {
         return Ok(Some(chosen));

@@ -242,6 +242,42 @@ fn parse(raw: &[Vec<Row>]) -> Parsed {
     }
 }
 
+/// Tabel yang dibaca full sync untuk daya optik (nomor di `TABLES`).
+pub const SIGNAL_TABLES: [usize; 5] = [OPER, RX, TX, OLT_RX, SERIAL];
+
+/// Sinyal per serial untuk full sync C320 (`_collect_onus_async`).
+/// `raw` berisi baris tabel menurut urutan `SIGNAL_TABLES`.
+pub fn signal(raw: &[Vec<Row>; 5]) -> serde_json::Map<String, Value> {
+    let [oper_rows, rx_rows, tx_rows, olt_rows, serial_rows] = raw;
+    let power = |rows: &[Row]| by_key(rows, 3, |v| number(v).map(rx_power));
+    let oper = by_key(oper_rows, 3, number);
+    let serials = by_key(serial_rows, 2, |v| Some(serial(v)));
+    let (rx, tx, olt) = (power(rx_rows), power(tx_rows), power(olt_rows));
+    let mut out = serde_json::Map::new();
+    // RX OLT didahulukan; ONU yang tak punya baris itu tetap dicatat dari RX ONU.
+    for (rows, table, upstream) in [(olt_rows, &olt, true), (rx_rows, &rx, false)] {
+        for (suffix, _) in rows.iter().filter(|(suffix, _)| suffix.len() >= 3) {
+            let key = (suffix[0], suffix[1]);
+            let Some(name) = serials.get(&key).filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            if !table.contains_key(&key) || (!upstream && out.contains_key(name)) {
+                continue;
+            }
+            let value = |m: &HashMap<Key, Option<f64>>| m.get(&key).copied().flatten();
+            out.insert(
+                name.clone(),
+                json!({
+                    "rx_power": if upstream { value(&olt) } else { None },
+                    "onu_rx_power": value(&rx), "tx_power": value(&tx),
+                    "oper_state": oper.get(&key).copied().unwrap_or(0),
+                }),
+            );
+        }
+    }
+    out
+}
+
 /// `walk(tabel, ulang)` mengembalikan (baris, terpotong). `ulang` benar pada
 /// putaran kedua, yang di Python dikerjakan berurutan sesudah jeda 2 detik.
 pub fn collect(mut walk: impl FnMut(usize, bool) -> (Vec<Row>, bool)) -> Vec<Onu> {

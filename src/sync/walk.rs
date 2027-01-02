@@ -229,6 +229,24 @@ fn concurrency() -> usize {
         .clamp(1, 8)
 }
 
+/// Daya optik per serial untuk full sync C320.
+pub fn collect_signal(agent: &Agent) -> serde_json::Map<String, serde_json::Value> {
+    let mut raw: [Vec<Row>; 5] = Default::default();
+    // Paling banyak empat walk sekaligus; lebih dari itu OLT memotong jawaban.
+    for (tables, out) in zte_light::SIGNAL_TABLES.chunks(4).zip(raw.chunks_mut(4)) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = tables
+                .iter()
+                .map(|&t| scope.spawn(move || bulk_walk(agent, &zte_light::table_oid(t)).0))
+                .collect();
+            for (rows, handle) in out.iter_mut().zip(running) {
+                *rows = handle.join().unwrap_or_default();
+            }
+        });
+    }
+    zte_light::signal(&raw)
+}
+
 /// Ambil delapan tabel (paralel terbatas), ulangi berurutan yang tak lengkap.
 /// Juga mengembalikan (jumlah baris, terpotong) tiap tabel pada hasil akhir.
 pub fn collect_light(agent: &Agent) -> (Vec<Onu>, Vec<(usize, bool)>) {

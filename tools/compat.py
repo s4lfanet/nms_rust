@@ -3286,7 +3286,8 @@ def snmp_report_tests(db):
                                     body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
     assert status == 200, data
     cookie = headers['set-cookie'].split(';')[0]
-    tables = ('snmp_devices', 'snmp_ports', 'snmp_events', 'snmp_samples', 'snmp_samples_hourly')
+    tables = ('snmp_devices', 'snmp_ports', 'snmp_events', 'snmp_samples', 'snmp_samples_hourly',
+              'snmp_sensor_rules')
     before = {n: db.execute(f'SELECT * FROM {n} ORDER BY id').fetchall() for n in tables}
 
     def add(table, **values):
@@ -3343,6 +3344,51 @@ def snmp_report_tests(db):
             else:
                 got.append(json.loads(text))
         assert got[0] == got[1], (path, got)
+        total += 1
+    # PDF: data kejadian di sekitar sekarang agar uptime, flap, dan sensor terisi.
+    recent = lambda **ago: stamp(now - dt.timedelta(**ago))
+    for kind, at, port_id in (('device_down', recent(days=3), None), ('device_up', recent(days=2, hours=20), None),
+                              ('port_down', recent(days=1), 2), ('port_down', recent(days=1), 1),
+                              ('port_down', recent(hours=5), 1)):
+        values = dict(device_id=1, kind=kind, created_at=at)
+        if port_id:
+            values['port_id'] = port_id
+        add('snmp_events', **values)
+    db.execute("UPDATE snmp_devices SET status = 'up' WHERE id = 2")
+    db.execute("UPDATE snmp_ports SET oper_status = 'up', speed_mbps = 1000, in_bps = 420000000, out_bps = 5 "
+               'WHERE id IN (1, 2)')
+    add('snmp_sensor_rules', id=1, device_id=1, name='Suhu (rak)', enabled=1, status='down')
+    add('snmp_sensor_rules', id=2, device_id=2, name='Fan é ☃', enabled=1, status='warning')
+    for i in range(3, 60):
+        add('snmp_devices', id=i, name=f'Node {i:02d} ' + 'x' * (i % 5 * 12), host=f'10.1.0.{i}', enabled=1,
+            status='up')
+    db.commit()
+
+    def layout(data):
+        import io
+        from pypdf import PdfReader
+        pages = []
+        for page in PdfReader(io.BytesIO(data), strict=True).pages:
+            found = []
+
+            def visit(text, cm, tm, font, size, found=found):
+                text = re.sub(r'Periode .*', 'Periode', text.strip('\n'))
+                if text:
+                    found.append((text, round(tm[4]), round(tm[5]), round(size)))
+
+            page.extract_text(visitor_text=visit)
+            pages.append(found)
+        return pages
+
+    for path in ('/api/snmp/report.pdf', '/api/snmp/report.pdf?days=30'):
+        got = []
+        for server in (PY, RS):
+            status, headers, data = request(server, 'GET', path, cookie)
+            assert status == 200, (server, path, data[:300])
+            assert server == PY or headers.get('x-nms-engine') == 'rust', (path, data[:300])
+            got.append((layout(data), headers['content-type'], headers['content-disposition']))
+        assert got[0] == got[1], (path, got)
+        assert len(got[0][0]) > 1
         total += 1
     for name in tables:
         db.execute(f'DELETE FROM {name}')

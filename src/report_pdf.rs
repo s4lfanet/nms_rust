@@ -14,7 +14,7 @@ const HEADER: &str = "0.118 0.161 0.231";
 const STRIPE: &str = "0.941 0.941 0.941";
 
 /// Lebar Helvetica (per 1000) untuk karakter 32..=126.
-const WIDTHS: [u16; 95] = [
+pub(crate) const WIDTHS: [u16; 95] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
     556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
     611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
@@ -35,7 +35,7 @@ pub fn printable(text: &str) -> bool {
         .all(|c| matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}'))
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         match c {
@@ -129,54 +129,55 @@ impl Doc {
         let x = MARGIN + (WIDTH - 2.0 * MARGIN - wide) / 2.0;
         self.text(x, 5.0, Font::Italic, 7.0, BLACK, text);
     }
+}
 
-    /// Susun objek PDF, tabel xref, dan trailer.
-    fn finish(self) -> String {
-        let count = self.pages.len();
-        let kids: Vec<String> = (0..count).map(|i| format!("{} 0 R", 6 + 2 * i)).collect();
-        let mut objects = vec![
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            format!(
-                "<< /Type /Pages /Count {count} /Kids [{}] /MediaBox [0 0 {:.2} {:.2}] >>",
-                kids.join(" "),
-                WIDTH * K,
-                HEIGHT * K
-            ),
-        ];
-        for name in ["Helvetica-Bold", "Helvetica", "Helvetica-Oblique"] {
-            objects.push(format!(
-                "<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>"
-            ));
-        }
-        for (i, page) in self.pages.iter().enumerate() {
-            objects.push(format!(
-                "<< /Type /Page /Parent 2 0 R /Contents {} 0 R /Resources \
-                 << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>",
-                7 + 2 * i
-            ));
-            objects.push(format!(
-                "<< /Length {} >>\nstream\n{page}endstream",
-                page.len()
-            ));
-        }
-        let mut out = String::from("%PDF-1.4\n");
-        let mut offsets = Vec::new();
-        for (i, object) in objects.iter().enumerate() {
-            offsets.push(out.len());
-            let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", i + 1);
-        }
-        let start = out.len();
-        let size = objects.len() + 1;
-        let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
-        for offset in offsets {
-            let _ = writeln!(out, "{offset:010} 00000 n ");
-        }
-        let _ = write!(
-            out,
-            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
-        );
-        out
+/// Susun objek PDF, tabel xref, dan trailer. Ukuran halaman dalam mm.
+/// Font: F1 tebal, F2 biasa, F3 miring.
+pub(crate) fn assemble(pages: &[String], page_width: f64, page_height: f64) -> String {
+    let count = pages.len();
+    let kids: Vec<String> = (0..count).map(|i| format!("{} 0 R", 6 + 2 * i)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!(
+            "<< /Type /Pages /Count {count} /Kids [{}] /MediaBox [0 0 {:.2} {:.2}] >>",
+            kids.join(" "),
+            page_width * K,
+            page_height * K
+        ),
+    ];
+    for name in ["Helvetica-Bold", "Helvetica", "Helvetica-Oblique"] {
+        objects.push(format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>"
+        ));
     }
+    for (i, page) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R /Resources \
+                 << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>",
+            7 + 2 * i
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{page}endstream",
+            page.len()
+        ));
+    }
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", i + 1);
+    }
+    let start = out.len();
+    let size = objects.len() + 1;
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    );
+    out
 }
 
 /// Semua teks harus sudah lolos `printable`.
@@ -207,7 +208,7 @@ pub fn table(
         doc.row(line, 5.0, Font::Regular, fill, BLACK, 40);
     }
     doc.footer(footer);
-    doc.finish()
+    assemble(&doc.pages, WIDTH, HEIGHT)
 }
 
 #[cfg(test)]

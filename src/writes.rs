@@ -51,6 +51,8 @@ pub enum Write {
     Olt(olt_admin::OltOp),
     TestOlt(Option<i64>),
     SlaProfiles(i64),
+    /// None = semua OLT.
+    Sync(Option<i64>),
     /// (onu, indeks service, hapus)
     OmciWan(i64, i64, bool),
     OmciSection(i64),
@@ -107,6 +109,8 @@ pub fn route(method: &Method, path: &str) -> Option<Write> {
         ("GET", ["onu", id, "traffic"]) => Onu(number(id)?, onu_action::OnuCmd::Traffic),
         ("GET", ["olt", id, "speed-profiles-full"]) => SlaProfiles(number(id)?),
         ("POST", ["onu", id, "resync-config"]) => Onu(number(id)?, onu_action::OnuCmd::Resync),
+        ("POST", ["olt", "sync-all"]) => Sync(None),
+        ("POST", ["olt", id, "sync"]) => Sync(Some(number(id)?)),
         ("POST", ["olt", "test-connection"]) => TestOlt(None),
         ("POST", ["olt", id, "test-connection"]) => TestOlt(Some(number(id)?)),
         ("POST", ["onu", id, "update-field"]) => Onu(number(id)?, onu_action::OnuCmd::Field),
@@ -157,7 +161,7 @@ pub async fn handle(
     // Reset kolom tidak membaca body; jangan syaratkan JSON seperti POST lain.
     let method = match &write {
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
-        Write::Wa(_) | Write::OnuStatus(_) => &Method::DELETE,
+        Write::Wa(_) | Write::OnuStatus(_) | Write::Sync(_) => &Method::DELETE,
         Write::Notify(notify_test::NotifyOp::Telegram) => &Method::DELETE,
         Write::Onu(
             _,
@@ -243,6 +247,8 @@ pub async fn handle(
                 }
                 Ok(reply)
             }
+            Write::Sync(Some(olt)) => crate::sync::job::single(conn, &cfg, me, olt),
+            Write::Sync(None) => crate::sync::job::all(conn, &cfg, me),
             Write::TestOlt(olt) => olt_test::run(conn, &cfg, me, olt, &data),
             Write::Olt(olt_admin::OltOp::Create) => {
                 olt_admin::create(conn, &cfg, me, &data, &new_olt)
@@ -659,7 +665,7 @@ fn run(
         CreateTemplate | UpdateTemplate(_) | DeleteTemplate(_) => "manage_templates",
         CreateTr069 | UpdateTr069(_) | DeleteTr069(_) => "manage_tr069",
         AlertRule(_) | AddWindow => "customization",
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_) | Sync(_)
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)
@@ -839,7 +845,7 @@ fn run(
             tx.commit()?;
             done()
         }
-        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_)
+        Extra(_) | Files(_) | Genie(_) | Wa(_) | Olt(_) | TestOlt(_) | SlaProfiles(_) | Sync(_)
         | OmciWan(..) | OmciSection(_) | OnuReplace(_) | PreRegister | UplinkRefresh(_)
         | Vps(_) | OltSystem(_) | OnuStatus(_) | Onu(..) | ClearSyslog | ScanOnu | Signal(_)
         | CopyConfig | Migrate(_) | OltCmd(_) | Router(_) | Ftth(_) | Acs(_) | Dd(_)

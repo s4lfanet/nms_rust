@@ -14,6 +14,9 @@ type Row = Map<String, Value>;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum MiscPage {
+    /// Daftar modem Native ACS (query string mentah).
+    AcsDevices(String),
+    AcsDevice(i64),
     SystemConfig,
     VerifyLogs,
     Mikrotik,
@@ -127,6 +130,12 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
+        ["acs", "devices"] => MiscPage::AcsDevices(query.unwrap_or("").to_string()),
+        ["acs", "devices", id]
+            if !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            MiscPage::AcsDevice(id.parse().ok()?)
+        }
         ["acs", "remote"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Remote),
         ["acs", "overview"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Overview),
         ["acs", "settings"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Settings),
@@ -567,7 +576,7 @@ pub fn render(
         MiscPage::AcsRemote(
             crate::acs_remote::AcsRead::Enrolment | crate::acs_remote::AcsRead::Remote,
         ) => "genieacs_manage",
-        MiscPage::AcsRemote(_) => "view_onus",
+        MiscPage::AcsRemote(_) | MiscPage::AcsDevices(_) | MiscPage::AcsDevice(_) => "view_onus",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
@@ -640,6 +649,8 @@ pub fn render(
                 None => return Ok(None),
             }
         }
+        MiscPage::AcsDevices(query) => return crate::acs_devices::list(conn, cfg, query, now),
+        MiscPage::AcsDevice(id) => return crate::acs_devices::detail(conn, cfg, *id, now),
         MiscPage::AcsRemote(page) => {
             return crate::acs_remote::read(conn, cfg, *page, now);
         }

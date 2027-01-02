@@ -165,7 +165,7 @@ fn provider(conn: &Connection) -> Sql<Option<String>> {
         .then(|| "native".to_string()))
 }
 
-fn pinned(conn: &Connection) -> Sql<Vec<String>> {
+pub(crate) fn pinned(conn: &Connection) -> Sql<Vec<String>> {
     let stored = config(conn, PINS_KEY)?;
     let list: Vec<Value> = serde_json::from_str(&stored).unwrap_or_default();
     Ok(list

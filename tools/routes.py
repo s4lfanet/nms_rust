@@ -11,6 +11,7 @@ from pathlib import Path
 
 NATIVE = {
     ('GET', '/api/system/update/check'),
+    ('POST', '/api/genieacs/sync'),
     ('GET', '/api/cloudflare/status'),
     ('GET', '/api/cloudflare/logs'),
     ('POST', '/api/cloudflare/install'),

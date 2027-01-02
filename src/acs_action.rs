@@ -22,14 +22,14 @@ pub enum Target {
     Onu(i64),
 }
 
-struct Device {
-    id: i64,
-    key: String,
-    model: String,
-    profile: String,
+pub(crate) struct Device {
+    pub(crate) id: i64,
+    pub(crate) key: String,
+    pub(crate) model: String,
+    pub(crate) profile: String,
 }
 
-fn device(conn: &Connection, id: i64) -> Sql<Option<Device>> {
+pub(crate) fn device(conn: &Connection, id: i64) -> Sql<Option<Device>> {
     conn.query_row(
         "SELECT id, device_key, data_model, profile_key FROM acs_devices WHERE id = ?1",
         [id],
@@ -66,7 +66,7 @@ fn link(conn: &Connection, target: Target) -> Sql<Option<(i64, i64, bool)>> {
 }
 
 /// Ada kunci konfigurasi atau perubahan tertunda: penyelesaiannya dikerjakan Python.
-fn busy(conn: &Connection, onu: i64) -> Sql<bool> {
+pub(crate) fn busy(conn: &Connection, onu: i64) -> Sql<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM onu_config_lock WHERE onu_id = ?1)
              OR EXISTS(SELECT 1 FROM acs_config_change WHERE onu_id = ?1 AND status = 'pending')",
@@ -75,14 +75,15 @@ fn busy(conn: &Connection, onu: i64) -> Sql<bool> {
     )
 }
 
-fn failed(status: u16, why: String) -> Option<Reply> {
+pub(crate) fn failed(status: u16, why: String) -> Option<Reply> {
     admin::status(
         StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
         json!({"success": false, "message": why}),
     )
 }
 
-const LOST: &str = "layanan Native ACS tidak menjawab; periksa daftar tugas sebelum mengulang";
+pub(crate) const LOST: &str =
+    "layanan Native ACS tidak menjawab; periksa daftar tugas sebelum mengulang";
 
 const STAMP: &[FormatItem<'static>] =
     format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
@@ -166,7 +167,7 @@ fn store(conn: &Connection, rows: &[Value]) -> Sql<()> {
 }
 
 /// `refresh_tasks()`: salin tugas berjalan/dibatalkan. Gagal = menunggu siklus Python.
-fn refresh(conn: &Connection, cfg: &Config, base: &str, token: &str) -> Sql<()> {
+pub(crate) fn refresh(conn: &Connection, cfg: &Config, base: &str, token: &str) -> Sql<()> {
     if acs_remote::sync_status(conn, cfg)?.is_null() {
         return Ok(());
     }
@@ -216,7 +217,7 @@ fn refresh(conn: &Connection, cfg: &Config, base: &str, token: &str) -> Sql<()> 
 }
 
 /// `_kick`: Connection Request setelah tugas dibuat (best-effort).
-fn kick(
+pub(crate) fn kick(
     conn: &Connection,
     cfg: &Config,
     base: &str,
@@ -274,7 +275,7 @@ fn kick(
 }
 
 /// Nama parameter akar untuk "Ambil parameter"; `None` = serahkan ke Python.
-fn roots(base: &str, token: &str, profile: &str, root: &str) -> Option<Vec<String>> {
+pub(crate) fn roots(base: &str, token: &str, profile: &str, root: &str) -> Option<Vec<String>> {
     let plain = !profile.is_empty()
         && profile.len() <= 64
         && profile

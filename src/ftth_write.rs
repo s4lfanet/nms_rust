@@ -7,6 +7,7 @@
 //! ORM berantai).
 
 use crate::ftth::export;
+use crate::notify_test::{exchange, Request, Sent};
 use crate::{
     admin::{self, saved, Me, Note, Reply},
     config::Config,
@@ -49,6 +50,7 @@ pub enum FtthWrite {
     UpdateSplice(i64, i64),
     DeleteSplice(i64, i64),
     AddPon,
+    AutoRoute,
     UpdatePon(i64),
     Core(String, i64, i64),
     Budget,
@@ -81,6 +83,7 @@ pub fn route(method: &Method, path: &str) -> Option<FtthWrite> {
     let parts: Vec<&str> = path.strip_prefix("/api/ftth/")?.split('/').collect();
     Some(match (method.as_str(), parts.as_slice()) {
         ("POST", ["pon"]) => AddPon,
+        ("POST", ["auto-route"]) => AutoRoute,
         ("PUT", ["pon", id]) => UpdatePon(number(id)?),
         ("POST", [kind]) => Create(node(kind)?),
         ("PUT", ["budget-settings"]) => Budget,
@@ -1810,6 +1813,99 @@ fn delete_node(conn: &Connection, who: &Who, node: Node, id: i64) -> Sql<Option<
     Ok(admin::ok(json!({"success": true})))
 }
 
+/// `ftth_auto_route`: rute jalan dari OSRM publik lalu disimpan sebagai jalur.
+/// Gagal di tahap apa pun sebelum simpan → `None` (Python yang menjawab).
+fn auto_route(conn: &Connection, data: &Data) -> Sql<Option<Reply>> {
+    let Some(ask) = AutoAsk::read(data) else {
+        return Ok(None);
+    };
+    let [from_lat, from_lng, to_lat, to_lng] = ask.points;
+    let request = Request {
+        method: "GET",
+        url: format!(
+            "https://router.project-osrm.org/route/v1/driving/{from_lng},{from_lat};{to_lng},{to_lat}?overview=full&geometries=geojson"
+        ),
+        headers: vec![("User-Agent", "Salfanet-NMS/1.0".into())],
+        body: Vec::new(),
+    };
+    let Sent::Done(200, _, body) = exchange(&request, &mut None) else {
+        return Ok(None);
+    };
+    match osrm_coordinates(&body) {
+        Some(coordinates) => save_route(conn, &ask, coordinates),
+        None => Ok(None),
+    }
+}
+
+struct AutoAsk {
+    points: [f64; 4],
+    from: (String, i64),
+    to: (String, i64),
+}
+
+impl AutoAsk {
+    fn read(data: &Data) -> Option<AutoAsk> {
+        let point = |key: &str, limit: f64| {
+            let value = data.get(key)?;
+            let number = value
+                .as_f64()
+                .or_else(|| value.as_str()?.trim().parse().ok())?;
+            (-limit..=limit).contains(&number).then_some(number)
+        };
+        let node = |kind: &str, id: &str| {
+            let kind = match data.get(kind) {
+                None => "",
+                Some(v) => v.as_str()?,
+            };
+            let id = match data.get(id) {
+                None => 0,
+                Some(v) => v.as_i64()?,
+            };
+            Some((kind.to_string(), id))
+        };
+        Some(AutoAsk {
+            points: [
+                point("from_lat", 90.0)?,
+                point("from_lng", 180.0)?,
+                point("to_lat", 90.0)?,
+                point("to_lng", 180.0)?,
+            ],
+            from: node("from_type", "from_id")?,
+            to: node("to_type", "to_id")?,
+        })
+    }
+}
+
+/// OSRM memberi [lng, lat]; Leaflet memakai [lat, lng].
+fn osrm_coordinates(body: &str) -> Option<Value> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    if answer["code"] != "Ok" {
+        return None;
+    }
+    let points = answer["routes"][0]["geometry"]["coordinates"].as_array()?;
+    let flipped: Option<Vec<Value>> = points
+        .iter()
+        .map(|p| Some(json!([p.get(1)?, p.get(0)?])))
+        .collect();
+    Some(Value::Array(flipped?))
+}
+
+fn save_route(conn: &Connection, ask: &AutoAsk, coordinates: Value) -> Sql<Option<Reply>> {
+    let Some(text) = crate::extras::dumps(&coordinates) else {
+        return Ok(None);
+    };
+    let now = db::now_stored();
+    conn.execute(
+        "INSERT INTO ftth_fiber_path
+                (from_type, from_id, to_type, to_id, coordinates, path_type, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'auto', ?6, ?6)",
+        params![ask.from.0, ask.from.1, ask.to.0, ask.to.1, text, now],
+    )?;
+    Ok(admin::ok(json!({
+        "success": true, "id": conn.last_insert_rowid(), "coordinates": coordinates,
+    })))
+}
+
 pub fn run(
     conn: &mut Connection,
     cfg: &Config,
@@ -1824,8 +1920,13 @@ pub fn run(
     let who = Who {
         username: &me.username,
     };
+    // Panggilan ke OSRM tidak boleh memegang kunci tulis database.
+    if write == AutoRoute {
+        return auto_route(conn, data);
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let reply = match write {
+        AutoRoute => None,
         Create(node) => create(&tx, &who, node, data)?,
         Update(node, id) => update(&tx, &who, node, id, data)?,
         OdpPort(id) => odp_port(&tx, &who, id, data)?,
@@ -1852,4 +1953,27 @@ pub fn run(
         }
     }
     Ok(reply)
+}
+
+#[cfg(test)]
+mod auto_route_tests {
+    use super::*;
+
+    #[test]
+    fn koordinat_dibalik_dan_disimpan_seperti_python() {
+        let body = r#"{"code":"Ok","routes":[{"geometry":{"coordinates":[[106.5,-6.25],[106.75,-6.5]]}}]}"#;
+        let coordinates = osrm_coordinates(body).unwrap();
+        assert_eq!(
+            crate::extras::dumps(&coordinates).unwrap(),
+            "[[-6.25, 106.5], [-6.5, 106.75]]"
+        );
+        assert!(osrm_coordinates(r#"{"code":"NoRoute"}"#).is_none());
+        let ask = |v: Value| AutoAsk::read(v.as_object().unwrap()).is_some();
+        assert!(ask(
+            json!({"from_lat": -6, "from_lng": "106.5", "to_lat": 0, "to_lng": 0})
+        ));
+        assert!(!ask(
+            json!({"from_lat": 91, "from_lng": 0, "to_lat": 0, "to_lng": 0})
+        ));
+    }
 }

@@ -58,6 +58,7 @@ mod password;
 mod poll;
 mod pre_register;
 mod proxy;
+mod public;
 mod rack;
 mod reads;
 mod report_pdf;
@@ -148,6 +149,14 @@ async fn handle(
     if req.method() == Method::GET {
         if let Some(res) = branding::icon(&app.cfg, &path) {
             return res;
+        }
+    }
+    if req.method() == Method::GET {
+        if let Some(wanted) = public::route(&path) {
+            let cfg = Arc::clone(&app.cfg);
+            if let Some(res) = public::handle(cfg, wanted, req.headers().clone()).await {
+                return res;
+            }
         }
     }
     if let Some(wanted) = download::route(req.method(), &path, req.uri().query()) {

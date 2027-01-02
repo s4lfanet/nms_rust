@@ -91,7 +91,12 @@ impl Config {
             telnet: get("NMS_RUST_TELNET").is_some_and(|v| v == "1"),
             sync: get("NMS_RUST_SYNC").is_some_and(|v| v == "1"),
             internal_key: get("INTERNAL_API_KEY"),
-            ws: get("NMS_WS_BACKEND").unwrap_or_else(|| "127.0.0.1:8765".into()),
+            ws: get("NMS_WS_BACKEND").unwrap_or_else(|| {
+                let port: u16 = get("NMS_WS_PORT")
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(8765);
+                format!("127.0.0.1:{port}")
+            }),
             listen: listen
                 .parse()
                 .map_err(|e| format!("NMS_RUST_LISTEN {listen}: {e}"))?,

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-405 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+408 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -159,11 +159,11 @@ Dibuat oleh `tools/routes.py`.
 | PUT | `/api/flow/settings` | ya |
 | GET | `/api/flow/status` | - |
 
-## routes_ftth (58/59)
+## routes_ftth (59/59)
 
 | Metode | Jalur | Rust |
 |---|---|---|
-| POST | `/api/ftth/auto-route` | - |
+| POST | `/api/ftth/auto-route` | ya |
 | GET | `/api/ftth/available-onus` | ya |
 | GET | `/api/ftth/budget-settings` | ya |
 | PUT | `/api/ftth/budget-settings` | ya |
@@ -466,17 +466,17 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/provision/unified` | - |
 | POST | `/api/scan-unconfigured` | ya |
 
-## routes_public (5/7)
+## routes_public (7/7)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/public/branding` | ya |
-| GET | `/api/public/health` | - |
+| GET | `/api/public/health` | ya |
 | GET | `/branding/apple-touch-icon.png` | ya |
 | GET | `/branding/favicon.ico` | ya |
 | GET | `/branding/favicon.png` | ya |
 | GET | `/favicon.ico` | ya |
-| GET | `/manifest.webmanifest` | - |
+| GET | `/manifest.webmanifest` | ya |
 
 ## routes_reports (5/5)
 

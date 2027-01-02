@@ -23,6 +23,7 @@ NATIVE = {
       for name in ('inventory', 'poor-rx', 'long-offline', 'alarms', 'olt-sla')),
     ('POST', '/api/pre-register'),
     ('POST', '/api/olt/copy-config'),
+    ('GET', '/manifest.webmanifest'), ('GET', '/api/public/health'), ('POST', '/api/ftth/auto-route'),
     # Aktif hanya dengan NMS_RUST_SYNC=1.
     ('POST', '/api/olt/<int:olt_id>/sync'), ('POST', '/api/olt/sync-all'),
     ('POST', '/api/olt/<int:olt_id>/refresh-signal'),

@@ -163,6 +163,7 @@ pub async fn handle(
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
         Write::Wa(_) | Write::OnuStatus(_) | Write::Sync(_) => &Method::DELETE,
         Write::Acs(acs::AcsWrite::Map(acs_map::MapOp::Reconcile)) => &Method::DELETE,
+        Write::AcsRemote(acs_remote::AcsOp::Cancel(..)) => &Method::DELETE,
         Write::Notify(notify_test::NotifyOp::Telegram) => &Method::DELETE,
         Write::Onu(
             _,

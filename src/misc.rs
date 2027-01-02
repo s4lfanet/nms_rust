@@ -17,6 +17,7 @@ pub enum MiscPage {
     /// Daftar modem Native ACS (query string mentah).
     AcsDevices(String),
     AcsDevice(i64),
+    AcsConfig(i64),
     SystemConfig,
     VerifyLogs,
     Mikrotik,
@@ -135,6 +136,11 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
             if !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit()) =>
         {
             MiscPage::AcsDevice(id.parse().ok()?)
+        }
+        ["acs", "devices", id, "config"]
+            if !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            MiscPage::AcsConfig(id.parse().ok()?)
         }
         ["acs", "remote"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Remote),
         ["acs", "overview"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Overview),
@@ -576,7 +582,10 @@ pub fn render(
         MiscPage::AcsRemote(
             crate::acs_remote::AcsRead::Enrolment | crate::acs_remote::AcsRead::Remote,
         ) => "genieacs_manage",
-        MiscPage::AcsRemote(_) | MiscPage::AcsDevices(_) | MiscPage::AcsDevice(_) => "view_onus",
+        MiscPage::AcsRemote(_)
+        | MiscPage::AcsDevices(_)
+        | MiscPage::AcsDevice(_)
+        | MiscPage::AcsConfig(_) => "view_onus",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
@@ -651,6 +660,22 @@ pub fn render(
         }
         MiscPage::AcsDevices(query) => return crate::acs_devices::list(conn, cfg, query, now),
         MiscPage::AcsDevice(id) => return crate::acs_devices::detail(conn, cfg, *id, now),
+        MiscPage::AcsConfig(id) => {
+            let model: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT data_model FROM acs_devices WHERE id = ?1",
+                    [*id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(model) = model else {
+                return Ok(None);
+            };
+            let model = model.unwrap_or_default();
+            let (sections, hosts) = crate::acs_config::view(conn, *id, &model)?;
+            serde_json::json!({"success": true, "sections": sections, "hosts": hosts,
+                "can_edit": access(conn, user, "configure_onu")?.1})
+        }
         MiscPage::AcsRemote(page) => {
             return crate::acs_remote::read(conn, cfg, *page, now);
         }

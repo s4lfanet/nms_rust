@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-415 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+420 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -18,16 +18,16 @@ Dibuat oleh `tools/routes.py`.
 |---|---|---|
 | GET | `/static/<path:filename>` | - |
 
-## routes_acs (11/21)
+## routes_acs (16/21)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/acs/devices` | ya |
 | GET | `/api/acs/devices/<int:device_id>` | ya |
-| POST | `/api/acs/devices/<int:device_id>/action` | - |
-| GET | `/api/acs/devices/<int:device_id>/config` | - |
+| POST | `/api/acs/devices/<int:device_id>/action` | ya |
+| GET | `/api/acs/devices/<int:device_id>/config` | ya |
 | POST | `/api/acs/devices/<int:device_id>/config` | - |
-| POST | `/api/acs/devices/<int:device_id>/tasks/<int:task_id>/cancel` | - |
+| POST | `/api/acs/devices/<int:device_id>/tasks/<int:task_id>/cancel` | ya |
 | POST | `/api/acs/map` | ya |
 | GET | `/api/acs/map-history` | ya |
 | DELETE | `/api/acs/map/<int:onu_id>` | ya |
@@ -40,9 +40,9 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/acs/remote/test` | ya |
 | GET | `/api/acs/silent` | ya |
 | GET | `/api/onu/<int:onu_id>/acs` | - |
-| POST | `/api/onu/<int:onu_id>/acs/action` | - |
+| POST | `/api/onu/<int:onu_id>/acs/action` | ya |
 | POST | `/api/onu/<int:onu_id>/acs/config` | - |
-| POST | `/api/onu/<int:onu_id>/acs/tasks/<int:task_id>/cancel` | - |
+| POST | `/api/onu/<int:onu_id>/acs/tasks/<int:task_id>/cancel` | ya |
 
 ## routes_acs_admin (15/15)
 

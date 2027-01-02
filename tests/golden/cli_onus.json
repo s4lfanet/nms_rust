@@ -1,0 +1,478 @@
+[
+ {
+  "name": "lengkap",
+  "outputs": {
+   "show card": "Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status\n-------------------------------------------------------------------\n1    1     1    GTGO    GTGOG    2    V1      V2      INSERVICE\n1    1     2    ETGO    ETGOD    1    V1      V2      INSERVICE\n1    1     3    ETGO    ETGOD    1    V1      V2      OFFLINE\n1    1     4    SMXA    SMXA     2    V1      V2      INSERVICE\n",
+   "show gpon onu baseinfo gpon-olt_1/1/1": "gpon-onu_1/1/1:1   ALL  sn  SN:ZTEG00000001  ready\ngpon-onu_1/1/1:2   ALL  sn  SN:HWTC00000002  ready\ngpon-onu_1/1/1:3   ALL  sn  SN:ABCD00000003  ready\ngpon-onu_1/1/1:4   ALL  sn  SN:12340004  ready\ngpon-onu_1/1/1:5   ALL  sn  SN:ZTEG00000005  ready\ngpon-onu_1/1/1:6 tanpa serial",
+   "show gpon onu state gpon-olt_1/1/1": "OnuIndex   Admin State  OMCC State  Phase State\n--------------------------------------------------------\n1/1/1:1     enable  enable   working\n1/1/1:2     enable  disable  DyingGasp\n1/1/1:3     enable  disable  LOS\n1/1/1:4     enable  disable  logging\n1/1/1:5     enable  disable  OffLine\n1/1/1:x     enable  disable  working\nONU Number: 2/6\n",
+   "show gpon onu detail-info gpon-onu_1/1/1:1": "  Name:            Budi\n  Description:     RT 01: depan\n  Serial number:   LAIN\n  ONU Distance:     1234m\n",
+   "show gpon onu detail-info gpon-onu_1/1/1:6": "  Serial number: FHTT00000006\n  Name:\n  Name: Sari\n",
+   "show gpon remote-onu equip gpon-onu_1/1/1:1": "  Vendor ID: ZTEG\n  Model: ZTE\n  Equipment ID: F660V5\n  Model: F999\n",
+   "show gpon remote-onu equip gpon-onu_1/1/1:2": "%Error 20200: Invalid",
+   "show gpon remote-onu equip gpon-onu_1/1/1:3": "  Model: N/A\n",
+   "show pon power attenuation gpon-onu_1/1/1:1": "           OLT                  ONU              Attenuation\n up      Rx :-20.915(dbm)      Tx:1.279(dbm)        22.194(dB)\n down    Tx :7.547(dbm)        Rx:-15.590(dbm)      23.137(dB)\n",
+   "show pon power attenuation gpon-onu_1/1/1:2": "%Code: Incomplete command\n up Rx:-1.0(dbm)",
+   "show running-config": "!\npon-onu-mng gpon-onu_1/1/1:1\n  pppoe 1 nat enable user pelanggan1 password *****\n!\npon-onu-mng gpon-onu_1/1/1:2\n  pppoe 1 nat enable user pelanggan2\ninterface gpon-onu_1/1/1:2\n  pppoe 1 nat enable user bukan password *****\npon-onu-mng gpon-onu_x\n  pppoe 1 nat enable user bukan password *****\n",
+   "show epon onu state epon-olt_1/2/1": "OnuIndex               OnlineStatus  OamStatus   RegMac\nepon-onu_1/2/1:1       Online        complete    543e.6400.0001\nepon-onu_1/2/1:2       Online        complete    aaaa.bbbb.0002\nepon-onu_1/2/1:3       Power Off     idle        0000.0000.0000\nepon-onu_1/2/1:1       Online        complete    543e.6400.0001\nONU Number: 2/3\n",
+   "show running-config interface epon-olt_1/2/1": "interface epon-olt_1/2/1\n  onu 1 type ALL-EPON mac 543e.6400.0001 ip-cfg static\n  onu 3 type F460 mac 0000.0000.0000\n",
+   "show running-config interface epon-onu_1/2/1:1": "interface epon-onu_1/2/1:1\n  property description $$Sienny$$Jl. Uji\n  service-port 1 vport 1 user-vlan 110 vlan 111\n  service-port 2 vport 1 user-vlan 120 vlan 121\n",
+   "show running-config interface epon-onu_1/2/1:2": "  name Toko Dua\n  description Blok B\n  property description $$\n",
+   "show running-config interface epon-onu_1/2/1:3": "%Error 1",
+   "show pon power attenuation epon-onu_1/2/1:1": "           OLT                  ONU              Attenuation\n up      Rx :-20.915(dbm)      Tx:1.279(dbm)        22.194(dB)\n down    Tx :7.547(dbm)        Rx:-15.590(dbm)      23.137(dB)\n",
+   "show pon power attenuation epon-onu_1/2/1:2": " up Rx :no signal  Tx:2.0(dbm)",
+   "show pon power olt-rx epon-onu_1/2/1:2": "epon-onu_1/2/1:2   -21.5(dbm)",
+   "show onu mpcpinfo epon-onu_1/2/1:1": "RoundTripTime: 750 tq (1.226 km)",
+   "show onu mpcpinfo epon-onu_1/2/1:2": "RoundTripTime: 1 tq (0.0005 km)"
+  },
+  "onus": [
+   {
+    "frame": 1,
+    "slot": 1,
+    "port": 1,
+    "onu_id": 1,
+    "onu_index": 110101,
+    "serial_number": "ZTEG00000001",
+    "name": "Budi",
+    "description": "RT 01: depan",
+    "pppoe": "pelanggan1",
+    "status": "online",
+    "actual_type": "F660V5",
+    "rx_power": -20.915,
+    "tx_power": 1.279,
+    "distance": 1234,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0,
+    "onu_rx_power": -15.59
+   },
+   {
+    "frame": 1,
+    "slot": 1,
+    "port": 1,
+    "onu_id": 2,
+    "onu_index": 110102,
+    "serial_number": "HWTC00000002",
+    "name": "",
+    "description": "",
+    "pppoe": "",
+    "status": "dyinggasp",
+    "actual_type": "Huawei",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0
+   },
+   {
+    "frame": 1,
+    "slot": 1,
+    "port": 1,
+    "onu_id": 3,
+    "onu_index": 110103,
+    "serial_number": "ABCD00000003",
+    "name": "",
+    "description": "",
+    "pppoe": "",
+    "status": "los",
+    "actual_type": "ABCD",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0
+   },
+   {
+    "frame": 1,
+    "slot": 1,
+    "port": 1,
+    "onu_id": 4,
+    "onu_index": 110104,
+    "serial_number": "12340004",
+    "name": "",
+    "description": "",
+    "pppoe": "",
+    "status": "online",
+    "actual_type": "",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0
+   },
+   {
+    "frame": 1,
+    "slot": 1,
+    "port": 1,
+    "onu_id": 5,
+    "onu_index": 110105,
+    "serial_number": "ZTEG00000005",
+    "name": "",
+    "description": "",
+    "pppoe": "",
+    "status": "offline",
+    "actual_type": "ZTE",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0
+   },
+   {
+    "frame": 1,
+    "slot": 1,
+    "port": 1,
+    "onu_id": 6,
+    "onu_index": 110106,
+    "serial_number": "FHTT00000006",
+    "name": "Sari",
+    "description": "",
+    "pppoe": "",
+    "status": "offline",
+    "actual_type": "Fiberhome",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0
+   },
+   {
+    "frame": 1,
+    "slot": 2,
+    "port": 1,
+    "onu_id": 1,
+    "onu_index": 120101,
+    "serial_number": "543E64000001",
+    "name": "Sienny",
+    "description": "Jl. Uji",
+    "pppoe": "",
+    "status": "online",
+    "actual_type": "ZTE",
+    "rx_power": -20.915,
+    "tx_power": 1.279,
+    "distance": 1226,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0,
+    "card_type": "epon",
+    "onu_type": "ALL-EPON",
+    "vlan": 110,
+    "onu_rx_power": -15.59
+   },
+   {
+    "frame": 1,
+    "slot": 2,
+    "port": 1,
+    "onu_id": 2,
+    "onu_index": 120102,
+    "serial_number": "AAAABBBB0002",
+    "name": "Toko Dua",
+    "description": "Blok B",
+    "pppoe": "",
+    "status": "online",
+    "actual_type": "",
+    "rx_power": -21.5,
+    "tx_power": 2.0,
+    "distance": 0,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0,
+    "card_type": "epon"
+   },
+   {
+    "frame": 1,
+    "slot": 2,
+    "port": 1,
+    "onu_id": 3,
+    "onu_index": 120103,
+    "serial_number": "",
+    "name": "",
+    "description": "",
+    "pppoe": "",
+    "status": "offline",
+    "actual_type": "",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0,
+    "card_type": "epon",
+    "onu_type": "F460"
+   }
+  ],
+  "asked": [
+   [
+    "show card",
+    15
+   ],
+   [
+    "show gpon onu baseinfo gpon-olt_1/1/1",
+    15
+   ],
+   [
+    "show gpon onu baseinfo gpon-olt_1/1/2",
+    15
+   ],
+   [
+    "show gpon onu state gpon-olt_1/1/1",
+    15
+   ],
+   [
+    "show gpon onu state gpon-olt_1/1/2",
+    15
+   ],
+   [
+    "show gpon onu detail-info gpon-onu_1/1/1:1",
+    8
+   ],
+   [
+    "show gpon onu detail-info gpon-onu_1/1/1:2",
+    8
+   ],
+   [
+    "show gpon onu detail-info gpon-onu_1/1/1:3",
+    8
+   ],
+   [
+    "show gpon onu detail-info gpon-onu_1/1/1:4",
+    8
+   ],
+   [
+    "show gpon onu detail-info gpon-onu_1/1/1:5",
+    8
+   ],
+   [
+    "show gpon onu detail-info gpon-onu_1/1/1:6",
+    8
+   ],
+   [
+    "show gpon remote-onu equip gpon-onu_1/1/1:1",
+    10
+   ],
+   [
+    "show gpon remote-onu equip gpon-onu_1/1/1:2",
+    10
+   ],
+   [
+    "show gpon remote-onu equip gpon-onu_1/1/1:3",
+    10
+   ],
+   [
+    "show gpon remote-onu equip gpon-onu_1/1/1:4",
+    10
+   ],
+   [
+    "show gpon remote-onu equip gpon-onu_1/1/1:5",
+    10
+   ],
+   [
+    "show gpon remote-onu equip gpon-onu_1/1/1:6",
+    10
+   ],
+   [
+    "show pon power attenuation gpon-onu_1/1/1:1",
+    8
+   ],
+   [
+    "show pon power attenuation gpon-onu_1/1/1:2",
+    8
+   ],
+   [
+    "show pon power attenuation gpon-onu_1/1/1:3",
+    8
+   ],
+   [
+    "show pon power attenuation gpon-onu_1/1/1:4",
+    8
+   ],
+   [
+    "show pon power attenuation gpon-onu_1/1/1:5",
+    8
+   ],
+   [
+    "show pon power attenuation gpon-onu_1/1/1:6",
+    8
+   ],
+   [
+    "show running-config",
+    0
+   ],
+   [
+    "show epon onu state epon-olt_1/2/1",
+    20
+   ],
+   [
+    "show running-config interface epon-olt_1/2/1",
+    8
+   ],
+   [
+    "show running-config interface epon-onu_1/2/1:1",
+    8
+   ],
+   [
+    "show running-config interface epon-onu_1/2/1:2",
+    8
+   ],
+   [
+    "show running-config interface epon-onu_1/2/1:3",
+    8
+   ],
+   [
+    "show pon power attenuation epon-onu_1/2/1:1",
+    8
+   ],
+   [
+    "show onu mpcpinfo epon-onu_1/2/1:1",
+    8
+   ],
+   [
+    "show pon power attenuation epon-onu_1/2/1:2",
+    8
+   ],
+   [
+    "show pon power olt-rx epon-onu_1/2/1:2",
+    8
+   ],
+   [
+    "show onu mpcpinfo epon-onu_1/2/1:2",
+    8
+   ]
+  ]
+ },
+ {
+  "name": "epon bentuk global",
+  "outputs": {
+   "show card": "1 1 2 ETGO ETGOD x V1 V2 INSERVICE",
+   "show epon onu state": "epon-onu_1/2/9:4 los idle 0000.0000.0000\n",
+   "show running-config": "%Error"
+  },
+  "onus": [
+   {
+    "frame": 1,
+    "slot": 2,
+    "port": 9,
+    "onu_id": 4,
+    "onu_index": 120904,
+    "serial_number": "",
+    "name": "",
+    "description": "",
+    "pppoe": "",
+    "status": "los",
+    "actual_type": "",
+    "rx_power": null,
+    "tx_power": null,
+    "distance": null,
+    "last_dereg_reason": "",
+    "oper_state": 0,
+    "reg_status": 0,
+    "card_type": "epon"
+   }
+  ],
+  "asked": [
+   [
+    "show card",
+    15
+   ],
+   [
+    "show running-config",
+    0
+   ],
+   [
+    "show epon onu state epon-olt_1/2/1",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/2",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/3",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/4",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/5",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/6",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/7",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/8",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/9",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/10",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/11",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/12",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/13",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/14",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/15",
+    20
+   ],
+   [
+    "show epon onu state epon-olt_1/2/16",
+    20
+   ],
+   [
+    "show epon onu state",
+    20
+   ],
+   [
+    "show running-config interface epon-olt_1/2/9",
+    8
+   ],
+   [
+    "show running-config interface epon-onu_1/2/9:4",
+    8
+   ]
+  ]
+ },
+ {
+  "name": "kosong",
+  "outputs": {},
+  "onus": [],
+  "asked": [
+   [
+    "show card",
+    15
+   ],
+   [
+    "show running-config",
+    0
+   ]
+  ]
+ }
+]

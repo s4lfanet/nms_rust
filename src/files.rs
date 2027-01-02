@@ -179,7 +179,7 @@ fn note(action: &'static str, detail: String) -> Note {
 }
 
 /// Hapus berkas logo dan ikon turunannya (gagal hapus diabaikan, sama seperti Python).
-fn clear_logo(uploads: &Path) {
+pub(crate) fn clear_logo(uploads: &Path) {
     if let Ok(entries) = std::fs::read_dir(uploads) {
         for entry in entries.flatten() {
             if entry

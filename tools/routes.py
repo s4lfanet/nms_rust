@@ -10,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 NATIVE = {
+    ('POST', '/api/profile/logo'),
     ('POST', '/api/onu/<int:onu_id>/acs/config'),
     ('GET', '/api/onu/<int:onu_id>/acs'),
     ('POST', '/api/acs/devices/<int:device_id>/config'),

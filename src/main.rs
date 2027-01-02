@@ -33,6 +33,7 @@ mod genieacs;
 mod insight;
 mod limit;
 mod live_detail;
+mod logo;
 mod misc;
 mod monitor;
 mod mt_security;

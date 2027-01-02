@@ -80,6 +80,7 @@ mod snmp_report;
 mod spa;
 mod sync;
 mod syslog;
+mod system_update;
 mod telnet;
 mod trace;
 mod traffic;

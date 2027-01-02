@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-426 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+427 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -542,7 +542,7 @@ Dibuat oleh `tools/routes.py`.
 | POST | `/api/syslog/settings` | ya |
 | GET | `/api/syslog/status` | - |
 
-## routes_system (22/29)
+## routes_system (23/29)
 
 | Metode | Jalur | Rust |
 |---|---|---|
@@ -571,7 +571,7 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/system/self-check` | - |
 | PUT | `/api/system/server-thresholds` | ya |
 | POST | `/api/system/update/apply` | - |
-| GET | `/api/system/update/check` | - |
+| GET | `/api/system/update/check` | ya |
 | PUT | `/api/traps/settings` | ya |
 | GET | `/api/traps/status` | - |
 | GET | `/api/ws-token` | ya |

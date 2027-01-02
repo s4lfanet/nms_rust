@@ -6661,6 +6661,29 @@ def cloudflare_tests(db):
     print(f'OK sama Cloudflare Tunnel ({len(cases)} permintaan)')
 
 
+def update_check_tests(env, source):
+    """Cek update: dua aplikasi melihat repo git yang sama."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    # Python menjalankan git di folder kodenya; di server itu juga folder data Rust.
+    gitdir = subprocess.run(['git', 'rev-parse', '--absolute-git-dir'], cwd=source,
+                            capture_output=True, text=True, check=True).stdout.strip()
+    link = Path(env['NMS_DATA_DIR']) / '.git'
+    link.write_text(f'gitdir: {gitdir}\n')
+    try:
+        seen = []
+        for base in (PY, RS):
+            status, headers, raw = request(base, 'GET', '/api/system/update/check', cookie)
+            seen.append((status, json.loads(raw)))
+        assert headers.get('x-nms-engine') == 'rust', headers
+        assert seen[0] == seen[1], seen
+    finally:
+        link.unlink()
+    print(f"OK sama cek update (success={seen[0][1].get('success')})")
+
+
 def acs_action_tests(db, env, source):
     """Perintah modem & pembatalan tugas (server ACS tiruan): permintaan, jawaban, salinan, dan log sama."""
     import threading
@@ -7271,6 +7294,7 @@ def main():
         acs_tests(db)
         acs_action_tests(db, env, source)
         cloudflare_tests(db)
+        update_check_tests(env, source)
         dd_tests(db)
         dd_poller_tests(db, env, source, binary)
         rx_history_tests(db, env, source, binary)

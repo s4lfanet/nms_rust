@@ -28,6 +28,7 @@ pub enum SettingsWrite {
     Mikrotik(i64),
     MikrotikDelete(i64),
     MikrotikSecurity,
+    Snmp,
 }
 
 mod collectors;
@@ -50,6 +51,7 @@ pub fn route(method: &Method, path: &str) -> Option<SettingsWrite> {
         ("PUT", ["acs", "devices", id, "label"]) => SettingsWrite::AcsLabel(number(id)?),
         ("PUT", ["acs", "devices", id, "cr"]) => SettingsWrite::AcsCr(number(id)?),
         ("DELETE", ["acs", "devices", id, "cr"]) => SettingsWrite::AcsCrDelete(number(id)?),
+        ("PUT", ["snmp", "settings"]) => SettingsWrite::Snmp,
         ("PUT", ["traps", "settings"]) => SettingsWrite::Trap,
         ("PUT", ["flow", "settings"]) => SettingsWrite::Flow,
         ("POST", ["syslog", "settings"]) => SettingsWrite::Syslog,
@@ -563,7 +565,8 @@ pub fn run(
         SettingsWrite::MikrotikAdd
         | SettingsWrite::Mikrotik(_)
         | SettingsWrite::MikrotikDelete(_)
-        | SettingsWrite::MikrotikSecurity => me.has("settings_ip_olts"),
+        | SettingsWrite::MikrotikSecurity
+        | SettingsWrite::Snmp => me.has("settings_ip_olts"),
         _ => me.super_admin,
     };
     if !allowed {
@@ -585,6 +588,7 @@ pub fn run(
         SettingsWrite::Mikrotik(id) => mikrotik::update(&tx, cfg, *id, data)?,
         SettingsWrite::MikrotikDelete(id) => mikrotik::delete(&tx, cfg, *id)?,
         SettingsWrite::MikrotikSecurity => security::save(&tx, data)?,
+        SettingsWrite::Snmp => crate::snmp_settings::save(&tx, cfg, data)?,
     };
     if reply.is_some() {
         tx.commit()?;

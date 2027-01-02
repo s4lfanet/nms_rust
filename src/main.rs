@@ -81,6 +81,7 @@ mod snmp_get;
 mod snmp_live;
 mod snmp_read;
 mod snmp_report;
+mod snmp_settings;
 mod spa;
 mod sync;
 mod syslog;

@@ -4270,6 +4270,70 @@ def settings_tests(db):
     print(f'OK log & pengaturan ({len(paths) + 2} permintaan)')
 
 
+def snmp_settings_tests(db):
+    """Setelan Monitoring SNMP: jawaban GET/PUT, system_config, dan log sama."""
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    saved = db.execute('SELECT * FROM system_config ORDER BY id').fetchall()
+    columns = [r[1] for r in db.execute('PRAGMA table_info(system_config)')]
+
+    def restore():
+        db.execute('DELETE FROM system_config')
+        for row in saved:
+            db.execute(f"INSERT INTO system_config VALUES ({', '.join('?' * len(row))})", tuple(row))
+        db.commit()
+
+    def comparable():
+        out = {}
+        for row in db.execute("SELECT * FROM system_config WHERE key LIKE 'snmp%' OR key LIKE 'flow_anomaly%'"):
+            item = dict(zip(columns, row))
+            value = item['value']
+            if item['key'] == 'snmp_default_community' and value:
+                value = value.startswith('gAAAA')
+            out[item['key']] = value
+        return out
+
+    community = '-'.join(('komunitas', 'uji'))
+    url = '/api/snmp/settings'
+    calls = [
+        None,
+        {'snmp_down_minutes': 500, 'snmp_cpu_threshold': '70', 'snmp_err_threshold': 0, 'snmp_rx_low_dbm': -50,
+         'snmp_temp_threshold': 65.5, 'snmp_util_cycles': None},
+        {'snmp_err_threshold': 2, 'snmp_rx_low_dbm': -27.5, 'snmp_poll_interval': 10, 'snmp_timeout': '4',
+         'snmp_retries': 2.5, 'snmp_default_version': '3', 'snmp_default_community': community},
+        {'snmp_default_community': community, 'snmp_default_version': '9', 'snmp_digest_enabled': True,
+         'snmp_digest_day': '3', 'snmp_digest_hour': 30, 'flow_anomaly_enabled': 0,
+         'flow_anomaly_min_gb': 3.456, 'flow_anomaly_factor': 1},
+        {'flow_anomaly_min_gb': 5000, 'flow_anomaly_factor': 7,
+         'group_overrides': {'Inti': {'snmp_cpu_threshold': 300, 'snmp_rx_low_dbm': '-30', 'x': 1,
+                                      'snmp_down_minutes': ''}, 'Kosong': {}, '': {'snmp_cpu_cycles': 2}}},
+        {'snmp_default_community': '', 'group_overrides': []},
+        {},
+        None,
+    ]
+
+    def run(port):
+        restore()
+        out = []
+        for body in calls:
+            mark = last_log(db)
+            method = 'GET' if body is None else 'PUT'
+            status, headers, data = request(port, method, url, body=body,
+                                            headers={'Cookie': cookie, 'X-Requested-With': 'x'})
+            if port == RS:
+                assert headers.get('x-nms-engine') == 'rust', (method, body, data)
+            out.append((status, json.loads(data), comparable(), log_rows(db, mark)))
+        return out
+
+    python, rust = run(PY), run(RS)
+    for body, p, r in zip(calls, python, rust):
+        assert p == r, (body, p, r)
+    restore()
+    print(f'OK sama setelan SNMP ({len(calls)} permintaan)')
+
+
 def settings_write_tests(db):
     """Simpan ambang server, info IP, dan konfigurasi bot: jawaban, isi tabel, dan log sama."""
     from cryptography.fernet import Fernet
@@ -7492,6 +7556,7 @@ def main():
         ftth_trace_tests(db)
         settings_tests(db)
         settings_write_tests(db)
+        snmp_settings_tests(db)
         acs_tests(db)
         acs_action_tests(db, env, source)
         cloudflare_tests(db)

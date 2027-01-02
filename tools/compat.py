@@ -6753,6 +6753,64 @@ def genieacs_sync_tests(db):
     print('OK sama sinkron GenieACS')
 
 
+def logo_tests(db, env, source):
+    """Unggah logo: berkas, ikon turunan (ukuran), setelan, dan log sama."""
+    import shutil
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+    rows = b''.join(b'\0' + b'\x10\x60\xa0\xff' * 60 for _ in range(30))
+    png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 60, 30, 8, 6, 0, 0, 0))
+           + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    status, headers, data = request(PY, 'POST', '/api/auth/login',
+                                    body={'username': 'admin', 'password': '-'.join(('uji', 'admin', 'baru'))})
+    assert status == 200, data
+    cookie = headers['set-cookie'].split(';')[0]
+    rust_static = env.get('NMS_STATIC_DIR') or Path(env['NMS_DATA_DIR']) / 'static'
+    folders = {PY: Path(source) / 'static' / 'uploads', RS: Path(rust_static) / 'uploads'}
+    backup = Path(tempfile.mkdtemp()) / 'uploads'
+    existed = folders[PY].exists()
+    if existed:
+        shutil.copytree(folders[PY], backup)
+
+    def send(port):
+        # Folder bisa sama: kosongkan agar hasil sisi sebelumnya tidak ikut terhitung.
+        shutil.rmtree(folders[port], ignore_errors=True)
+        boundary = 'batas-uji'
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="logo"; filename="Logo.PNG"\r\n'
+                'Content-Type: image/png\r\n\r\n').encode() + png + f'\r\n--{boundary}--\r\n'.encode()
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
+        mark = last_log(db)
+        conn.request('POST', '/api/profile/logo', body=body, headers={
+            'Cookie': cookie, 'X-Requested-With': 'x', 'Content-Type': f'multipart/form-data; boundary={boundary}'})
+        res = conn.getresponse()
+        answer = json.loads(res.read())
+        if port == RS:
+            assert res.getheader('x-nms-engine') == 'rust', answer
+        conn.close()
+        answer['logo_url'] = answer.get('logo_url', '').split('?')[0]
+        sizes = {}
+        for path in sorted((folders[port] / 'pwa').glob('*.png')):
+            sizes[path.name] = struct.unpack('>II', path.read_bytes()[16:24])
+        icons = (folders[port] / 'pwa' / 'favicon.ico').read_bytes()
+        count = struct.unpack('<H', icons[4:6])[0]
+        saved = (folders[port] / 'company-logo.png').read_bytes() == png
+        return res.status, answer, sizes, count, saved, log_rows(db, mark)
+
+    python, rust = send(PY), send(RS)
+    assert python == rust, (python, rust)
+    shutil.rmtree(folders[RS], ignore_errors=True)
+    shutil.rmtree(folders[PY], ignore_errors=True)
+    if existed:
+        shutil.copytree(backup, folders[PY])
+    db.execute("DELETE FROM system_config WHERE key = 'nms_logo_url'")
+    db.commit()
+    print('OK sama unggah logo')
+
+
 def acs_action_tests(db, env, source):
     """Perintah modem & pembatalan tugas (server ACS tiruan): permintaan, jawaban, salinan, dan log sama."""
     import threading
@@ -7437,6 +7495,7 @@ def main():
         acs_tests(db)
         acs_action_tests(db, env, source)
         cloudflare_tests(db)
+        logo_tests(db, env, source)
         update_check_tests(env, source)
         dd_tests(db)
         dd_poller_tests(db, env, source, binary)

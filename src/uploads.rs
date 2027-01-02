@@ -33,6 +33,7 @@ pub enum Upload {
     Incident(i64),
     Archive,
     FtthImport,
+    Logo,
 }
 
 pub fn route(method: &Method, path: &str) -> Option<Upload> {
@@ -53,6 +54,7 @@ pub fn route(method: &Method, path: &str) -> Option<Upload> {
         ["incidents", id, "photos"] => Upload::Incident(number(id)?),
         ["action-logs", "archive"] => Upload::Archive,
         ["ftth", "import"] => Upload::FtthImport,
+        ["profile", "logo"] => Upload::Logo,
         _ => return None,
     })
 }
@@ -61,6 +63,8 @@ pub fn route(method: &Method, path: &str) -> Option<Upload> {
 struct Form {
     /// (nama berkas, isi) dari kolom `photo`.
     photo: Option<(String, Vec<u8>)>,
+    /// (nama berkas, isi) dari kolom `logo`.
+    logo: Option<(String, Vec<u8>)>,
     /// Isi kolom `file` (import CSV).
     file: Option<Vec<u8>>,
     note: Option<String>,
@@ -79,6 +83,9 @@ async fn form(headers: &HeaderMap, body: &Bytes) -> Option<Form> {
         match (name.as_str(), file) {
             ("photo", Some(file)) if !file.is_empty() && out.photo.is_none() => {
                 out.photo = Some((file, part.bytes().await.ok()?.to_vec()));
+            }
+            ("logo", Some(file)) if !file.is_empty() && out.logo.is_none() => {
+                out.logo = Some((file, part.bytes().await.ok()?.to_vec()));
             }
             ("file", Some(file)) if !file.is_empty() && out.file.is_none() => {
                 out.file = Some(part.bytes().await.ok()?.to_vec());
@@ -376,6 +383,7 @@ pub async fn handle(
             Upload::Ftth(kind, id) => ftth(conn, &cfg, kind, id, form),
             Upload::Incident(id) => incident(conn, &cfg, me, id, form),
             Upload::Archive => Ok(None),
+            Upload::Logo => crate::logo::upload(conn, &cfg, me, form.logo),
             Upload::FtthImport if !me.has("settings_ip_olts") => Ok(None),
             Upload::FtthImport => match form.file {
                 Some(data) => ftth_import::run(conn, &data),

@@ -1,6 +1,6 @@
 # Status migrasi rute
 
-431 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
+432 dari 477 rute (metode + jalur) sudah dijawab Rust. Sisanya diteruskan ke Python.
 
 Dibuat oleh `tools/routes.py`.
 
@@ -611,14 +611,14 @@ Dibuat oleh `tools/routes.py`.
 | GET | `/api/traffic/live` | ya |
 | GET | `/api/traffic/meta` | ya |
 
-## routes_users (11/12)
+## routes_users (12/12)
 
 | Metode | Jalur | Rust |
 |---|---|---|
 | GET | `/api/permissions` | ya |
 | POST | `/api/profile` | ya |
 | DELETE | `/api/profile/logo` | ya |
-| POST | `/api/profile/logo` | - |
+| POST | `/api/profile/logo` | ya |
 | POST | `/api/role` | ya |
 | DELETE | `/api/role/<int:rid>` | ya |
 | PUT | `/api/role/<int:rid>` | ya |

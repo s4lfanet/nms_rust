@@ -466,6 +466,49 @@ fn reconcile(conn: &Connection, by: &str) -> Sql<Vec<(&'static str, i64)>> {
     Ok(stats.0)
 }
 
+/// Klasifikasi & 5 kandidat teratas untuk perangkat tanpa tautan.
+pub(crate) fn classify(
+    conn: &Connection,
+    devices: &[i64],
+) -> Sql<HashMap<i64, (&'static str, Vec<Value>)>> {
+    let idx = Index::load(conn)?;
+    let mut out = HashMap::new();
+    for &id in devices {
+        let serial: Option<String> = conn.query_row(
+            "SELECT serial_number FROM acs_devices WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        let mut ev = Evidence {
+            serial: normalize_serial(&serial.unwrap_or_default()),
+            ..Evidence::default()
+        };
+        let mut stmt = conn.prepare(
+            "SELECT path, value FROM acs_parameters WHERE device_id = ?1 AND secret IS 0",
+        )?;
+        let mut found = stmt.query([id])?;
+        while let Some(r) = found.next()? {
+            let path: String = r.get(0)?;
+            let value: String = r.get::<_, Option<String>>(1)?.unwrap_or_default();
+            add_evidence(&mut ev, &path, &value);
+        }
+        let (class, _, cands) = evaluate(&ev, &idx);
+        let mut list = Vec::new();
+        for (onu, rank, reason) in cands.into_iter().take(5) {
+            let name: Option<String> = conn
+                .query_row("SELECT name FROM onus WHERE id = ?1", [onu], |r| r.get(0))
+                .optional()?
+                .flatten();
+            list.push(
+                json!({"onu_id": onu, "confidence": label(rank), "reason": reason,
+                             "onu_name": name}),
+            );
+        }
+        out.insert(id, (class, list));
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum MapOp {
     Link,

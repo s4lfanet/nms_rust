@@ -6,6 +6,7 @@ pub mod chassis;
 pub mod cli;
 pub mod config;
 pub mod epon;
+pub mod poll;
 pub mod probe;
 pub mod save;
 pub mod uplink;

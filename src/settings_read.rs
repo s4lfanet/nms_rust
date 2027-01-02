@@ -16,6 +16,7 @@ pub enum SettingsPage {
     Bots,
     Ai,
     VapidKey,
+    Snmp,
     NextOnuId {
         olt: i64,
         frame: i64,
@@ -67,6 +68,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<SettingsPage> {
         "/api/bot-config" => SettingsPage::Bots,
         "/api/ai/settings" => SettingsPage::Ai,
         "/api/push/vapid-key" => SettingsPage::VapidKey,
+        "/api/snmp/settings" => SettingsPage::Snmp,
         "/api/onu/next-id" => {
             // is_epon hanya berpengaruh pada jalur CLI, yang tetap di Python.
             SettingsPage::NextOnuId {
@@ -502,6 +504,10 @@ pub fn render(
                 return Ok(None);
             }
             Some(json!({"success": true, "public_key": public}))
+        }
+        SettingsPage::Snmp => {
+            let can_edit = allowed("settings_ip_olts")?;
+            crate::snmp_settings::view(conn, cfg, can_edit)?
         }
         SettingsPage::NextOnuId {
             olt,

@@ -24,13 +24,13 @@ pub(crate) struct Param {
 pub(crate) type Params = HashMap<String, Param>;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Part {
+pub(crate) enum Part {
     Text(String),
     Number(u128),
 }
 
 /// `natural()`: angka dibandingkan sebagai angka.
-fn natural(s: &str) -> Vec<Part> {
+pub(crate) fn natural(s: &str) -> Vec<Part> {
     let mut out = Vec::new();
     let mut rest = s;
     loop {

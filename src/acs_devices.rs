@@ -52,7 +52,7 @@ fn window(interval: Option<i64>) -> i64 {
     interval.map_or(ONLINE_WINDOW_S, |v| (2 * v + 60).clamp(180, 172_800))
 }
 
-fn intervals(conn: &Connection) -> Sql<HashMap<i64, i64>> {
+pub(crate) fn intervals(conn: &Connection) -> Sql<HashMap<i64, i64>> {
     let mut stmt = conn.prepare(
         "SELECT device_id, value FROM acs_parameters
          WHERE path LIKE '%ManagementServer.PeriodicInformInterval'",
@@ -473,33 +473,10 @@ fn pinned(conn: &Connection, device: i64) -> Sql<Vec<Value>> {
     Ok(out)
 }
 
-pub fn detail(
-    conn: &Connection,
-    cfg: &Config,
-    id: i64,
-    now: OffsetDateTime,
-) -> Sql<Option<(StatusCode, Value)>> {
-    let Some(device) = rows(conn, &format!("{DEVICE} WHERE id = ?1"), [id])?.pop() else {
-        return Ok(None);
-    };
-    let key = device["device_key"].clone();
-    // Tautan ke ONU yang sudah dihapus diperlakukan sebagai belum tertaut.
-    let onu = rows(
-        conn,
-        "SELECT o.onu_rx_power, o.status, o.last_seen FROM acs_device_map m
-         JOIN onus o ON o.id = m.onu_id WHERE m.device_id = ?1",
-        [id],
-    )?
-    .pop();
-    let map = if onu.is_some() {
-        map_of(conn, id)?
-    } else {
-        None
-    };
-    let interval = intervals(conn)?.get(&id).copied();
-    let Some(device) = card(conn, device, map, interval, now)? else {
-        return Ok(None);
-    };
+type Extras = (Vec<Row>, Vec<Row>, Vec<Value>);
+
+/// Parameter, peristiwa, dan tugas satu perangkat (`_device_extras`).
+fn extras(conn: &Connection, id: i64, key: &str) -> Sql<Option<Extras>> {
     let mut params = rows(
         conn,
         "SELECT path, value, xsd_type AS type, secret, updated_at FROM acs_parameters
@@ -527,9 +504,110 @@ pub fn detail(
         "SELECT id, rpc, status, attempts, max_attempts, created_at, claimed_at, finished_at,
                 fault_code, fault_string, created_by, result
          FROM acs_tasks WHERE device_key = ?1 ORDER BY id DESC LIMIT 20",
-        [key.as_str().unwrap_or_default()],
+        [key],
     )?;
     let Some(tasks) = found.into_iter().map(task).collect::<Option<Vec<_>>>() else {
+        return Ok(None);
+    };
+    Ok(Some((params, events, tasks)))
+}
+
+/// GET /api/onu/<id>/acs. ONU dengan kunci atau perubahan tertunda → Python.
+pub fn onu(
+    conn: &Connection,
+    cfg: &Config,
+    onu: i64,
+    now: OffsetDateTime,
+) -> Sql<Option<(StatusCode, Value)>> {
+    let Some(mut olt_side) = rows(
+        conn,
+        "SELECT onu_rx_power, status, last_seen FROM onus WHERE id = ?1",
+        [onu],
+    )?
+    .pop() else {
+        return Ok(None);
+    };
+    let configured = !acs_remote::token(conn, cfg)?.is_empty();
+    let provider = crate::acs::provider(conn)?
+        .unwrap_or_else(|| if configured { "native" } else { "genieacs" }.into());
+    let any: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM acs_devices)", [], |r| r.get(0))?;
+    let enabled = provider == "native" && any;
+    let mut out = json!({"success": true, "enabled": enabled, "service_configured": configured,
+        "device": null, "candidates": [], "params": [], "events": [], "tasks": []});
+    if !enabled {
+        return Ok(Some((StatusCode::OK, out)));
+    }
+    let mapped: Option<i64> = conn
+        .query_row(
+            "SELECT device_id FROM acs_device_map WHERE onu_id = ?1 LIMIT 1",
+            [onu],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = mapped else {
+        out["candidates"] = json!(acs_map::candidates_for_onu(conn, onu)?);
+        return Ok(Some((StatusCode::OK, out)));
+    };
+    if crate::acs_action::busy(conn, onu)? {
+        return Ok(None);
+    }
+    let Some(device) = rows(conn, &format!("{DEVICE} WHERE id = ?1"), [id])?.pop() else {
+        return Ok(None);
+    };
+    let key = device["device_key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let device = device_dict(device, map_of(conn, id)?);
+    let Some((params, events, tasks)) = extras(conn, id, &key)? else {
+        return Ok(None);
+    };
+    let Some(config) = crate::onu_config::view(conn, onu, id)? else {
+        return Ok(None);
+    };
+    if olt_side["status"] != json!("online") {
+        olt_side.insert("onu_rx_power".into(), Value::Null);
+    }
+    olt::utc(&mut olt_side, "last_seen", "+00:00");
+    out["device"] = Value::Object(device);
+    out["params_truncated"] = json!(params.len() >= 2000);
+    out["params"] = json!(params);
+    out["events"] = json!(events);
+    out["tasks"] = json!(tasks);
+    out["state"] = state(conn, id, now)?;
+    out["config"] = config;
+    out["olt"] = Value::Object(olt_side);
+    Ok(Some((StatusCode::OK, out)))
+}
+
+pub fn detail(
+    conn: &Connection,
+    cfg: &Config,
+    id: i64,
+    now: OffsetDateTime,
+) -> Sql<Option<(StatusCode, Value)>> {
+    let Some(device) = rows(conn, &format!("{DEVICE} WHERE id = ?1"), [id])?.pop() else {
+        return Ok(None);
+    };
+    let key = device["device_key"].clone();
+    // Tautan ke ONU yang sudah dihapus diperlakukan sebagai belum tertaut.
+    let onu = rows(
+        conn,
+        "SELECT o.onu_rx_power, o.status, o.last_seen FROM acs_device_map m
+         JOIN onus o ON o.id = m.onu_id WHERE m.device_id = ?1",
+        [id],
+    )?
+    .pop();
+    let map = if onu.is_some() {
+        map_of(conn, id)?
+    } else {
+        None
+    };
+    let interval = intervals(conn)?.get(&id).copied();
+    let Some(device) = card(conn, device, map, interval, now)? else {
+        return Ok(None);
+    };
+    let Some((params, events, tasks)) = extras(conn, id, key.as_str().unwrap_or_default())? else {
         return Ok(None);
     };
     let configured = !acs_remote::token(conn, cfg)?.is_empty();

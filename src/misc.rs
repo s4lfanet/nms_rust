@@ -18,6 +18,7 @@ pub enum MiscPage {
     AcsDevices(String),
     AcsDevice(i64),
     AcsConfig(i64),
+    AcsOnu(i64),
     SystemConfig,
     VerifyLogs,
     Mikrotik,
@@ -131,6 +132,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
+        ["onu", id, "acs"] => MiscPage::AcsOnu(number(id)?),
         ["acs", "devices"] => MiscPage::AcsDevices(query.unwrap_or("").to_string()),
         ["acs", "devices", id]
             if !id.is_empty() && id.len() <= 9 && id.bytes().all(|b| b.is_ascii_digit()) =>
@@ -585,7 +587,8 @@ pub fn render(
         MiscPage::AcsRemote(_)
         | MiscPage::AcsDevices(_)
         | MiscPage::AcsDevice(_)
-        | MiscPage::AcsConfig(_) => "view_onus",
+        | MiscPage::AcsConfig(_)
+        | MiscPage::AcsOnu(_) => "view_onus",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs
         | MiscPage::MtSecSettings
@@ -660,6 +663,7 @@ pub fn render(
         }
         MiscPage::AcsDevices(query) => return crate::acs_devices::list(conn, cfg, query, now),
         MiscPage::AcsDevice(id) => return crate::acs_devices::detail(conn, cfg, *id, now),
+        MiscPage::AcsOnu(id) => return crate::acs_devices::onu(conn, cfg, *id, now),
         MiscPage::AcsConfig(id) => {
             let model: Option<Option<String>> = conn
                 .query_row(

@@ -4527,8 +4527,9 @@ def acs_tests(db):
         columns = {n: [r[1] for r in db.execute(f'PRAGMA table_info({n})')] for n in tables}
         rows = {n: clean(dict(zip(columns[n], r)) for r in db.execute(f'SELECT * FROM {n} ORDER BY id'))
                 for n in tables}
-        # Denyut poller Python ditulis kapan saja; bukan hasil permintaan yang diuji.
-        rows['system_config'] = [r for r in rows['system_config'] if not str(r['key']).startswith('job_beat_')]
+        # Poller Python menulis kunci lain kapan saja; bandingkan hanya kunci ACS.
+        rows['system_config'] = [{k: v for k, v in r.items() if k != 'id'} for r in rows['system_config']
+                                 if str(r['key']).startswith(('acs_', 'genieacs_'))]
         for r in rows['system_config']:
             if r['key'] == 'genieacs_nbi_password':
                 r['value'] = bool(r['value'])

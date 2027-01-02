@@ -1,7 +1,7 @@
 //! Unduhan yang hanya membaca: foto OLT/model/FTTH/insiden, backup konfigurasi
 //! OLT, dan token WebSocket. Apa pun yang tidak pasti → `None` (Python).
 
-use crate::{db, files, session, snmp_report, web, App};
+use crate::{db, files, session, snmp_pdf, snmp_report, web, App};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, Method, Response, StatusCode},
@@ -28,6 +28,7 @@ pub enum Download {
     IncidentPhoto(i64, String),
     DbBackup(String),
     Snmp(snmp_report::Kind, String),
+    SnmpPdf(String),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -51,6 +52,7 @@ pub fn route(method: &Method, path: &str, query: Option<&str>) -> Option<Downloa
     let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
     Some(match parts.as_slice() {
         ["ws-token"] => Download::WsToken,
+        ["snmp", "report.pdf"] => Download::SnmpPdf(query.unwrap_or("").into()),
         ["snmp", page @ ("report" | "billing" | "graph")] => {
             let kind = match *page {
                 "report" => snmp_report::Kind::Report,
@@ -222,6 +224,18 @@ pub async fn handle(
                 disposition: out.disposition,
                 body: out.body,
             }),
+            Download::SnmpPdf(query) if may_configure => {
+                match snmp_pdf::days(&query) {
+                    Some(days) => snmp_pdf::build(&conn, days, time::OffsetDateTime::now_utc())?
+                        .map(|body| File {
+                            kind: "application/pdf",
+                            disposition: "attachment; filename=\"laporan-snmp.pdf\"".into(),
+                            body,
+                        }),
+                    None => None,
+                }
+            }
+            Download::SnmpPdf(_) => None,
             Download::WsToken => {
                 let key = cfg.internal_key.as_deref();
                 return Ok(key

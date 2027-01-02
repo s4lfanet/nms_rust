@@ -6,7 +6,7 @@
 //! belum ada yang tersimpan, jadi pesan penolakannya tetap dari Python.
 
 use crate::{
-    acs, acs_remote,
+    acs, acs_map, acs_remote,
     admin::{self, saved, Me, Note, Reply},
     config::Config,
     db, dd, extras, field, files, ftth_write, genieacs, notify_test, olt, olt_admin, olt_cmd,
@@ -162,6 +162,7 @@ pub async fn handle(
     let method = match &write {
         Write::Genie(op) if op.bodyless() => &Method::DELETE,
         Write::Wa(_) | Write::OnuStatus(_) | Write::Sync(_) => &Method::DELETE,
+        Write::Acs(acs::AcsWrite::Map(acs_map::MapOp::Reconcile)) => &Method::DELETE,
         Write::Notify(notify_test::NotifyOp::Telegram) => &Method::DELETE,
         Write::Onu(
             _,

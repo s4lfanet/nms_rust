@@ -127,6 +127,7 @@ pub fn page(path: &str, query: Option<&str>) -> Option<MiscPage> {
         ["ftth", "map-config"] => MiscPage::MapConfig,
         ["ztp-logs"] => MiscPage::ZtpLogs,
         ["mikrotik", "security", "blocked"] => MiscPage::MtBlocked,
+        ["acs", "remote"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Remote),
         ["acs", "overview"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Overview),
         ["acs", "settings"] => MiscPage::AcsRemote(crate::acs_remote::AcsRead::Settings),
         ["snmp", "ports", id, "live"]
@@ -563,7 +564,9 @@ pub fn render(
         ) => "settings_ip_olts",
         MiscPage::VerifyLogs => "manage_users",
         MiscPage::LiveDetail(_) => "view_onus",
-        MiscPage::AcsRemote(crate::acs_remote::AcsRead::Enrolment) => "genieacs_manage",
+        MiscPage::AcsRemote(
+            crate::acs_remote::AcsRead::Enrolment | crate::acs_remote::AcsRead::Remote,
+        ) => "genieacs_manage",
         MiscPage::AcsRemote(_) => "view_onus",
         MiscPage::Mikrotik
         | MiscPage::ZtpLogs

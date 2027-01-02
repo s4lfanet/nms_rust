@@ -3,6 +3,7 @@
 //! Native ACS masih di Python.
 
 use crate::{
+    acs_map::{self, MapOp},
     admin::{saved, Me, Note, Reply},
     config::Config,
     db,
@@ -61,6 +62,7 @@ pub enum AcsWrite {
     Settings,
     Pins,
     FaultAck,
+    Map(acs_map::MapOp),
 }
 
 fn number(text: &str) -> Option<i64> {
@@ -130,6 +132,12 @@ pub fn route(method: &Method, path: &str) -> Option<AcsWrite> {
         ("POST", "/api/genieacs/settings") => AcsWrite::Settings,
         ("PUT", "/api/acs/pins") => AcsWrite::Pins,
         ("POST", "/api/acs/faults/ack") => AcsWrite::FaultAck,
+        ("POST", "/api/acs/map") => AcsWrite::Map(MapOp::Link),
+        ("POST", "/api/acs/reconcile") => AcsWrite::Map(MapOp::Reconcile),
+        ("DELETE", _) => {
+            let onu = number(path.strip_prefix("/api/acs/map/")?)?;
+            AcsWrite::Map(MapOp::Unlink(onu))
+        }
         _ => return None,
     })
 }
@@ -576,6 +584,7 @@ pub fn run(
         AcsWrite::Settings => save_settings(&tx, cfg, data)?,
         AcsWrite::Pins => save_pins(&tx, data)?,
         AcsWrite::FaultAck => fault_ack(&tx, me, data)?,
+        AcsWrite::Map(op) => acs_map::run(&tx, me, op, data)?,
     };
     if reply.is_some() {
         tx.commit()?;

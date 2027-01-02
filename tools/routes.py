@@ -145,6 +145,8 @@ NATIVE = {
           ('POST', '/api/genieacs/settings'),
           ('PUT', '/api/acs/pins'),
           ('POST', '/api/acs/faults/ack'),
+          ('POST', '/api/acs/map'), ('DELETE', '/api/acs/map/<int:onu_id>'), ('POST', '/api/acs/reconcile'),
+          ('GET', '/api/acs/remote'), ('POST', '/api/acs/remote/test'),
           ('POST', '/api/ftth/otb'),
           ('POST', '/api/ftth/odc'),
           ('POST', '/api/ftth/odp'),

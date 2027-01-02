@@ -97,8 +97,8 @@ Environment=NMS_DATA_DIR=$APP_DIR/backend
 ExecStart=$BIN
 Restart=always
 RestartSec=3
-NoNewPrivileges=true
-ProtectSystem=full
+# Tanpa NoNewPrivileges/ProtectSystem: keduanya memblokir sudo ke helper rute
+# (salfanet-route), sama seperti unit Python.
 ProtectHome=true
 # /tmp dipakai bersama Python untuk kunci sync per OLT.
 PrivateTmp=false
